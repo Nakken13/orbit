@@ -64,6 +64,7 @@ pub struct New {
     more: bool,
     /// A multi-line field has the keyboard, so Enter adds a line instead of confirming.
     multiline: bool,
+    missing: Vec<PathBuf>,
     error: Option<String>,
 }
 
@@ -221,6 +222,7 @@ impl App {
     pub(super) fn dialog_message(&mut self, m: Msg) {
         match (m, &mut self.dialog) {
             (Msg::Folder(Some(p)), Some(Dialog::New(n))) => n.folder = p.display().to_string(),
+            (Msg::MissingFavorites(m), Some(Dialog::New(n))) => n.missing = m,
             (Msg::Folder(dir), Some(Dialog::GroupFolder(id))) => {
                 let id = id.clone();
                 self.dialog = None;
@@ -304,8 +306,91 @@ impl App {
             env: String::new(),
             more: false,
             multiline: false,
+            missing: Vec::new(),
             error: None,
         })));
+        self.check_favorites();
+    }
+
+    /// Looks for the favorite folders in the background: a network drive can take seconds to answer.
+    fn check_favorites(&self) {
+        let mut dirs = self.settings.favorites.clone();
+        if dirs.is_empty() {
+            return;
+        }
+        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+        std::thread::spawn(move || {
+            dirs.retain(|d| !d.is_dir());
+            let _ = tx.send(Msg::MissingFavorites(dirs));
+            ctx.request_repaint();
+        });
+    }
+
+    /// Star that adds the typed folder to the favorites or removes it.
+    fn favorite_star(&mut self, ui: &mut Ui, n: &mut New) {
+        let dir = PathBuf::from(n.folder.trim().trim_matches('"'));
+        let on = self.settings.is_favorite(&dir);
+        let (icon, tip) =
+            if on { (Icon::StarFilled, "Remove from favorites") } else { (Icon::Star, "Add to favorites") };
+        let clicked = ui.add_enabled_ui(dir.is_absolute(), |ui| icon_button(ui, icon, tip).clicked()).inner;
+        if !clicked {
+            return;
+        }
+        if on || dir.is_dir() {
+            self.settings.toggle_favorite(&dir);
+            self.save_settings();
+            n.error = None;
+        } else {
+            n.error = Some("This folder does not exist".into());
+        }
+    }
+
+    fn favorite_list(&mut self, ui: &mut Ui, n: &mut New) {
+        if self.settings.favorites.is_empty() {
+            return;
+        }
+        let mut remove = None;
+        // Unlike `field`, the label stays level with the first of several rows.
+        ui.horizontal_top(|ui| {
+            ui.allocate_ui_with_layout(vec2(96.0, 28.0), Layout::left_to_right(Align::Center), |ui| {
+                ui.set_min_size(vec2(96.0, 28.0));
+                ui.label(RichText::new("Favorites").color(theme::SECONDARY));
+            });
+            // The row is one line high, so the area must claim the height of three by itself.
+            let area =
+                ScrollArea::vertical().id_salt("favorites").max_height(100.0).min_scrolled_height(100.0);
+            area.show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    for d in &self.settings.favorites {
+                        let missing = n.missing.contains(d);
+                        let mut label = self.settings.favorite_label(d);
+                        if label.chars().count() > 36 {
+                            label = label.chars().take(35).chain(['…']).collect();
+                        }
+                        let color = if missing { theme::MUTED } else { theme::TEXT };
+                        let r = ui.add(
+                            egui::Button::new(RichText::new(label).color(color))
+                                .wrap_mode(egui::TextWrapMode::Extend),
+                        );
+                        if r.clicked() {
+                            n.folder = d.display().to_string();
+                            n.error = missing.then(|| "This folder does not exist".into());
+                        }
+                        r.context_menu(|ui| {
+                            if ui.button("Remove from favorites").clicked() {
+                                remove = Some(d.clone());
+                            }
+                        });
+                        let note = if missing { "\nFolder not found" } else { "" };
+                        r.on_hover_text(format!("{}{note}", d.display()));
+                    }
+                });
+            });
+        });
+        if let Some(d) = remove {
+            self.settings.toggle_favorite(&d);
+            self.save_settings();
+        }
     }
 
     fn recent_folders(&self) -> Vec<PathBuf> {
@@ -346,7 +431,8 @@ impl App {
                 autofocus(ui, &mut n.name, &suggested, 330.0);
             });
             field(ui, "Folder", |ui| {
-                ui.add(input(&mut n.folder).desired_width(252.0));
+                ui.add(input(&mut n.folder).desired_width(216.0));
+                self.favorite_star(ui, n);
                 if icon_button(ui, Icon::Folder, "Browse").clicked() {
                     self.pick_folder();
                 }
@@ -362,6 +448,7 @@ impl App {
                     });
                 });
             });
+            self.favorite_list(ui, n);
             if n.choice == Choice::Custom {
                 field(ui, "Program", |ui| {
                     ui.add(

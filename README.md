@@ -20,6 +20,8 @@ without `orbit-hook.exe`, Claude sessions run but report no state.
 ## Use
 
 - **New terminal**: `+ New`. Choose Claude Code, PowerShell, Command Prompt or a custom program.
+  The star next to the folder keeps it as a favorite, one click away next time. Right-click a favorite
+  to remove it.
 - **Move around**: wheel or middle-drag pans, `Ctrl`+wheel zooms at the cursor. Over the active
   terminal, the wheel scrolls its history.
 - **Arrange**: drag a header to move, or hold `Ctrl` and drag anywhere on a terminal. Drag an

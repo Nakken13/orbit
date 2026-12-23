@@ -1,6 +1,6 @@
 //! Monochrome line icons drawn as vectors, crisp at every scale.
 
-use eframe::egui::{Color32, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, pos2, vec2};
+use eframe::egui::{Color32, Mesh, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, pos2, vec2};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Icon {
@@ -36,6 +36,8 @@ pub enum Icon {
     Group,
     Layers,
     Arrow,
+    Star,
+    StarFilled,
 }
 
 /// The application icon: a ring with a core and a satellite on a dark rounded square.
@@ -255,6 +257,28 @@ pub fn draw(p: &Painter, icon: Icon, rect: Rect, color: Color32) {
         Icon::Arrow => {
             line(&[(3.0, 8.0), (13.0, 8.0)]);
             line(&[(9.0, 4.0), (13.0, 8.0), (9.0, 12.0)]);
+        }
+        Icon::Star | Icon::StarFilled => {
+            let pts: Vec<(f32, f32)> = (0..=11)
+                .map(|i| {
+                    let a = std::f32::consts::PI * (i as f32 / 5.0 - 0.5);
+                    let r = if i % 2 == 0 { 6.0 } else { 2.7 };
+                    (8.0 + r * a.cos(), 8.4 + r * a.sin())
+                })
+                .collect();
+            if icon == Icon::StarFilled {
+                // A star is concave, so it is filled as a fan around its centre.
+                let mut fill = Mesh::default();
+                fill.colored_vertex(at(8.0, 8.4), color);
+                for &(x, y) in &pts[..10] {
+                    fill.colored_vertex(at(x, y), color);
+                }
+                for i in 0..10 {
+                    fill.add_triangle(0, i + 1, (i + 1) % 10 + 1);
+                }
+                p.add(Shape::mesh(fill));
+            }
+            line(&pts);
         }
     }
 }

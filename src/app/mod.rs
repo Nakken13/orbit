@@ -76,6 +76,8 @@ enum Msg {
     Launched(String, u64, Result<Box<Terminal>, String>),
     Cli(Option<Cli>),
     Folder(Option<PathBuf>),
+    /// Favorites whose folder is not reachable right now.
+    MissingFavorites(Vec<PathBuf>),
     Worktrees(Result<Vec<crate::git::Worktree>, String>),
     WorktreeCreated(Result<PathBuf, String>),
     SaveFailed(String),

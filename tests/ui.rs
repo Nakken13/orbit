@@ -449,3 +449,32 @@ fn closing_asks_and_layout_survives_a_restart() {
     assert_eq!(again.app.status(s).kind, Status::Stopped, "nothing starts by itself");
     assert_eq!(again.app.doc.current().sessions.len(), 1);
 }
+
+#[test]
+fn favorite_folders_survive_a_restart_and_fill_the_dialog() {
+    let mut ui = Ui::new();
+    let home = PathBuf::from(std::env::var_os("USERPROFILE").unwrap());
+    // Name, folder, star: the dialog starts in the user folder.
+    ui.key(Key::N, CTRL_SHIFT);
+    ui.key(Key::Tab, Modifiers::NONE);
+    ui.key(Key::Tab, Modifiers::NONE);
+    ui.key(Key::Space, Modifiers::NONE);
+    assert_eq!(ui.app.settings.favorites, std::slice::from_ref(&home));
+    ui.key(Key::Escape, Modifiers::NONE);
+    let dir = ui.dir.clone();
+    ui.app.on_exit(None);
+
+    let mut ui = Ui::open(dir);
+    assert_eq!(ui.app.settings.favorites, std::slice::from_ref(&home));
+    ui.key(Key::N, CTRL_SHIFT);
+    ui.key(Key::Tab, Modifiers::NONE);
+    ui.key(Key::A, CTRL);
+    ui.text("nowhere");
+    // The star is disabled for this text, and there are no recent folders: browse, then favorite.
+    ui.key(Key::Tab, Modifiers::NONE);
+    ui.key(Key::Tab, Modifiers::NONE);
+    ui.key(Key::Space, Modifiers::NONE);
+    ui.key(Key::Enter, Modifiers::NONE);
+    assert!(!ui.app.dialog_open());
+    assert_eq!(ui.app.doc.current().sessions.last().unwrap().cwd, Some(home));
+}

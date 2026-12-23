@@ -138,6 +138,9 @@ impl Gallery {
                 a.trigger(Action::Palette);
             }
             "new" => {
+                a.settings.favorites = ["storefront", "auth-service", "listing-api", "docs", "billing"]
+                    .map(|name| repo(&self.base, name, "main"))
+                    .to_vec();
                 a.fit_all();
                 a.trigger(Action::NewTerminal);
             }

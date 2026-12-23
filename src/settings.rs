@@ -1,6 +1,7 @@
 //! User preferences and configurable shortcuts.
 
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
 use eframe::egui::{Key, Modifiers};
 use serde::{Deserialize, Serialize};
@@ -94,6 +95,12 @@ impl Shortcut {
     }
 }
 
+/// Windows paths ignore case, and separators may be mixed or trailing.
+fn same_folder(a: &Path, b: &Path) -> bool {
+    let key = |p: &Path| p.components().collect::<PathBuf>().to_string_lossy().to_lowercase();
+    key(a) == key(b)
+}
+
 fn parse_key(s: &str) -> Option<Key> {
     Key::from_name(s).or_else(|| {
         let mut c = s.chars();
@@ -144,6 +151,8 @@ pub struct Settings {
     /// Reopen every session when Orbit starts. Off: sessions wait for an explicit click.
     pub reopen_sessions: bool,
     pub shortcuts: BTreeMap<Action, String>,
+    /// Project folders offered in the new terminal dialog, in the order they were added.
+    pub favorites: Vec<PathBuf>,
 }
 
 impl Default for Settings {
@@ -166,6 +175,7 @@ impl Default for Settings {
             default_kind: Kind::Claude,
             reopen_sessions: false,
             shortcuts: BTreeMap::new(),
+            favorites: Vec::new(),
         }
     }
 }
@@ -177,7 +187,33 @@ impl Settings {
         self.zoom_sensitivity = clean(self.zoom_sensitivity, 1.0, 0.2, 4.0);
         self.scrollback = self.scrollback.clamp(100, 50_000);
         self.shortcuts.retain(|_, s| s.is_empty() || Shortcut::parse(s).is_some());
+        self.favorites.retain(|d| d.is_absolute());
         self
+    }
+
+    pub fn is_favorite(&self, dir: &Path) -> bool {
+        self.favorites.iter().any(|f| same_folder(f, dir))
+    }
+
+    /// Adds `dir` to the favorites, or removes it when it is already one.
+    pub fn toggle_favorite(&mut self, dir: &Path) {
+        if self.is_favorite(dir) {
+            self.favorites.retain(|f| !same_folder(f, dir));
+        } else {
+            // Collecting the components drops trailing and mixed separators.
+            self.favorites.push(dir.components().collect());
+        }
+    }
+
+    /// Folder name, preceded by its parent when another favorite has the same name.
+    pub fn favorite_label(&self, dir: &Path) -> String {
+        let Some(name) = dir.file_name() else { return dir.display().to_string() };
+        let twin = |f: &&PathBuf| f.file_name().is_some_and(|n| n.eq_ignore_ascii_case(name));
+        let parent = dir.parent().and_then(Path::file_name);
+        match parent.filter(|_| self.favorites.iter().filter(twin).count() > 1) {
+            Some(p) => Path::new(p).join(name).display().to_string(),
+            None => name.to_string_lossy().into_owned(),
+        }
     }
 
     /// Effective shortcut, `None` when the user removed it.
@@ -207,6 +243,19 @@ mod tests {
             assert_eq!(Shortcut::parse(&k.stored()), Some(k));
             seen.push(k);
         }
+    }
+
+    #[test]
+    fn favorites_ignore_path_spelling_and_tell_twins_apart() {
+        let mut s = Settings::default();
+        s.toggle_favorite(Path::new(r"C:\client\api\"));
+        assert!(s.is_favorite(Path::new("c:/Client/API")));
+        assert_eq!(s.favorite_label(&s.favorites[0]), "api");
+        s.toggle_favorite(Path::new(r"C:\perso\api"));
+        assert_eq!(s.favorite_label(&s.favorites[0]), r"client\api");
+        assert_eq!(s.favorite_label(Path::new(r"C:\")), r"C:\");
+        s.toggle_favorite(Path::new("c:/client/api"));
+        assert_eq!(s.favorites, [PathBuf::from(r"C:\perso\api")]);
     }
 
     #[test]
