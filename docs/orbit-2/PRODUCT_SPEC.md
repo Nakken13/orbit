@@ -67,7 +67,7 @@ Each action has a context in `src/settings.rs`:
 | Context | Acts |
 |---|---|
 | Everywhere | always on the canvas; while a terminal or a text field has the keyboard, only with Ctrl+Shift, Ctrl+Alt or Ctrl+0 |
-| Canvas | only when no terminal is active and no text field is focused, with any key. An active terminal too small to type in does not count; one that has ended does, because its user may still be typing |
+| Canvas | with any key, only when no terminal is active, no text field is focused and no menu is open. An active terminal in which nobody can type (too small, off-screen, never started) does not count. One that has ended or could not start does, and so does one that the camera is moving to, because the user may be typing |
 
 Every action acts on the canvas, so two actions never share a combination, whatever their contexts. A combination chosen by the user wins over a default: the action whose default it was has no shortcut, and Settings names the action that has it.
 
@@ -79,7 +79,7 @@ Checked on 2026-12-23. A test in `src/settings.rs` holds the full lists and fail
 
 | Program | Source | With Ctrl+Shift | Others |
 |---|---|---|---|
-| PowerShell | PSReadLine 2.0.0 on this computer and its current `KeyBindings.cs`, Windows mode | C copy, Enter insert a line below, Left and Right select a word, 2 completion menu | Ctrl with A C H L R S V W X Y Z, ], Space, Enter, Backspace, Delete, arrows, Home, End, PageUp, PageDown; Alt with a digit, A D H, period, minus, question mark, F7; Ctrl+Alt+question mark; F1 to F4, F8 |
+| PowerShell | PSReadLine 2.0.0 on this computer and its current `KeyBindings.cs`, Windows mode | C copy, Enter insert a line below, Left and Right select a word, 2 completion menu | Ctrl with A C H L R S V W X Y Z, ], Space, Enter, Backspace, Delete, Left, Right, Home, End, PageUp, PageDown; Alt with a digit, A D H, period, minus, question mark, F7; Ctrl+Alt+question mark; F1 to F4, F8 |
 | cmd | doskey page | none | F1 to F9, Alt+F7, Alt+F10, Ctrl+Left, Ctrl+Right, Ctrl+Home, Ctrl+End, Ctrl with C D F S Z |
 | Claude Code | key binding and interactive mode pages | C copy (full screen), minus undo | nearly every Ctrl+letter, Ctrl+X chords; Alt with B D F M O P T V W Y; Shift with arrows, Home, End, Tab |
 

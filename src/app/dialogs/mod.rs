@@ -22,7 +22,7 @@ use worktree::Trees;
 pub use diagnostics::Diagnostics;
 pub use find::Find;
 pub use name::Naming;
-pub use settings::Tab;
+pub use settings::{Choice, Tab};
 
 pub enum Dialog {
     New(Box<New>),
@@ -107,6 +107,7 @@ impl App {
         let Some(mut d) = self.dialog.take() else {
             ctx.data_mut(|m| m.remove::<bool>(Id::unique("autofocus")));
             self.diagnostics = None;
+            self.choice = None;
             return;
         };
         let outcome = match &mut d {

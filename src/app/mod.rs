@@ -175,6 +175,7 @@ pub struct App {
     find: Option<dialogs::Find>,
     queue_open: bool,
     diagnostics: Option<dialogs::Diagnostics>,
+    choice: Option<dialogs::Choice>,
     notice: Option<(Notice, Instant)>,
     /// Problems found while starting. Each stays until dismissed: unsaved work may depend on it.
     problems: Vec<String>,
@@ -262,6 +263,7 @@ impl App {
             find: None,
             queue_open: false,
             diagnostics: None,
+            choice: None,
             notice: None,
             problems: notices,
             allow_close: false,

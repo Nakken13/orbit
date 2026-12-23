@@ -4,7 +4,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use eframe::egui::{Key, Modifiers};
-use serde::{Deserialize, Serialize};
+use serde::de::value::{self, StringDeserializer};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::model::Kind;
 use crate::persist::{Saved, Step};
@@ -101,6 +102,17 @@ pub struct Shortcut {
 }
 
 impl Shortcut {
+    /// The combination of a key press, `None` for a modifier: it arrives as a key of its own.
+    pub fn pressed(key: Key, m: Modifiers) -> Option<Self> {
+        use Key::*;
+        let modifier = matches!(
+            key,
+            ShiftLeft | ShiftRight | ControlLeft | ControlRight | AltLeft | AltRight | SuperLeft | SuperRight
+        );
+        let modifiers = Modifiers { ctrl: m.ctrl, shift: m.shift, alt: m.alt, ..Modifiers::NONE };
+        (!modifier).then_some(Self { modifiers, key })
+    }
+
     pub fn parse(s: &str) -> Option<Self> {
         let mut modifiers = Modifiers::NONE;
         let mut key = None;
@@ -113,7 +125,7 @@ impl Shortcut {
                 _ => return None,
             }
         }
-        key.map(|key| Self { modifiers, key })
+        Self::pressed(key?, modifiers)
     }
 
     pub fn matches(&self, key: Key, m: Modifiers) -> bool {
@@ -195,6 +207,7 @@ pub struct Settings {
     pub default_kind: Kind,
     /// Reopen every session when Orbit starts. Off: sessions wait for an explicit click.
     pub reopen_sessions: bool,
+    #[serde(deserialize_with = "known_actions")]
     pub shortcuts: BTreeMap<Action, String>,
     /// Project folders offered in the new terminal dialog, in the order they were added.
     pub favorites: Vec<PathBuf>,
@@ -210,6 +223,13 @@ pub struct Blocks {
     // Flattened because 0.1 wrote its value among the general ones. A new block has its own name.
     #[serde(flatten)]
     pub load: crate::app::chrome::monitor::LoadBar,
+}
+
+/// Skips the actions of a later build: one unknown name must not make the whole file unreadable.
+fn known_actions<'de, D: Deserializer<'de>>(d: D) -> Result<BTreeMap<Action, String>, D::Error> {
+    let known = |name: String| Action::deserialize(StringDeserializer::<value::Error>::new(name)).ok();
+    let all = BTreeMap::<String, String>::deserialize(d)?;
+    Ok(all.into_iter().filter_map(|(name, s)| Some((known(name)?, s))).collect())
 }
 
 impl Saved for Settings {
@@ -296,6 +316,11 @@ impl Settings {
         let chosen = self.shortcuts.contains_key(&action);
         let wins = |o: &Action| *o != action && (!chosen || *o < action) && self.wanted(*o) == Some(wanted);
         self.shortcuts.keys().copied().find(wins)
+    }
+
+    /// The action, other than `except`, that has this combination now.
+    pub fn holder(&self, s: Shortcut, except: Action) -> Option<Action> {
+        Action::ALL.iter().copied().find(|o| *o != except && self.shortcut(*o) == Some(s))
     }
 
     pub fn action_for(&self, key: Key, m: Modifiers, owner: Owner) -> Option<Action> {
@@ -427,6 +452,22 @@ mod tests {
         assert_eq!((s.shortcut(Action::Rename), s.taken_by(Action::Rename)), (Shortcut::parse("F6"), None));
         s.shortcuts.clear();
         assert_eq!(s.shortcut(Action::Rename), Shortcut::parse("F2"));
+    }
+
+    #[test]
+    fn a_modifier_alone_is_not_a_shortcut() {
+        // 0.1 could save one while the user was reaching for a combination.
+        for s in ["Ctrl+ControlLeft", "Shift+ShiftRight", "AltLeft", "SuperLeft"] {
+            assert_eq!(Shortcut::parse(s), None, "{s}");
+        }
+    }
+
+    #[test]
+    fn a_shortcut_for_an_action_of_a_later_build_is_skipped() {
+        let file = r#"{ "font_size": 17.0, "shortcuts": { "palette": "F6", "time_travel": "F9" } }"#;
+        let s: Settings = serde_json::from_str(file).unwrap();
+        assert_eq!((s.font_size, s.shortcuts.len()), (17.0, 1));
+        assert_eq!(s.shortcut(Action::Palette), Shortcut::parse("F6"));
     }
 
     #[test]

@@ -3,7 +3,7 @@
 use eframe::egui::{self, RichText, Sense, Stroke, Ui, Vec2};
 
 use crate::app::canvas::Menu;
-use crate::app::dialogs::{Dialog, Naming};
+use crate::app::dialogs::Dialog;
 use crate::app::{App, Live, Start};
 use crate::geometry::{self as geo, Arrange};
 use crate::model::Kind;
@@ -69,7 +69,7 @@ impl App {
         }
         self.item(ui, Action::FocusTerminal);
         if ui.button("Rename").clicked() {
-            self.dialog = Some(Dialog::name("Rename terminal", &s.name, Naming::Session(id.into())));
+            self.dialog = Some(Dialog::rename_session(&s));
         }
         self.item(ui, Action::Duplicate);
         if let Some(d) = s.cwd.clone() {
@@ -150,7 +150,7 @@ impl App {
         }
         ui.separator();
         if ui.button("Rename").clicked() {
-            self.dialog = Some(Dialog::name("Rename group", &g.name, Naming::Group(id.into())));
+            self.dialog = Some(Dialog::rename_group(&g));
         }
         ui.menu_button("Accent", |ui| {
             ui.horizontal(|ui| {

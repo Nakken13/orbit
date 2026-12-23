@@ -146,9 +146,21 @@ impl Ui {
 
     fn key(&mut self, key: Key, modifiers: Modifiers) {
         self.modifiers = modifiers;
-        let press = |pressed| Event::Key { key, physical_key: Some(key), pressed, repeat: false, modifiers };
-        self.frame(vec![press(true)]);
-        self.frame(vec![press(false)]);
+        let press =
+            |key, pressed| Event::Key { key, physical_key: Some(key), pressed, repeat: false, modifiers };
+        // The window system reports the modifiers as keys of their own.
+        let held = [
+            (modifiers.ctrl, Key::ControlLeft),
+            (modifiers.shift, Key::ShiftLeft),
+            (modifiers.alt, Key::AltLeft),
+        ];
+        let held: Vec<Key> = held.into_iter().filter_map(|(on, k)| on.then_some(k)).collect();
+        for k in &held {
+            self.frame(vec![press(*k, true)]);
+        }
+        self.frame(vec![press(key, true)]);
+        self.frame(vec![press(key, false)]);
+        self.frame(held.iter().map(|k| press(*k, false)).collect());
         self.modifiers = Modifiers::NONE;
         self.frame(vec![]);
     }

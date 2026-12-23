@@ -62,7 +62,8 @@ unreadable. While a file is not saved, a notice says so until dismissed.
 Version 2 adds `objects` to workspaces and templates. An object whose kind, or form of a known kind, this
 build cannot read keeps its content as the exact JSON text (`Content::Unknown`): it can be moved, grouped,
 deleted and undone, and is saved unchanged. This covers `content` only: a field that a later build adds to
-the object itself, or to a kind that still reads, is dropped when an earlier one saves. A text holds at most
+the object itself, or to a kind that still reads, is dropped when an earlier one saves. The same goes for the
+shortcut of an action that this build does not have. A text holds at most
 64 KB; a longer one in the file is kept as unknown content.
 
 Objects and sessions share one pile through `order`. A session without `order` was just added and lies on

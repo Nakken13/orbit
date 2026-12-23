@@ -116,7 +116,8 @@ fn a_canvas_key_reaches_the_program_of_an_active_terminal() {
     ui.key(Key::Enter, Modifiers::NONE);
     assert!(!ui.app.dialog_open());
     assert_eq!(ui.app.doc.current().session(&id).unwrap().name, "raw two");
-    assert!(!ui.screen(&id).contains("<72><"), "the program got the key once");
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(ui.screen(&id).matches("<72>").count(), 1, "the program got only the first key");
 }
 
 #[test]
@@ -152,6 +153,14 @@ fn a_canvas_key_does_nothing_while_the_camera_goes_to_the_active_terminal() {
     ui.app.focus_session(&id);
     ui.letter(Key::R, "r");
     assert!(ui.app.camera_flying() && !ui.app.dialog_open());
+
+    ui.until("the end of the flight", |a| !a.camera_flying());
+    ui.app.doc.current_mut().camera.zoom = 0.2;
+    ui.frame(vec![]);
+    ui.app.trigger(Action::ZoomIn);
+    ui.frame(vec![]);
+    ui.letter(Key::R, "r");
+    assert!(!ui.app.dialog_open(), "zooming in");
 }
 
 #[test]
@@ -175,6 +184,7 @@ fn renaming_asks_for_one_target() {
     ui.key(Key::F2, Modifiers::NONE);
     assert!(!ui.app.dialog_open());
     assert_eq!(ui.app.notices(), ["Select one terminal or group to rename"]);
+    let one = a.clone();
     ui.app.select(vec![a, b]);
     ui.key(Key::F2, Modifiers::NONE);
     assert!(!ui.app.dialog_open());
@@ -185,6 +195,16 @@ fn renaming_asks_for_one_target() {
     ui.text("s of today");
     ui.key(Key::Enter, Modifiers::NONE);
     assert!(ui.app.doc.current().groups[0].name.ends_with("s of today"));
+    // A terminal added to a selected group makes two targets.
+    let title = ui.app.doc.current().groups[0].rect;
+    ui.app.select(Vec::new());
+    ui.click(pos2(title.x as f32 + 20.0, title.y as f32 + 10.0));
+    ui.key(Key::F2, Modifiers::NONE);
+    assert!(ui.app.dialog_open(), "the group alone");
+    ui.key(Key::Escape, Modifiers::NONE);
+    ui.app.select(vec![one]);
+    ui.key(Key::F2, Modifiers::NONE);
+    assert!(!ui.app.dialog_open());
 }
 
 #[test]
@@ -233,10 +253,15 @@ fn choosing_a_shortcut_refuses_one_in_use_and_escape_only_cancels() {
     ui.key(Key::Escape, Modifiers::NONE);
     assert!(ui.app.dialog_open() && ui.texts("Press keys").is_empty());
     ui.click_text("Ctrl+Shift+K");
-    ui.key(Key::F6, Modifiers::NONE);
-    assert_eq!(ui.app.settings.shortcuts.get(&Action::Palette).map(String::as_str), Some("F6"));
+    ui.key(Key::P, CTRL_SHIFT);
+    assert_eq!(ui.app.settings.shortcuts.get(&Action::Palette).map(String::as_str), Some("Ctrl+Shift+P"));
+    // Leaving the tab gives up a choice.
+    ui.click_text("Ctrl+Shift+P");
+    ui.click_text("General");
+    ui.click_text("Shortcuts");
+    assert!(ui.texts("Press keys").is_empty());
     // Its own default is not a customisation.
-    ui.click_text("F6");
+    ui.click_text("Ctrl+Shift+P");
     ui.key(Key::K, CTRL_SHIFT);
     assert!(ui.app.settings.shortcuts.is_empty());
 }
