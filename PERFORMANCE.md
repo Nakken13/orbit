@@ -4,6 +4,8 @@ Release build, 2026-12-23. i5-11300H, 23.7 GB, Windows 11 build 26300, 1600x900 
 **Other programs kept the CPU at 100% throughout.** Memory and Orbit's own CPU time are usable;
 frame rates and latency are pessimistic and must be measured again on a quiet machine.
 Runs last 4-5 s. Terminals run a small fixture, not Claude Code, whose own memory comes on top.
+**Memory with terminals is too high in these tables**: the bench opened them before Orbit knew the size
+of a character, with 1000 x 1000 cells each. Corrected on 2026-12-24, figures to be measured again.
 
 | Terminals, idle | Private | Working set | CPU | Target (private) |
 |---|---|---|---|---|
@@ -56,7 +58,7 @@ cargo run --release --example bench -- compare
 - **Valid runs**: a run is invalid when other programs use more than 10% of the processor, while the
   terminals start or during the measurement, or in a debug build. The result says so and `compare`
   ignores it. `set` does not start on a busy machine. `--allow-busy` overrides both, only to check the
-  tool itself: with other programs at 74-100%, even private memory spread by 23% over three runs.
+  tool itself.
 - **Noise**: the runs of one scenario are spread over the whole set, and runs spoiled by other programs
   are made once more, nine at most. A figure is a regression when it is above its budget in every valid
   run, and unsettled when only most runs are above.

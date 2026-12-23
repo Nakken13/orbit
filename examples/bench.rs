@@ -186,6 +186,9 @@ impl eframe::App for Bench {
         let ctx = ui.ctx().clone();
         let t = self.at.elapsed();
         match self.phase {
+            // Before its first frame Orbit does not know the size of a character, and would open every
+            // terminal with 1000 x 1000 cells.
+            0 if self.app.frames == 0 => ctx.request_repaint(),
             0 => {
                 self.start = machine::sample();
                 (0..self.scenario.terminals).for_each(|i| self.add(i));
