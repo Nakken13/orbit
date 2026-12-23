@@ -25,9 +25,7 @@ pub fn resolve_in(name: &str, path_var: &std::ffi::OsStr) -> Option<Resolved> {
     let dirs: Vec<PathBuf> = if explicit {
         vec![PathBuf::new()]
     } else {
-        std::env::split_paths(path_var)
-            .filter(|p| p.is_absolute())
-            .collect()
+        std::env::split_paths(path_var).filter(|p| p.is_absolute()).collect()
     };
     let has_ext = given
         .extension()
@@ -47,24 +45,15 @@ pub fn resolve_in(name: &str, path_var: &std::ffi::OsStr) -> Option<Resolved> {
 }
 
 fn launchable(file: PathBuf) -> Resolved {
-    let is_batch = file
-        .extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"));
+    let is_batch =
+        file.extension().is_some_and(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"));
     if is_batch {
         let comspec = std::env::var_os("ComSpec")
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from(r"C:\Windows\System32\cmd.exe"));
-        Resolved {
-            program: comspec,
-            prefix: vec!["/d".into(), "/c".into(), file.into_os_string()],
-            is_batch,
-        }
+        Resolved { program: comspec, prefix: vec!["/d".into(), "/c".into(), file.into_os_string()], is_batch }
     } else {
-        Resolved {
-            program: file,
-            prefix: Vec::new(),
-            is_batch,
-        }
+        Resolved { program: file, prefix: Vec::new(), is_batch }
     }
 }
 

@@ -236,6 +236,8 @@ mod tests {
             assert!(arguments(&l).is_err(), "{bad}");
         }
         let bad = Conversation::Resume("not-a-uuid".into());
-        assert!(arguments(&Launch { settings: None, conversation: &bad, model: None, effort: None }).is_err());
+        assert!(
+            arguments(&Launch { settings: None, conversation: &bad, model: None, effort: None }).is_err()
+        );
     }
 }

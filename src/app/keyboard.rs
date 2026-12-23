@@ -79,8 +79,8 @@ impl App {
                     }
                 }
                 if modifiers.ctrl && !modifiers.alt && !modifiers.shift {
-                    let selected = key == Key::C
-                        && self.terminal(id).is_some_and(|t| t.selected_text().is_some());
+                    let selected =
+                        key == Key::C && self.terminal(id).is_some_and(|t| t.selected_text().is_some());
                     if selected {
                         self.copy();
                         if let Some(t) = self.terminal(id) {

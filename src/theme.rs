@@ -3,8 +3,8 @@
 use std::sync::Arc;
 
 use eframe::egui::{
-    self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, FontTweak, Margin,
-    Stroke, TextStyle, epaint::Shadow, epaint::text::VariationCoords,
+    self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, FontTweak, Margin, Stroke,
+    TextStyle, epaint::Shadow, epaint::text::VariationCoords,
 };
 
 const fn c(v: u32) -> Color32 {
@@ -34,14 +34,8 @@ pub const ERROR: Color32 = c(0xff5f5f);
 pub const SELECTION: Color32 = c(0x2f3b54);
 
 /// Muted group accents.
-pub const ACCENTS: [Color32; 6] = [
-    c(0x5f7fa8),
-    c(0x6a9478),
-    c(0xa08457),
-    c(0x9a6a6a),
-    c(0x8570a5),
-    c(0x5d9296),
-];
+pub const ACCENTS: [Color32; 6] =
+    [c(0x5f7fa8), c(0x6a9478), c(0xa08457), c(0x9a6a6a), c(0x8570a5), c(0x5d9296)];
 
 pub fn alpha(color: Color32, a: f32) -> Color32 {
     color.gamma_multiply(a.clamp(0.0, 1.0))
@@ -105,10 +99,7 @@ pub fn fonts(mono: Option<&str>) -> FontDefinitions {
         let variable = f.1 == f.2;
         (
             add("mono", system_font(f.1, 0)),
-            add(
-                "mono-bold",
-                system_font(f.2, 0).map(|d| if variable { d.tweak(weight(700.0)) } else { d }),
-            ),
+            add("mono-bold", system_font(f.2, 0).map(|d| if variable { d.tweak(weight(700.0)) } else { d })),
         )
     });
     let ui = add("ui", system_font("SegUIVar.ttf", 0).or_else(|| system_font("segoeui.ttf", 0)));
@@ -129,12 +120,7 @@ pub fn fonts(mono: Option<&str>) -> FontDefinitions {
     .filter_map(|(n, f)| add(n, system_font(f, 0)))
     .collect();
     let family = |first: [&Option<String>; 2]| {
-        first
-            .into_iter()
-            .flatten()
-            .chain(&fallback)
-            .cloned()
-            .collect::<Vec<_>>()
+        first.into_iter().flatten().chain(&fallback).cloned().collect::<Vec<_>>()
     };
     defs.families.insert(FontFamily::Monospace, family([&regular, &None]));
     defs.families.insert(FontFamily::Name(MONO_BOLD.into()), family([&bold, &regular]));

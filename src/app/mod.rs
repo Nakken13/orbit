@@ -36,6 +36,8 @@ use status::{Attention, Kind as StatusKind, Status};
 /// World-space chrome around the terminal grid.
 pub const HEADER: f64 = 32.0;
 pub const PAD: f64 = 8.0;
+/// Time a program gets to exit by itself after its terminal was closed.
+const CLOSE_GRACE: Duration = Duration::from_secs(5);
 const DEFAULT_GRID: (f64, f64) = (100.0, 30.0);
 const MIN_SIZE: (f64, f64) = (260.0, 150.0);
 
@@ -70,7 +72,7 @@ pub enum Start {
 }
 
 enum Msg {
-    Launched(String, u64, Result<Terminal, String>),
+    Launched(String, u64, Result<Box<Terminal>, String>),
     Cli(Option<Cli>),
     Folder(Option<PathBuf>),
     Worktrees(Result<Vec<crate::git::Worktree>, String>),
@@ -87,7 +89,7 @@ enum CliState {
 /// Runtime side of a session.
 struct Live {
     run: u64,
-    term: Option<Terminal>,
+    term: Option<Box<Terminal>>,
     failure: Option<String>,
     mesh: MeshCache,
     detail: Option<Detail>,
@@ -129,6 +131,8 @@ pub struct App {
     dirty_since: Option<Instant>,
 
     live: HashMap<String, Live>,
+    /// Closed terminals whose process has not ended yet. Quitting waits for them.
+    closing: Vec<Box<Terminal>>,
     runs: u64,
     hub: Option<Arc<Hub>>,
     git: GitCache,
@@ -233,6 +237,7 @@ impl App {
             save_thread: Some(save_thread),
             dirty_since: None,
             live: HashMap::new(),
+            closing: Vec::new(),
             runs: 0,
             hub,
             cli: CliState::Searching,
@@ -281,7 +286,7 @@ impl App {
 
     #[doc(hidden)]
     pub fn terminal(&self, id: &str) -> Option<&Terminal> {
-        self.live.get(id)?.term.as_ref()
+        self.live.get(id)?.term.as_deref()
     }
 
     #[doc(hidden)]
@@ -392,12 +397,8 @@ impl App {
         let center = camera.visible(self.view.w, self.view.h).center();
         if !s.rect.is_valid() {
             let w = self.doc.current();
-            let taken: Vec<_> = w
-                .sessions
-                .iter()
-                .map(|s| s.rect)
-                .chain(w.groups.iter().map(model::Group::shown))
-                .collect();
+            let taken: Vec<_> =
+                w.sessions.iter().map(|s| s.rect).chain(w.groups.iter().map(model::Group::shown)).collect();
             s.rect = free_slot(self.default_size(), center, &taken);
         }
         let id = s.id.clone();
@@ -454,6 +455,7 @@ impl App {
             let result = Terminal::spawn(&command, grid, scrollback, waker, move |_| {
                 exit.wake(Duration::ZERO);
             })
+            .map(Box::new)
             .map_err(|e| start_error(&command, &e));
             if let (Ok(t), Some(h)) = (&result, &hub) {
                 h.set_owner(&id, t.pty().owner_check());
@@ -532,10 +534,9 @@ impl App {
                 }
                 (resolve("cmd").ok_or_else(|| not_found("cmd.exe"))?, args)
             }
-            Kind::Custom { program, args } => (
-                resolve(program).ok_or_else(|| not_found(program))?,
-                args.iter().map(Into::into).collect(),
-            ),
+            Kind::Custom { program, args } => {
+                (resolve(program).ok_or_else(|| not_found(program))?, args.iter().map(Into::into).collect())
+            }
         };
         let mut full = program.prefix;
         full.extend(args);
@@ -545,7 +546,10 @@ impl App {
     /// Removes a session. A running program gets a close request first and is only ended after a
     /// grace period.
     fn remove_session(&mut self, id: &str) {
-        self.live.remove(id);
+        if let Some(t) = self.live.remove(id).and_then(|l| l.term) {
+            t.pty().close(CLOSE_GRACE);
+            self.closing.push(t);
+        }
         if let Some(h) = &self.hub {
             h.remove(id);
         }
@@ -574,12 +578,15 @@ impl App {
             return Status::plain(StatusKind::Launching, "");
         };
         if let Some(code) = term.pty().exit_code() {
-            let reason = if code == 0 { "Finished normally".into() } else { format!("Exit code {}", code as i32) };
+            let reason =
+                if code == 0 { "Finished normally".into() } else { format!("Exit code {}", code as i32) };
             return Status::plain(StatusKind::Exited, reason);
         }
         match self.hub.as_ref().and_then(|h| h.view(&s.id)) {
             Some(v) => Status::from_agent(&v),
-            None if s.kind.is_claude() => Status::plain(StatusKind::Unknown, "State detection is unavailable"),
+            None if s.kind.is_claude() => {
+                Status::plain(StatusKind::Unknown, "State detection is unavailable")
+            }
             None => Status::plain(StatusKind::Shell, ""),
         }
     }
@@ -621,12 +628,7 @@ impl App {
 
     /// Area not covered by the floating bars.
     fn free_view(&self) -> geo::Rect {
-        geo::Rect::new(
-            24.0,
-            64.0,
-            (self.view.w - 48.0).max(100.0),
-            (self.view.h - 64.0 - 60.0).max(100.0),
-        )
+        geo::Rect::new(24.0, 64.0, (self.view.w - 48.0).max(100.0), (self.view.h - 64.0 - 60.0).max(100.0))
     }
 
     fn fly_to(&mut self, to: Camera) {
@@ -689,7 +691,10 @@ impl App {
         let camera = self.doc.current().camera;
         let s = camera.rect_to_screen(r);
         let f = self.free_view();
-        let inside = s.x >= f.x - 1.0 && s.y >= f.y - 1.0 && s.right() <= f.right() + 1.0 && s.bottom() <= f.bottom() + 1.0;
+        let inside = s.x >= f.x - 1.0
+            && s.y >= f.y - 1.0
+            && s.right() <= f.right() + 1.0
+            && s.bottom() <= f.bottom() + 1.0;
         if !inside || camera.zoom < 0.75 {
             self.fly_to(Camera::fitting(r, f, 1.0));
         }
@@ -779,7 +784,8 @@ impl App {
             }
             // Reading order keeps the arrangement predictable.
             ids.sort_by(|a, b| {
-                let key = |i: &String| w.session(i).map_or((0.0, 0.0), |s| ((s.rect.y / 80.0).round(), s.rect.x));
+                let key =
+                    |i: &String| w.session(i).map_or((0.0, 0.0), |s| ((s.rect.y / 80.0).round(), s.rect.x));
                 key(a).partial_cmp(&key(b)).unwrap_or(std::cmp::Ordering::Equal)
             });
             let rects: Vec<_> = ids.iter().filter_map(|i| w.session(i)).map(|s| s.rect).collect();
@@ -994,9 +1000,7 @@ impl App {
     }
 
     fn paste_now(&mut self, id: &str, text: &str) {
-        let sent = self
-            .terminal(id)
-            .map(|t| t.send(&crate::terminal::input::encode_paste(text, t.mode())));
+        let sent = self.terminal(id).map(|t| t.send(&crate::terminal::input::encode_paste(text, t.mode())));
         if matches!(sent, Some(Err(_))) {
             self.error("The terminal did not accept the text");
         }
@@ -1075,7 +1079,7 @@ impl App {
     fn collect_clipboard(&mut self, focused: bool) {
         let mut accepted = None;
         for (id, l) in &self.live {
-            if let Some(text) = l.term.as_ref().and_then(Terminal::take_clipboard)
+            if let Some(text) = l.term.as_ref().and_then(|t| t.take_clipboard())
                 && focused
                 && self.active.as_ref() == Some(id)
             {
@@ -1119,6 +1123,7 @@ impl eframe::App for App {
         }
         self.receive();
         self.track_sessions(focused);
+        self.closing.retain(|t| t.pty().is_running());
         self.collect_clipboard(focused);
         for a in std::mem::take(&mut self.actions) {
             self.run(a);
@@ -1173,10 +1178,16 @@ impl eframe::App for App {
         for t in &live {
             t.pty().close(Duration::from_millis(2500));
         }
-        let deadline = Instant::now() + Duration::from_secs(3);
-        while live.iter().any(|t| t.pty().is_running()) && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        // The grace period of terminals closed a moment ago is longer and already running.
+        let start = Instant::now();
+        let wait = |terms: &[Box<Terminal>], limit: Duration| {
+            while terms.iter().any(|t| t.pty().is_running()) && start.elapsed() < limit {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        wait(&live, Duration::from_secs(3));
+        wait(&self.closing, CLOSE_GRACE + Duration::from_millis(500));
+        self.closing.clear();
         if let Some(t) = self.save_thread.take() {
             let _ = t.join();
         }
@@ -1211,9 +1222,7 @@ fn start_saver(dir: PathBuf, tx: Sender<Msg>, ctx: Context) -> (Sender<Save>, st
 fn bridge_path() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let dir = exe.parent()?;
-    [dir.join("orbit-hook.exe"), dir.parent()?.join("orbit-hook.exe")]
-        .into_iter()
-        .find(|p| p.is_file())
+    [dir.join("orbit-hook.exe"), dir.parent()?.join("orbit-hook.exe")].into_iter().find(|p| p.is_file())
 }
 
 fn start_error(c: &pty::Command, e: &std::io::Error) -> String {

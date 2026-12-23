@@ -51,6 +51,9 @@ pub struct AgentView {
     pub snoozed: bool,
 }
 
+/// Shows a notification: title, body, tag.
+type Toaster = Box<dyn Fn(&str, &str, &str) + Send + Sync>;
+
 pub struct Hub {
     entries: Mutex<HashMap<String, Entry>>,
     due: Mutex<Vec<(u64, String, u64)>>,
@@ -58,7 +61,7 @@ pub struct Hub {
     start: Instant,
     pipe: String,
     waker: Arc<dyn Waker>,
-    toaster: Box<dyn Fn(&str, &str, &str) + Send + Sync>,
+    toaster: Toaster,
     pub notify_actions: AtomicBool,
     pub notify_finished: AtomicBool,
     pub window_focused: AtomicBool,
@@ -213,9 +216,7 @@ impl Hub {
         let s = e.tracker.snapshot();
         if s.epoch > e.notified && self.wants_toast(s.state) {
             e.notified = s.epoch;
-            self.due
-                .lock()
-                .push((now + TOAST_DELAY_MS, event.terminal.clone(), s.epoch));
+            self.due.lock().push((now + TOAST_DELAY_MS, event.terminal.clone(), s.epoch));
             self.due_ready.notify_one();
         }
         drop(entries);
@@ -246,8 +247,7 @@ impl Hub {
                     }
                     match due.iter().map(|d| d.0).min() {
                         Some(next) => {
-                            self.due_ready
-                                .wait_for(&mut due, Duration::from_millis(next - now));
+                            self.due_ready.wait_for(&mut due, Duration::from_millis(next - now));
                         }
                         None => self.due_ready.wait(&mut due),
                     }
@@ -271,9 +271,7 @@ impl Hub {
         loop {
             // SAFETY: the pipe handle is owned by this thread; buffers are valid for their length.
             unsafe {
-                if ConnectNamedPipe(pipe.raw(), null_mut()) == 0
-                    && GetLastError() != ERROR_PIPE_CONNECTED
-                {
+                if ConnectNamedPipe(pipe.raw(), null_mut()) == 0 && GetLastError() != ERROR_PIPE_CONNECTED {
                     std::thread::sleep(Duration::from_millis(50));
                     DisconnectNamedPipe(pipe.raw());
                     continue;

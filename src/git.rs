@@ -54,11 +54,7 @@ pub fn inspect(dir: &Path) -> Option<RepoInfo> {
         None => head.chars().take(8).collect(),
     };
     // `<repo>/.git/worktrees/<name>`: name the repository, not the worktree folder.
-    let main_root = if linked {
-        git_dir.ancestors().nth(3).unwrap_or(root)
-    } else {
-        root
-    };
+    let main_root = if linked { git_dir.ancestors().nth(3).unwrap_or(root) } else { root };
     Some(RepoInfo {
         name: main_root.file_name()?.to_string_lossy().into_owned(),
         branch,
@@ -110,18 +106,33 @@ fn git_dirs(root: &Path) -> Option<(PathBuf, PathBuf)> {
     } else {
         dir.clone()
     };
-    Some((dir, common))
+    // The same test Git applies. A directory it would reject makes it search the parents instead.
+    let genuine =
+        dir.join("HEAD").is_file() && common.join("objects").is_dir() && common.join("refs").is_dir();
+    genuine.then_some((dir, common))
 }
 
 /// Settings that neither start programs nor make `git status` or a checkout read other places.
 fn is_inert_key(section: &str, key: &str) -> bool {
     let keys: &[&str] = match section {
         "core" => &[
-            "repositoryformatversion", "filemode", "bare", "logallrefupdates", "symlinks", "ignorecase",
-            "precomposeunicode", "autocrlf", "safecrlf", "eol", "longpaths", "quotepath",
+            "repositoryformatversion",
+            "filemode",
+            "bare",
+            "logallrefupdates",
+            "symlinks",
+            "ignorecase",
+            "precomposeunicode",
+            "autocrlf",
+            "safecrlf",
+            "eol",
+            "longpaths",
+            "quotepath",
         ],
         "remote" => &["url", "pushurl", "fetch", "tagopt", "prune", "gh-resolved"],
-        "branch" => &["remote", "merge", "rebase", "pushremote", "description", "vscode-merge-base", "gh-merge-base"],
+        "branch" => {
+            &["remote", "merge", "rebase", "pushremote", "description", "vscode-merge-base", "gh-merge-base"]
+        }
         "user" => &["name", "email"],
         "pull" => &["rebase", "ff"],
         "push" => &["default", "autosetupremote", "followtags"],
@@ -135,11 +146,8 @@ fn is_inert_key(section: &str, key: &str) -> bool {
 /// unreadable, unknown or unusual counts as unsafe.
 pub fn is_inert(root: &Path) -> bool {
     let Some((dir, common)) = git_dirs(root) else { return false };
-    let elsewhere = [
-        dir.join("config.worktree"),
-        common.join("config.worktree"),
-        common.join("objects/info/alternates"),
-    ];
+    let elsewhere =
+        [dir.join("config.worktree"), common.join("config.worktree"), common.join("objects/info/alternates")];
     if elsewhere.iter().any(|p| p.exists()) {
         return false;
     }
@@ -154,14 +162,29 @@ fn config_is_inert(text: &str) -> bool {
             return false;
         }
         if let Some(head) = line.strip_prefix('[') {
-            // Git also allows a setting on the section line itself; that form is refused.
-            let Some(head) = head.strip_suffix(']') else { return false };
-            section = head.split([' ', '\t', '"']).next().unwrap_or_default().to_ascii_lowercase();
-            return true;
+            return match section_name(head) {
+                Some(name) => {
+                    section = name;
+                    true
+                }
+                None => false,
+            };
         }
         let key = line.split('=').next().unwrap_or_default().trim().to_ascii_lowercase();
         is_inert_key(&section, &key)
     })
+}
+
+/// Section of a header after its `[`. Only `name]` and `name "sub"]` with nothing else on the line
+/// are accepted, because Git also reads a setting that follows the bracket.
+fn section_name(head: &str) -> Option<String> {
+    let body = head.strip_suffix(']')?;
+    let (name, sub) = body.split_once(' ').unwrap_or((body, "\"\""));
+    let sub = sub.strip_prefix('"')?.strip_suffix('"')?;
+    let plain = !sub.contains(['"', '\\', '[', ']']) && name.chars().all(|c| c.is_ascii_alphabetic());
+    let name = name.to_ascii_lowercase();
+    let known = ["core", "remote", "branch", "user", "pull", "push", "init"].contains(&name.as_str());
+    (plain && known).then_some(name)
 }
 
 /// Uncommitted changes to tracked files, or `None` when that cannot be determined safely.
@@ -180,6 +203,8 @@ fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
         .args(["-c", "safe.bareRepository=explicit", "-c", "credential.helper="])
         .args(["-c", "protocol.allow=never"])
         .env("GIT_NO_LAZY_FETCH", "1")
+        // Git must use the repository that was checked, never one further up.
+        .env("GIT_CEILING_DIRECTORIES", dir.parent().unwrap_or(dir))
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
         .arg("-C")
@@ -205,17 +230,45 @@ pub struct Worktree {
     pub branch: Option<String>,
 }
 
+/// Working trees of the repository containing `dir`, main one first. Reads Git's records directly,
+/// so listing never starts a program in a repository the user has not vouched for.
 pub fn worktrees(dir: &Path) -> Result<Vec<Worktree>, String> {
-    Ok(parse_worktrees(&git(dir, &["worktree", "list", "--porcelain"])?))
+    const NONE: &str = "No Git repository here";
+    let root = dir.ancestors().find(|a| a.join(".git").exists()).ok_or(NONE)?;
+    let (_, common) = git_dirs(root).ok_or(NONE)?;
+    let common = std::path::absolute(common).map_err(|e| e.to_string())?;
+    let common = normalize(&common);
+    let branch = |git_dir: &Path| {
+        let head = std::fs::read_to_string(git_dir.join("HEAD")).ok()?;
+        Some(head.trim().strip_prefix("ref: refs/heads/")?.to_owned())
+    };
+    let mut out = Vec::new();
+    if common.ends_with(".git")
+        && let Some(main) = common.parent()
+    {
+        out.push(Worktree { path: main.to_owned(), branch: branch(&common) });
+    }
+    for entry in std::fs::read_dir(common.join("worktrees")).into_iter().flatten().flatten() {
+        let record = entry.path();
+        let Ok(link) = std::fs::read_to_string(record.join("gitdir")) else { continue };
+        let Some(tree) = record.join(link.trim()).parent().map(normalize) else { continue };
+        if same_volume(&tree, root) && tree.is_dir() {
+            out.push(Worktree { path: tree, branch: branch(&record) });
+        }
+    }
+    Ok(out)
 }
 
-fn parse_worktrees(text: &str) -> Vec<Worktree> {
-    let mut out: Vec<Worktree> = Vec::new();
-    for line in text.lines() {
-        if let Some(p) = line.strip_prefix("worktree ") {
-            out.push(Worktree { path: PathBuf::from(p), branch: None });
-        } else if let (Some(b), Some(w)) = (line.strip_prefix("branch refs/heads/"), out.last_mut()) {
-            w.branch = Some(b.to_owned());
+/// Resolves `.` and `..` textually and uses Windows separators.
+fn normalize(p: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for c in p.components() {
+        match c {
+            Component::ParentDir => {
+                out.pop();
+            }
+            Component::CurDir => {}
+            c => out.push(c),
         }
     }
     out
@@ -240,7 +293,8 @@ pub fn worktree_path(repo_root: &Path, branch: &str) -> Option<PathBuf> {
 }
 
 /// Creates a new branch in a new worktree. Fails if either already exists; changes nothing else.
-pub fn create_worktree(dir: &Path, branch: &str) -> Result<PathBuf, String> {
+/// Without `trusted`, refuses repositories whose configuration could start programs.
+pub fn create_worktree(dir: &Path, branch: &str, trusted: bool) -> Result<PathBuf, String> {
     if !valid_branch(branch) {
         return Err("Branch names may use letters, digits, - _ . and /".into());
     }
@@ -249,7 +303,12 @@ pub fn create_worktree(dir: &Path, branch: &str) -> Result<PathBuf, String> {
     if path.exists() {
         return Err(format!("{} already exists", path.display()));
     }
-    git(dir, &["worktree", "add", "-b", branch, "--", &path.to_string_lossy()])?;
+    let here = dir.ancestors().find(|a| a.join(".git").exists()).ok_or("No Git repository here")?;
+    // Checked here, immediately before Git runs, not when the dialog opened.
+    if !trusted && !is_inert(here) {
+        return Err("This repository has its own Git settings. Confirm that you trust it first".into());
+    }
+    git(here, &["worktree", "add", "-b", branch, "--", &path.to_string_lossy()])?;
     Ok(path)
 }
 
@@ -274,10 +333,8 @@ impl GitCache {
         let cache = entries.clone();
         let check_dirty = Arc::new(AtomicBool::new(false));
         let dirty = check_dirty.clone();
-        let _ = std::thread::Builder::new()
-            .name("orbit-git".into())
-            .stack_size(256 * 1024)
-            .spawn(move || {
+        let _ =
+            std::thread::Builder::new().name("orbit-git".into()).stack_size(256 * 1024).spawn(move || {
                 for dir in rx {
                     let info = inspect(&dir).map(|mut i| {
                         if dirty.load(Ordering::Relaxed) {
@@ -304,8 +361,7 @@ impl GitCache {
             map.insert(dir.to_owned(), Slot::default());
         }
         let slot = map.get_mut(dir)?;
-        if slot.requested.is_none_or(|t| t.elapsed() > TTL)
-            && self.requests.try_send(dir.to_owned()).is_ok()
+        if slot.requested.is_none_or(|t| t.elapsed() > TTL) && self.requests.try_send(dir.to_owned()).is_ok()
         {
             slot.requested = Some(Instant::now());
         }
@@ -331,7 +387,9 @@ mod tests {
     fn hostile_repositories_are_not_followed_or_executed() {
         let base = std::env::temp_dir().join(format!("orbit-evil-{}", crate::platform::uuid_v4()));
         std::fs::create_dir_all(&base).unwrap();
-        for target in ["//host.invalid/share/x", r"\\host.invalid\share\x", r"\\?\UNC\host.invalid\s\x", r"\\.\pipe\x"] {
+        for target in
+            ["//host.invalid/share/x", r"\\host.invalid\share\x", r"\\?\UNC\host.invalid\s\x", r"\\.\pipe\x"]
+        {
             std::fs::write(base.join(".git"), format!("gitdir: {target}")).unwrap();
             assert_eq!(inspect(&base), None, "{target}");
         }
@@ -340,10 +398,30 @@ mod tests {
         assert_eq!(is_dirty(&base), Some(false));
         let config = base.join(".git/config");
         let clean = std::fs::read_to_string(&config).unwrap();
-        for bad in ["[filter \"x\"]\n\tclean = calc.exe\n", "[include]\n\tpath = x\n", "[core]\n\tfsmonitor = calc.exe\n", "[remote \"o\"]\n\tpromisor = true\n", "[remote \"o\"] uploadpack = calc.exe\n", "[core]\n\tworktree = //host/x\n", "[user]\n\tname = a\\\nb\n"] {
+        for bad in [
+            "[filter \"x\"]\n\tclean = calc.exe\n",
+            "[include]\n\tpath = x\n",
+            "[core]\n\tfsmonitor = calc.exe\n",
+            "[remote \"o\"]\n\tpromisor = true\n",
+            "[remote \"o\"] uploadpack = calc.exe\n",
+            "[core]\n\tworktree = //host/x\n",
+            "[user]\n\tname = a\\\nb\n",
+            "[filter \"x\"] clean = calc.exe #]\n",
+            "[core] fsmonitor = calc.exe ;]\n",
+            "[core]fsmonitor = calc.exe #]\n",
+            "[lfs]\n",
+        ] {
             std::fs::write(&config, format!("{clean}{bad}")).unwrap();
             assert_eq!(is_dirty(&base), None, "{bad}");
         }
+        std::fs::write(&config, format!("{clean}[remote \"origin\"]\n\turl = https://example.invalid/x\n[branch \"feat/a.b\"]\n\tremote = origin\n")).unwrap();
+        assert_eq!(is_dirty(&base), Some(false));
+        // An incomplete repository would make Git climb to one that was never checked.
+        std::fs::create_dir_all(base.join("inner/.git")).unwrap();
+        std::fs::write(base.join("inner/.git/config"), &clean).unwrap();
+        assert_eq!(is_dirty(&base.join("inner")), None);
+        assert!(git(&base.join("inner"), &["status"]).is_err());
+        assert!(create_worktree(&base.join("inner"), "x", false).is_err());
         // A missing or redirected configuration fails closed.
         std::fs::remove_file(&config).unwrap();
         assert_eq!(is_dirty(&base), None);
@@ -360,7 +438,17 @@ mod tests {
         std::fs::create_dir_all(repo.join("sub")).unwrap();
         for args in [
             &["init", "-q", "-b", "main"][..],
-            &["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "x"],
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@example.invalid",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "x",
+            ],
         ] {
             git(&repo, args).unwrap();
         }
@@ -368,13 +456,13 @@ mod tests {
         assert_eq!((info.name.as_str(), info.branch.as_str()), ("demo", "main"));
         assert!(!info.is_linked_worktree);
 
-        let path = create_worktree(&repo, "feat/search").unwrap();
+        let path = create_worktree(&repo, "feat/search", false).unwrap();
         assert!(path.ends_with("demo-feat-search"));
         let linked = inspect(&path).unwrap();
         assert_eq!((linked.name.as_str(), linked.branch.as_str()), ("demo", "feat/search"));
         assert!(linked.is_linked_worktree);
         assert_eq!(worktrees(&repo).unwrap().len(), 2);
-        assert!(create_worktree(&repo, "feat/search").is_err(), "never overwrites");
+        assert!(create_worktree(&repo, "feat/search", false).is_err(), "never overwrites");
         std::fs::remove_dir_all(base).unwrap();
     }
 }

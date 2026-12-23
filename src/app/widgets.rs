@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use eframe::egui::text::{LayoutJob, TextWrapping};
 use eframe::egui::{
-    self, Align2, Color32, CornerRadius, FontId, Frame, Galley, Margin, Painter, Pos2, Rect, Response,
-    Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
+    self, Align2, Color32, CornerRadius, FontId, Frame, Galley, Margin, Painter, Pos2, Rect, Response, Sense,
+    Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
 };
 
 use super::status::{Status, elapsed};
@@ -95,9 +95,11 @@ fn paint_button(ui: &Ui, r: &Response, rect: Rect, on: bool) {
 pub fn primary(ui: &mut Ui, enabled: bool, label: &str) -> Response {
     ui.add_enabled(
         enabled,
-        egui::Button::new(egui::RichText::new(label).color(theme::CANVAS).family(egui::FontFamily::Name(
-            theme::SEMIBOLD.into(),
-        )))
+        egui::Button::new(
+            egui::RichText::new(label)
+                .color(theme::CANVAS)
+                .family(egui::FontFamily::Name(theme::SEMIBOLD.into())),
+        )
         .fill(theme::TEXT)
         .stroke(Stroke::NONE)
         .min_size(vec2(88.0, 30.0)),

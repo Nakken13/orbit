@@ -5,9 +5,7 @@ use std::ptr::{null, null_mut};
 
 use windows_sys::Win32::Foundation::FILETIME;
 use windows_sys::Win32::System::JobObjects::*;
-use windows_sys::Win32::System::ProcessStatus::{
-    GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX,
-};
+use windows_sys::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX};
 use windows_sys::Win32::System::Threading::{
     GetCurrentProcess, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
 };
@@ -25,8 +23,8 @@ impl Job {
     pub fn new() -> std::io::Result<Self> {
         // SAFETY: documented calls with valid pointers and sizes.
         unsafe {
-            let job = Handle::new(CreateJobObjectW(null(), null()))
-                .ok_or_else(std::io::Error::last_os_error)?;
+            let job =
+                Handle::new(CreateJobObjectW(null(), null())).ok_or_else(std::io::Error::last_os_error)?;
             let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = zeroed();
             info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_BREAKAWAY_OK;
             SetInformationJobObject(
@@ -70,8 +68,7 @@ impl Job {
     pub fn contains(&self, pid: u32) -> bool {
         // SAFETY: the process handle is owned and valid for the query.
         unsafe {
-            let Some(p) = Handle::new(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid))
-            else {
+            let Some(p) = Handle::new(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid)) else {
                 return false;
             };
             let mut result = 0;

@@ -11,9 +11,15 @@ fn main() {
         message("Orbit is already running.");
         return;
     };
-    let run = eframe::run_native("Orbit", native_options([1440.0, 900.0]), Box::new(|cc| Ok(Box::new(App::new(cc)))));
+    let run = eframe::run_native(
+        "Orbit",
+        native_options([1440.0, 900.0]),
+        Box::new(|cc| Ok(Box::new(App::new(cc)))),
+    );
     if let Err(e) = run {
-        message(&format!("Orbit could not open its window.\n\n{e}\n\nA graphics driver with OpenGL 2.1 or later is required."));
+        message(&format!(
+            "Orbit could not open its window.\n\n{e}\n\nA graphics driver with OpenGL 2.1 or later is required."
+        ));
     }
 }
 
@@ -21,7 +27,13 @@ fn main() {
 fn lock(dir: &std::path::Path) -> Option<std::fs::File> {
     use std::os::windows::fs::OpenOptionsExt;
     std::fs::create_dir_all(dir).ok()?;
-    std::fs::OpenOptions::new().write(true).create(true).truncate(false).share_mode(0).open(dir.join("orbit.lock")).ok()
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .share_mode(0)
+        .open(dir.join("orbit.lock"))
+        .ok()
 }
 
 fn message(text: &str) {

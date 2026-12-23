@@ -49,16 +49,13 @@ pub fn reduce(payload: &[u8]) -> Option<HookEvent> {
             .filter(|s| !s.is_empty())
             .map(|s| s.chars().filter(|c| !c.is_control()).take(MAX_FIELD).collect::<String>())
     };
-    let background_agents = v
-        .get("background_tasks")
-        .and_then(Value::as_array)
-        .map_or(0, |tasks| {
-            tasks
-                .iter()
-                .filter_map(|t| t.get("type").and_then(Value::as_str))
-                .filter(|t| matches!(*t, "subagent" | "workflow" | "teammate" | "cloud session"))
-                .count() as u32
-        });
+    let background_agents = v.get("background_tasks").and_then(Value::as_array).map_or(0, |tasks| {
+        tasks
+            .iter()
+            .filter_map(|t| t.get("type").and_then(Value::as_str))
+            .filter(|t| matches!(*t, "subagent" | "workflow" | "teammate" | "cloud session"))
+            .count() as u32
+    });
     Some(HookEvent {
         event: get("hook_event_name")?,
         session: get("session_id")?,
@@ -66,16 +63,12 @@ pub fn reduce(payload: &[u8]) -> Option<HookEvent> {
         tool: get("tool_name"),
         tool_use: get("tool_use_id"),
         notification: get("notification_type"),
-        error: get("error").filter(|_| {
-            v.get("hook_event_name").and_then(Value::as_str) == Some("StopFailure")
-        }),
+        error: get("error")
+            .filter(|_| v.get("hook_event_name").and_then(Value::as_str) == Some("StopFailure")),
         source: get("source"),
         reason: get("reason").filter(|_| {
             // PermissionDenied reasons may quote the command; only lifecycle reasons are enums.
-            matches!(
-                v.get("hook_event_name").and_then(Value::as_str),
-                Some("SessionEnd" | "Interrupt")
-            )
+            matches!(v.get("hook_event_name").and_then(Value::as_str), Some("SessionEnd" | "Interrupt"))
         }),
         background_agents,
         ..HookEvent::default()

@@ -9,8 +9,8 @@ use alacritty_terminal::index::{Column, Line, Point as Cell, Side};
 use alacritty_terminal::selection::SelectionType;
 use alacritty_terminal::term::TermMode;
 use eframe::egui::{
-    self, Align2, Color32, CursorIcon, Event, Modifiers, MouseWheelUnit, Painter, PointerButton, Pos2,
-    Rect, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
+    self, Align2, Color32, CursorIcon, Event, Modifiers, MouseWheelUnit, Painter, PointerButton, Pos2, Rect,
+    Sense, Shape, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
 };
 
 use super::status::{Kind as StatusKind, Status};
@@ -19,9 +19,9 @@ use super::{App, HEADER, MIN_SIZE, PAD, Start};
 use crate::geometry::{self as geo, Detail, Guide, detail, point, snap};
 use crate::icons::{self, Icon};
 use crate::model::{self, GROUP_TITLE, Session};
+use crate::terminal::NEVER;
 use crate::terminal::input::{MouseEvent, encode_mouse};
 use crate::terminal::render::{CursorLook, Spec, cell_size, last_content_row};
-use crate::terminal::NEVER;
 use crate::theme;
 
 #[derive(Default)]
@@ -158,7 +158,11 @@ impl App {
             }
             if r.contains(p) {
                 let header = self.header_height(self.detail_of(&s.id));
-                return if p.y < r.top() + header { Hit::Header(s.id.clone()) } else { Hit::Body(s.id.clone()) };
+                return if p.y < r.top() + header {
+                    Hit::Header(s.id.clone())
+                } else {
+                    Hit::Body(s.id.clone())
+                };
             }
         }
         w.groups
@@ -267,7 +271,9 @@ impl App {
             }
         });
         let keyboard_in_terminal = self.keyboard_target(ui.ctx()).is_some();
-        if button == PointerButton::Middle || (button == PointerButton::Primary && space && !keyboard_in_terminal) {
+        if button == PointerButton::Middle
+            || (button == PointerButton::Primary && space && !keyboard_in_terminal)
+        {
             self.flight = None;
             self.zoom_goal = None;
             self.canvas.gesture = Gesture::Pan;
@@ -333,8 +339,12 @@ impl App {
                 self.active = Some(id.clone());
                 self.raise(&id);
                 let w = self.doc.current();
-                let sessions =
-                    w.sessions.iter().filter(|s| self.selection.contains(&s.id)).map(|s| (s.id.clone(), s.rect)).collect();
+                let sessions = w
+                    .sessions
+                    .iter()
+                    .filter(|s| self.selection.contains(&s.id))
+                    .map(|s| (s.id.clone(), s.rect))
+                    .collect();
                 self.begin_move(at, sessions, None);
             }
             Hit::Body(id) => self.press_body(&id, p, clicks, m),
@@ -348,7 +358,12 @@ impl App {
         }
     }
 
-    fn begin_move(&mut self, start: geo::Point, sessions: Vec<(String, geo::Rect)>, group: Option<(String, geo::Rect)>) {
+    fn begin_move(
+        &mut self,
+        start: geo::Point,
+        sessions: Vec<(String, geo::Rect)>,
+        group: Option<(String, geo::Rect)>,
+    ) {
         let before = self.doc.current().layout();
         self.canvas.gesture =
             Gesture::Move(Move { start, sessions, group, before, guides: Vec::new(), moved: false });
@@ -604,8 +619,8 @@ impl App {
                 if self.active.as_ref() == Some(id) && !m.shift && self.keyboard_target(ui.ctx()).is_some() {
                     self.report_motion(&id.clone(), p, MouseEvent::Move, m);
                 }
-                let link = m.ctrl
-                    && self.cell_at(id, p).is_some_and(|(c, r, _)| self.link_at(id, c, r).is_some());
+                let link =
+                    m.ctrl && self.cell_at(id, p).is_some_and(|(c, r, _)| self.link_at(id, c, r).is_some());
                 if link { CursorIcon::PointingHand } else { CursorIcon::Text }
             }
             Hit::Canvas if space => CursorIcon::Grab,
@@ -732,7 +747,9 @@ impl App {
         let mut waiting = None::<u64>;
         for s in &sessions {
             let status = self.status(s);
-            if let (Some(since), true) = (status.since_ms, status.needs_attention() || status.kind == StatusKind::Working) {
+            if let (Some(since), true) =
+                (status.since_ms, status.needs_attention() || status.kind == StatusKind::Working)
+            {
                 let age = now.saturating_sub(since);
                 waiting = Some(waiting.map_or(age, |w| w.min(age)));
             }
@@ -792,11 +809,16 @@ impl App {
             return;
         }
         let z = self.zoom();
-        let accent = g.accent.map_or(theme::SECONDARY, |a| theme::ACCENTS[usize::from(a) % theme::ACCENTS.len()]);
+        let accent =
+            g.accent.map_or(theme::SECONDARY, |a| theme::ACCENTS[usize::from(a) % theme::ACCENTS.len()]);
         let selected = self.selected_group.as_ref() == Some(&g.id);
         let radius = (12.0 * z).clamp(4.0, 12.0);
         p.rect_filled(r, radius, theme::alpha(accent, if g.collapsed { 0.10 } else { 0.05 }));
-        let line = if selected { Stroke::new(1.5, theme::FOCUS) } else { Stroke::new(1.0, theme::alpha(accent, 0.45)) };
+        let line = if selected {
+            Stroke::new(1.5, theme::FOCUS)
+        } else {
+            Stroke::new(1.0, theme::alpha(accent, 0.45))
+        };
         p.rect_stroke(r, radius, line, StrokeKind::Inside);
         let title = self.group_title_rect(g);
         let font = theme::semibold(quantize((14.0 * z).clamp(11.0, 20.0)));
@@ -832,7 +854,12 @@ impl App {
             if left + width > r.right() - 8.0 {
                 break;
             }
-            icons::draw(p, k.icon(), Rect::from_center_size(pos2(left + 6.0, y), Vec2::splat(12.0)), k.color());
+            icons::draw(
+                p,
+                k.icon(),
+                Rect::from_center_size(pos2(left + 6.0, y), Vec2::splat(12.0)),
+                k.color(),
+            );
             left += 15.0;
             left += text(p, pos2(left, y), &label, small.clone(), k.color(), 40.0) + 10.0;
         }
@@ -862,13 +889,29 @@ impl App {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn paint_session(&mut self, ui: &mut Ui, p: &Painter, area: Rect, s: &Session, r: Rect, status: &Status, now: u64, shared: bool) {
+    fn paint_session(
+        &mut self,
+        ui: &mut Ui,
+        p: &Painter,
+        area: Rect,
+        s: &Session,
+        r: Rect,
+        status: &Status,
+        now: u64,
+        shared: bool,
+    ) {
         let z = self.zoom();
-        let level = detail(z.into(), r.width().into(), r.height().into(), self.live.get(&s.id).and_then(|l| l.detail));
+        let level = detail(
+            z.into(),
+            r.width().into(),
+            r.height().into(),
+            self.live.get(&s.id).and_then(|l| l.detail),
+        );
         let active = self.active.as_ref() == Some(&s.id);
         let selected = self.selection.contains(&s.id);
         let pointer = ui.input(|i| i.pointer.latest_pos());
-        let on_top = |p: Pos2| matches!(self.hit(p), Hit::Header(id) | Hit::Body(id) | Hit::Edge(id, _) if id == s.id);
+        let on_top =
+            |p: Pos2| matches!(self.hit(p), Hit::Header(id) | Hit::Body(id) | Hit::Edge(id, _) if id == s.id);
         let hovered = pointer.is_some_and(|q| r.contains(q) && on_top(q))
             && ui.ctx().layer_id_at(pointer.unwrap()) == Some(ui.layer_id());
         if let Some(l) = self.live.get_mut(&s.id) {
@@ -892,14 +935,27 @@ impl App {
                 self.paint_content(ui, p, area, s, r, h, level, status, active);
             }
         }
-        if level == Detail::Overview && let Some(l) = self.live.get_mut(&s.id) {
+        if level == Detail::Overview
+            && let Some(l) = self.live.get_mut(&s.id)
+        {
             l.mesh.clear();
         }
         self.paint_border(ui, p, s, r, radius, status, active, selected, hovered);
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn paint_border(&mut self, ui: &Ui, p: &Painter, s: &Session, r: Rect, radius: f32, status: &Status, active: bool, selected: bool, hovered: bool) {
+    fn paint_border(
+        &mut self,
+        ui: &Ui,
+        p: &Painter,
+        s: &Session,
+        r: Rect,
+        radius: f32,
+        status: &Status,
+        active: bool,
+        selected: bool,
+        hovered: bool,
+    ) {
         let border = if status.alerting() || status.kind == StatusKind::Failed {
             Stroke::new(2.0, status.kind.color())
         } else if status.needs_attention() {
@@ -933,7 +989,11 @@ impl App {
 
     fn paint_overview(&self, p: &Painter, s: &Session, r: Rect, status: &Status, now: u64) {
         if status.needs_attention() {
-            p.rect_filled(r.shrink(1.0), 4.0, theme::alpha(status.kind.color(), if status.alerting() { 0.12 } else { 0.05 }));
+            p.rect_filled(
+                r.shrink(1.0),
+                4.0,
+                theme::alpha(status.kind.color(), if status.alerting() { 0.12 } else { 0.05 }),
+            );
         }
         let color = status.kind.color();
         let inner = r.shrink((r.width() * 0.06).clamp(3.0, 14.0));
@@ -970,7 +1030,12 @@ impl App {
         for (t, font, c, icon) in rows {
             let mut x = inner.left();
             if icon {
-                icons::draw(&p, status.kind.icon(), Rect::from_center_size(pos2(x + small / 2.0, y), Vec2::splat(small)), color);
+                icons::draw(
+                    &p,
+                    status.kind.icon(),
+                    Rect::from_center_size(pos2(x + small / 2.0, y), Vec2::splat(small)),
+                    color,
+                );
                 x += small + 5.0;
             }
             text(&p, pos2(x, y), &t, font, c, inner.right() - x);
@@ -979,7 +1044,19 @@ impl App {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn paint_header(&mut self, ui: &mut Ui, p: &Painter, s: &Session, r: Rect, h: f32, status: &Status, now: u64, hovered: bool, active: bool, shared: bool) {
+    fn paint_header(
+        &mut self,
+        ui: &mut Ui,
+        p: &Painter,
+        s: &Session,
+        r: Rect,
+        h: f32,
+        status: &Status,
+        now: u64,
+        hovered: bool,
+        active: bool,
+        shared: bool,
+    ) {
         let scale = (h / HEADER as f32).clamp(0.8, 1.6);
         let header = Rect::from_min_size(r.min, vec2(r.width(), h));
         let radius = (9.0 * self.zoom()).clamp(3.0, 10.0) as u8;
@@ -1015,8 +1092,16 @@ impl App {
             }
             right -= 4.0;
         }
-        let used = status_pill(&p, pos2(right, y), status, now, scale, (header.width() * 0.45).min(right - header.left() - 60.0));
-        let pill = Rect::from_min_max(pos2(right - used, header.top() + 2.0), pos2(right, header.bottom() - 2.0));
+        let used = status_pill(
+            &p,
+            pos2(right, y),
+            status,
+            now,
+            scale,
+            (header.width() * 0.45).min(right - header.left() - 60.0),
+        );
+        let pill =
+            Rect::from_min_max(pos2(right - used, header.top() + 2.0), pos2(right, header.bottom() - 2.0));
         if used > 0.0 {
             let id = ui.scope_id().with(("status", &s.id));
             ui.interact(pill.intersect(p.clip_rect()), id, Sense::hover()).on_hover_text(status.describe());
@@ -1025,13 +1110,19 @@ impl App {
         if shared {
             let b = Rect::from_center_size(pos2(right - 7.0, y), Vec2::splat(14.0 * scale));
             icons::draw(&p, Icon::Layers, b, theme::WAITING);
-            ui.interact(b, ui.scope_id().with(("shared", &s.id)), Sense::hover())
-                .on_hover_text("Another agent is working in the same Git working tree. Their edits can collide.");
+            ui.interact(b, ui.scope_id().with(("shared", &s.id)), Sense::hover()).on_hover_text(
+                "Another agent is working in the same Git working tree. Their edits can collide.",
+            );
             right -= 24.0;
         }
         let mut x = header.left() + 10.0 * scale;
         let icon = if s.kind.is_claude() { Icon::Claude } else { Icon::Shell };
-        icons::draw(&p, icon, Rect::from_center_size(pos2(x + 7.0 * scale, y), Vec2::splat(14.0 * scale)), theme::SECONDARY);
+        icons::draw(
+            &p,
+            icon,
+            Rect::from_center_size(pos2(x + 7.0 * scale, y), Vec2::splat(14.0 * scale)),
+            theme::SECONDARY,
+        );
         x += 21.0 * scale;
         let size = quantize(13.0 * scale);
         x += text(&p, pos2(x, y), &s.name, theme::semibold(size), theme::TEXT, right - x) + 8.0;
@@ -1064,7 +1155,18 @@ impl App {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn paint_content(&mut self, ui: &mut Ui, p: &Painter, area: Rect, s: &Session, r: Rect, header: f32, level: Detail, status: &Status, active: bool) {
+    fn paint_content(
+        &mut self,
+        ui: &mut Ui,
+        p: &Painter,
+        area: Rect,
+        s: &Session,
+        r: Rect,
+        header: f32,
+        level: Detail,
+        status: &Status,
+        active: bool,
+    ) {
         let body = Rect::from_min_max(pos2(r.left() + 1.0, r.top() + header + 1.0), r.max - Vec2::splat(1.0));
         if self.terminal(&s.id).is_none() {
             self.paint_placeholder(ui, p, s, body, status);
@@ -1143,7 +1245,9 @@ impl App {
             p.galley(pos2(c.x - g.size().x / 2.0, y - g.size().y / 2.0), g, color);
         };
         match status.kind {
-            StatusKind::Launching => line(c.y, &format!("Opening {}", s.kind.label()), 13.0, theme::SECONDARY),
+            StatusKind::Launching => {
+                line(c.y, &format!("Opening {}", s.kind.label()), 13.0, theme::SECONDARY)
+            }
             StatusKind::Failed => {
                 line(c.y - 26.0, "This terminal could not start", 14.0, theme::TEXT);
                 line(c.y - 4.0, &status.reason, 12.5, theme::SECONDARY);
@@ -1173,7 +1277,14 @@ impl App {
         }
         p.rect_filled(bar, 0.0, theme::HEADER);
         p.hline(bar.x_range(), bar.top(), Stroke::new(1.0, theme::BORDER));
-        text(p, pos2(bar.left() + 14.0, bar.center().y), &status.describe(), theme::ui_font(13.0), theme::SECONDARY, bar.width() * 0.4);
+        text(
+            p,
+            pos2(bar.left() + 14.0, bar.center().y),
+            &status.describe(),
+            theme::ui_font(13.0),
+            theme::SECONDARY,
+            bar.width() * 0.4,
+        );
         let resume = s.kind.is_claude() && s.conversation.is_some();
         let buttons: &[&str] = if resume { &["Resume conversation", "Start new"] } else { &["Restart"] };
         self.button_row(ui, s, pos2(bar.right() - bar.width() * 0.28, bar.center().y), buttons);
@@ -1190,7 +1301,8 @@ impl App {
             let r = Rect::from_min_size(pos2(x, center.y - 15.0), vec2(w, 30.0));
             x += w + 8.0;
             let resp = self.frame_button(ui, r, &s.id, label);
-            let (fill, ink) = if i == 0 { (theme::TEXT, theme::CANVAS) } else { (theme::RAISED, theme::TEXT) };
+            let (fill, ink) =
+                if i == 0 { (theme::TEXT, theme::CANVAS) } else { (theme::RAISED, theme::TEXT) };
             p.rect_filled(r, 6.0, if resp.hovered() { fill.gamma_multiply(0.88) } else { fill });
             if i > 0 {
                 p.rect_stroke(r, 6.0, Stroke::new(1.0, theme::BORDER_HOVER), StrokeKind::Inside);
@@ -1205,7 +1317,10 @@ impl App {
                         if s.kind.is_claude() {
                             self.find_cli();
                         }
-                        self.start(&s.id, if s.conversation.is_some() { Start::Resume } else { Start::Fresh });
+                        self.start(
+                            &s.id,
+                            if s.conversation.is_some() { Start::Resume } else { Start::Fresh },
+                        );
                     }
                     _ => self.start(&s.id, Start::Fresh),
                 }
@@ -1227,7 +1342,13 @@ impl App {
                         q,
                     );
                     if r.width() > 3.0 || r.height() > 3.0 {
-                        p.rect(r, 2.0, theme::alpha(theme::FOCUS, 0.10), Stroke::new(1.0, theme::FOCUS), StrokeKind::Inside);
+                        p.rect(
+                            r,
+                            2.0,
+                            theme::alpha(theme::FOCUS, 0.10),
+                            Stroke::new(1.0, theme::FOCUS),
+                            StrokeKind::Inside,
+                        );
                     }
                 }
             }
@@ -1250,8 +1371,20 @@ impl App {
                     let r = self.screen_rect(s.rect);
                     let at = r.center();
                     let box_ = Rect::from_center_size(at, vec2(96.0, 30.0));
-                    p.rect(box_, 6.0, theme::RAISED, Stroke::new(1.0, theme::BORDER_HOVER), StrokeKind::Inside);
-                    p.text(at, Align2::CENTER_CENTER, format!("{} × {}", g.cols, g.rows), theme::ui_font(13.0), theme::TEXT);
+                    p.rect(
+                        box_,
+                        6.0,
+                        theme::RAISED,
+                        Stroke::new(1.0, theme::BORDER_HOVER),
+                        StrokeKind::Inside,
+                    );
+                    p.text(
+                        at,
+                        Align2::CENTER_CENTER,
+                        format!("{} × {}", g.cols, g.rows),
+                        theme::ui_font(13.0),
+                        theme::TEXT,
+                    );
                 }
             }
             _ => {}

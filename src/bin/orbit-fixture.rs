@@ -185,7 +185,9 @@ fn fake_claude(args: &[String]) {
     }
     match name.as_str() {
         "permission" => fire("PermissionRequest", serde_json::json!({ "tool_name": "Bash" })),
-        "question" => fire("PreToolUse", serde_json::json!({ "tool_name": "AskUserQuestion", "tool_use_id": "q1" })),
+        "question" => {
+            fire("PreToolUse", serde_json::json!({ "tool_name": "AskUserQuestion", "tool_use_id": "q1" }))
+        }
         "done" => fire("Stop", none()),
         "limit" => fire("StopFailure", serde_json::json!({ "error": "rate_limit" })),
         "error" => fire("StopFailure", serde_json::json!({ "error": "authentication_failed" })),
@@ -213,7 +215,8 @@ fn console_size() -> (i16, i16) {
 /// Fictional agent transcripts. No real session content.
 fn scene(name: &str) -> String {
     let rule = "─".repeat(78);
-    let prompt = format!("\x1b[90m{rule}\x1b[0m\r\n❯ \r\n\x1b[90m{rule}\x1b[0m\r\n  \x1b[90m? for shortcuts\x1b[0m");
+    let prompt =
+        format!("\x1b[90m{rule}\x1b[0m\r\n❯ \r\n\x1b[90m{rule}\x1b[0m\r\n  \x1b[90m? for shortcuts\x1b[0m");
     let ok = "\x1b[32m●\x1b[0m";
     let head = |task: &str| format!("\x1b[90m❯ {task}\x1b[0m\r\n\r\n");
     let body = match name {

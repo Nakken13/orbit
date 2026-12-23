@@ -98,11 +98,7 @@ impl EventListener for Listener {
         match event {
             Event::PtyWrite(text) => self.reply(&text),
             Event::Title(title) => {
-                let clean: String = title
-                    .chars()
-                    .filter(|c| !c.is_control())
-                    .take(MAX_TITLE)
-                    .collect();
+                let clean: String = title.chars().filter(|c| !c.is_control()).take(MAX_TITLE).collect();
                 *self.0.title.lock() = Some(clean);
             }
             Event::ResetTitle => *self.0.title.lock() = None,
@@ -144,8 +140,7 @@ impl PtySink for Sink {
         }
         let s = &self.signals;
         s.bytes.fetch_add(bytes.len() as u64, Ordering::Relaxed);
-        s.last_output_ms
-            .store(s.start.elapsed().as_millis() as u64, Ordering::Relaxed);
+        s.last_output_ms.store(s.start.elapsed().as_millis() as u64, Ordering::Relaxed);
         s.touch();
     }
 
@@ -202,37 +197,20 @@ impl Terminal {
             start: Instant::now(),
             waker,
         });
-        let config = Config {
-            scrolling_history: scrollback,
-            osc52: Osc52::OnlyCopy,
-            ..Config::default()
-        };
-        let term = Arc::new(FairMutex::new(Term::new(
-            config,
-            &size,
-            Listener(signals.clone()),
-        )));
+        let config = Config { scrolling_history: scrollback, osc52: Osc52::OnlyCopy, ..Config::default() };
+        let term = Arc::new(FairMutex::new(Term::new(config, &size, Listener(signals.clone()))));
         // Hold the emulator until the writer exists: ConPTY queries it immediately at startup.
         let guard = term.lock();
         let pty = Pty::spawn(
             command,
             size.cols,
             size.rows,
-            Sink {
-                term: term.clone(),
-                parser: Processor::new(),
-                signals: signals.clone(),
-            },
+            Sink { term: term.clone(), parser: Processor::new(), signals: signals.clone() },
             on_exit,
         )?;
         *signals.writer.lock() = Some(pty.writer());
         drop(guard);
-        Ok(Self {
-            term,
-            signals,
-            pty,
-            search: None,
-        })
+        Ok(Self { term, signals, pty, search: None })
     }
 
     pub fn pty(&self) -> &Pty {
@@ -297,12 +275,7 @@ impl Terminal {
     /// Time since the last output, `None` before any.
     pub fn quiet_for(&self) -> Option<Duration> {
         let last = self.signals.last_output_ms.load(Ordering::Relaxed);
-        (last > 0).then(|| {
-            self.signals
-                .start
-                .elapsed()
-                .saturating_sub(Duration::from_millis(last))
-        })
+        (last > 0).then(|| self.signals.start.elapsed().saturating_sub(Duration::from_millis(last)))
     }
 
     pub fn mode(&self) -> TermMode {
@@ -382,22 +355,18 @@ impl Terminal {
             let Ok(regex) = RegexSearch::new(&format!("(?i){}", escape_regex(query))) else {
                 return false;
             };
-            self.search = Some(Search {
-                regex,
-                query: query.to_owned(),
-            });
+            self.search = Some(Search { regex, query: query.to_owned() });
         }
         let regex = &mut self.search.as_mut().unwrap().regex;
         let mut term = self.term.lock();
         let current = term.selection.as_ref().and_then(|s| s.to_range(&term));
         let (origin, direction, side) = if forward {
-            let start = current.map_or(Point::new(term.topmost_line(), Column(0)), |r| {
-                next_point(&*term, r.end)
-            });
+            let start =
+                current.map_or(Point::new(term.topmost_line(), Column(0)), |r| next_point(&term, r.end));
             (start, Direction::Right, Side::Left)
         } else {
             let end = current.map_or(Point::new(term.bottommost_line(), term.last_column()), |r| {
-                previous_point(&*term, r.start)
+                previous_point(&term, r.start)
             });
             (end, Direction::Left, Side::Right)
         };

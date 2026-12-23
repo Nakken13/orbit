@@ -54,18 +54,11 @@ pub fn filetime_now() -> u64 {
 
 /// Cryptographically secure random bytes.
 pub fn random_bytes<const N: usize>() -> [u8; N] {
-    use windows_sys::Win32::Security::Cryptography::{
-        BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom,
-    };
+    use windows_sys::Win32::Security::Cryptography::{BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom};
     let mut buf = [0u8; N];
     // SAFETY: the buffer is valid for N bytes.
     let status = unsafe {
-        BCryptGenRandom(
-            std::ptr::null_mut(),
-            buf.as_mut_ptr(),
-            N as u32,
-            BCRYPT_USE_SYSTEM_PREFERRED_RNG,
-        )
+        BCryptGenRandom(std::ptr::null_mut(), buf.as_mut_ptr(), N as u32, BCRYPT_USE_SYSTEM_PREFERRED_RNG)
     };
     assert!(status >= 0, "system random generator unavailable");
     buf
@@ -73,12 +66,10 @@ pub fn random_bytes<const N: usize>() -> [u8; N] {
 
 pub fn random_hex<const N: usize>() -> String {
     use std::fmt::Write;
-    random_bytes::<N>()
-        .iter()
-        .fold(String::with_capacity(N * 2), |mut s, b| {
-            let _ = write!(s, "{b:02x}");
-            s
-        })
+    random_bytes::<N>().iter().fold(String::with_capacity(N * 2), |mut s, b| {
+        let _ = write!(s, "{b:02x}");
+        s
+    })
 }
 
 /// Random RFC 4122 version 4 UUID, the format `claude --session-id` requires.
@@ -87,14 +78,7 @@ pub fn uuid_v4() -> String {
     b[6] = (b[6] & 0x0f) | 0x40;
     b[8] = (b[8] & 0x3f) | 0x80;
     let h: String = b.iter().map(|b| format!("{b:02x}")).collect();
-    format!(
-        "{}-{}-{}-{}-{}",
-        &h[0..8],
-        &h[8..12],
-        &h[12..16],
-        &h[16..20],
-        &h[20..32]
-    )
+    format!("{}-{}-{}-{}-{}", &h[0..8], &h[8..12], &h[12..16], &h[16..20], &h[20..32])
 }
 
 pub fn is_uuid(s: &str) -> bool {

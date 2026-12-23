@@ -76,9 +76,7 @@ pub fn load<T: DeserializeOwned>(
     {
         return Loaded::TooNew(e.version);
     }
-    let data = parsed.and_then(|e| {
-        (e.version..version).try_fold(e.data, |value, from| migrate(from, value))
-    });
+    let data = parsed.and_then(|e| (e.version..version).try_fold(e.data, |value, from| migrate(from, value)));
     match data.and_then(|d| serde_json::from_value(d).ok()) {
         Some(d) => Loaded::Ok(d),
         None => {
@@ -113,7 +111,8 @@ mod tests {
         let dir = temp();
         let file = dir.join("a.json");
         save(&file, 1, &5).unwrap();
-        let up = |from: u32, v: serde_json::Value| Some(serde_json::json!(v.as_i64()? * 10 + i64::from(from)));
+        let up =
+            |from: u32, v: serde_json::Value| Some(serde_json::json!(v.as_i64()? * 10 + i64::from(from)));
         assert_eq!(load::<i64>(&file, 3, up), Loaded::Ok(512));
         save(&file, 9, &5).unwrap();
         assert_eq!(load::<i64>(&file, 3, up), Loaded::TooNew(9));

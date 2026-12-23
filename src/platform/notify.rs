@@ -56,19 +56,17 @@ fn register() {
 }
 
 pub fn escape_xml(s: &str) -> String {
-    s.chars()
-        .filter(|c| !c.is_control())
-        .fold(String::with_capacity(s.len()), |mut o, c| {
-            match c {
-                '&' => o.push_str("&amp;"),
-                '<' => o.push_str("&lt;"),
-                '>' => o.push_str("&gt;"),
-                '"' => o.push_str("&quot;"),
-                '\'' => o.push_str("&apos;"),
-                c => o.push(c),
-            }
-            o
-        })
+    s.chars().filter(|c| !c.is_control()).fold(String::with_capacity(s.len()), |mut o, c| {
+        match c {
+            '&' => o.push_str("&amp;"),
+            '<' => o.push_str("&lt;"),
+            '>' => o.push_str("&gt;"),
+            '"' => o.push_str("&quot;"),
+            '\'' => o.push_str("&apos;"),
+            c => o.push(c),
+        }
+        o
+    })
 }
 
 /// Shows a toast. `tag` replaces an earlier toast about the same session.

@@ -70,18 +70,15 @@ impl Shortcut {
 
     pub fn matches(&self, key: Key, m: Modifiers) -> bool {
         self.key == key
-            && (m.ctrl, m.shift, m.alt)
-                == (self.modifiers.ctrl, self.modifiers.shift, self.modifiers.alt)
+            && (m.ctrl, m.shift, m.alt) == (self.modifiers.ctrl, self.modifiers.shift, self.modifiers.alt)
     }
 
     /// Form written to the settings file, accepted by [`Self::parse`].
     pub fn stored(&self) -> String {
         let mut s = String::new();
-        for (on, name) in [
-            (self.modifiers.ctrl, "Ctrl+"),
-            (self.modifiers.alt, "Alt+"),
-            (self.modifiers.shift, "Shift+"),
-        ] {
+        for (on, name) in
+            [(self.modifiers.ctrl, "Ctrl+"), (self.modifiers.alt, "Alt+"), (self.modifiers.shift, "Shift+")]
+        {
             if on {
                 s.push_str(name);
             }
@@ -107,11 +104,9 @@ fn parse_key(s: &str) -> Option<Key> {
 
 impl std::fmt::Display for Shortcut {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        for (on, name) in [
-            (self.modifiers.ctrl, "Ctrl+"),
-            (self.modifiers.alt, "Alt+"),
-            (self.modifiers.shift, "Shift+"),
-        ] {
+        for (on, name) in
+            [(self.modifiers.ctrl, "Ctrl+"), (self.modifiers.alt, "Alt+"), (self.modifiers.shift, "Shift+")]
+        {
             if on {
                 f.write_str(name)?;
             }
@@ -190,8 +185,7 @@ impl Settings {
 
     pub fn action_for(&self, key: Key, m: Modifiers, in_terminal: bool) -> Option<Action> {
         Action::ALL.iter().copied().find(|a| {
-            self.shortcut(*a)
-                .is_some_and(|s| s.matches(key, m) && (!in_terminal || s.works_in_terminal()))
+            self.shortcut(*a).is_some_and(|s| s.matches(key, m) && (!in_terminal || s.works_in_terminal()))
         })
     }
 }

@@ -83,11 +83,7 @@ impl Session {
 
     /// Same launch configuration under a new identity, without the conversation.
     pub fn duplicate(&self) -> Self {
-        Self {
-            id: uuid_v4(),
-            conversation: None,
-            ..self.clone()
-        }
+        Self { id: uuid_v4(), conversation: None, ..self.clone() }
     }
 
     /// Folder name shown as the project.
@@ -132,11 +128,7 @@ impl Group {
     }
     /// Area currently occupied on the canvas.
     pub fn shown(&self) -> Rect {
-        if self.collapsed {
-            Rect::new(self.rect.x, self.rect.y, COLLAPSED.0, COLLAPSED.1)
-        } else {
-            self.rect
-        }
+        if self.collapsed { Rect::new(self.rect.x, self.rect.y, COLLAPSED.0, COLLAPSED.1) } else { self.rect }
     }
 }
 
@@ -193,9 +185,10 @@ impl Workspace {
     /// Everything visible: groups and sessions outside collapsed groups.
     pub fn content(&self) -> Option<Rect> {
         bounds(
-            self.groups.iter().map(Group::shown).chain(
-                self.sessions.iter().filter(|s| !self.is_hidden(s)).map(|s| s.rect),
-            ),
+            self.groups
+                .iter()
+                .map(Group::shown)
+                .chain(self.sessions.iter().filter(|s| !self.is_hidden(s)).map(|s| s.rect)),
         )
     }
 
@@ -269,10 +262,7 @@ impl Workspace {
         if !taken.contains(base) {
             return base.to_owned();
         }
-        (2..)
-            .map(|i| format!("{base} {i}"))
-            .find(|n| !taken.contains(n.as_str()))
-            .unwrap_or_default()
+        (2..).map(|i| format!("{base} {i}")).find(|n| !taken.contains(n.as_str())).unwrap_or_default()
     }
 
     /// Restores invariants after loading or undoing.
@@ -303,35 +293,20 @@ pub struct Template {
 impl Template {
     /// Launch configurations and layout, without conversations or environment.
     pub fn capture(name: impl Into<String>, w: &Workspace) -> Self {
-        let strip = |s: &Session| Session {
-            conversation: None,
-            env: BTreeMap::new(),
-            ..s.clone()
-        };
-        Self {
-            name: name.into(),
-            sessions: w.sessions.iter().map(strip).collect(),
-            groups: w.groups.clone(),
-        }
+        let strip = |s: &Session| Session { conversation: None, env: BTreeMap::new(), ..s.clone() };
+        Self { name: name.into(), sessions: w.sessions.iter().map(strip).collect(), groups: w.groups.clone() }
     }
 
     /// New workspace with fresh identities. Nothing is started.
     pub fn instantiate(&self) -> Workspace {
         let mut w = Workspace::new(self.name.clone());
-        let ids: BTreeMap<&str, String> =
-            self.groups.iter().map(|g| (g.id.as_str(), uuid_v4())).collect();
-        w.groups = self
-            .groups
-            .iter()
-            .map(|g| Group { id: ids[g.id.as_str()].clone(), ..g.clone() })
-            .collect();
+        let ids: BTreeMap<&str, String> = self.groups.iter().map(|g| (g.id.as_str(), uuid_v4())).collect();
+        w.groups =
+            self.groups.iter().map(|g| Group { id: ids[g.id.as_str()].clone(), ..g.clone() }).collect();
         w.sessions = self
             .sessions
             .iter()
-            .map(|s| Session {
-                group: s.group.as_deref().and_then(|g| ids.get(g).cloned()),
-                ..s.duplicate()
-            })
+            .map(|s| Session { group: s.group.as_deref().and_then(|g| ids.get(g).cloned()), ..s.duplicate() })
             .collect();
         w
     }
@@ -347,11 +322,7 @@ pub struct Document {
 
 impl Default for Document {
     fn default() -> Self {
-        Self {
-            active: 0,
-            workspaces: vec![Workspace::new("Personal")],
-            templates: Vec::new(),
-        }
+        Self { active: 0, workspaces: vec![Workspace::new("Personal")], templates: Vec::new() }
     }
 }
 
@@ -376,10 +347,7 @@ impl Document {
         &mut self.workspaces[self.active]
     }
     pub fn locate(&self, session: &str) -> Option<(usize, &Session)> {
-        self.workspaces
-            .iter()
-            .enumerate()
-            .find_map(|(i, w)| Some((i, w.session(session)?)))
+        self.workspaces.iter().enumerate().find_map(|(i, w)| Some((i, w.session(session)?)))
     }
     pub fn session_mut(&mut self, id: &str) -> Option<&mut Session> {
         self.workspaces.iter_mut().find_map(|w| w.session_mut(id))

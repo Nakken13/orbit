@@ -40,7 +40,8 @@ fn payload(event: &str, session: &str, extra: &str) -> String {
 fn concurrent_sessions_in_one_folder_stay_separate() {
     let toasts: Arc<Mutex<Vec<String>>> = Arc::default();
     let t = toasts.clone();
-    let hub = Hub::start(Arc::new(Quiet), move |title, body, _| t.lock().push(format!("{title}: {body}"))).unwrap();
+    let hub =
+        Hub::start(Arc::new(Quiet), move |title, body, _| t.lock().push(format!("{title}: {body}"))).unwrap();
     hub.window_focused.store(false, Ordering::Relaxed);
     let a = hub.register("ta", "Alpha", Some("sa".into()), true);
     let b = hub.register("tb", "Beta", Some("sb".into()), true);
@@ -85,7 +86,11 @@ fn bridge_is_silent_and_fast_without_orbit() {
         ("ORBIT_TERMINAL_ID".into(), "x".into()),
         ("ORBIT_HOOK_TOKEN".into(), "y".into()),
     ];
-    for (env, body) in [(&gone[..], payload("Stop", "s", "")), (&[], payload("Stop", "s", "")), (&gone[..], "{broken".into())] {
+    for (env, body) in [
+        (&gone[..], payload("Stop", "s", "")),
+        (&[], payload("Stop", "s", "")),
+        (&gone[..], "{broken".into()),
+    ] {
         // Best of several runs: process start-up on a saturated machine says nothing about the bridge.
         let best = (0..5)
             .map(|_| {

@@ -3,8 +3,8 @@
 use std::time::Duration;
 
 use eframe::egui::{
-    self, Align, Align2, Area, Context, Id, Layout, Order, Popup, Rect, RichText, Sense, Stroke,
-    StrokeKind, Ui, Vec2, pos2, vec2,
+    self, Align, Align2, Area, Context, Id, Layout, Order, Popup, Rect, RichText, Sense, Stroke, StrokeKind,
+    Ui, Vec2, pos2, vec2,
 };
 
 use super::canvas::Menu;
@@ -85,7 +85,8 @@ impl App {
         }
         let (id, name) = (self.doc.current().id.clone(), self.doc.current().name.clone());
         if ui.button("Rename workspace").clicked() {
-            self.dialog = Some(Dialog::name("Rename workspace", &name, super::dialogs::Naming::Workspace(id)));
+            self.dialog =
+                Some(Dialog::name("Rename workspace", &name, super::dialogs::Naming::Workspace(id)));
         }
         if ui.button("Save as template").clicked() {
             self.dialog = Some(Dialog::name("Save as template", &name, super::dialogs::Naming::Template));
@@ -148,15 +149,25 @@ impl App {
             panel().show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
-                    let label = if narrow { total.to_string() } else { format!("{total} terminal{}", if total == 1 { "" } else { "s" }) };
-                    if icon_label_button(ui, Icon::Shell, theme::SECONDARY, &label, "Search sessions").clicked() {
+                    let label = if narrow {
+                        total.to_string()
+                    } else {
+                        format!("{total} terminal{}", if total == 1 { "" } else { "s" })
+                    };
+                    if icon_label_button(ui, Icon::Shell, theme::SECONDARY, &label, "Search sessions")
+                        .clicked()
+                    {
                         self.actions.push(Action::SearchSessions);
                     }
                     for (kind, words, ids) in &counts {
                         if ids.is_empty() {
                             continue;
                         }
-                        let label = if narrow { ids.len().to_string() } else { format!("{} {}", ids.len(), short(*kind)) };
+                        let label = if narrow {
+                            ids.len().to_string()
+                        } else {
+                            format!("{} {}", ids.len(), short(*kind))
+                        };
                         let tip = format!("{} {words}. Click to visit the next one", ids.len());
                         if icon_label_button(ui, kind.icon(), kind.color(), &label, &tip).clicked() {
                             let at = self.active.as_ref().and_then(|a| ids.iter().position(|i| i == a));
@@ -203,7 +214,12 @@ impl App {
         let quiet = !a.status.alerting();
         let color = if quiet { theme::alpha(a.status.kind.color(), 0.6) } else { a.status.kind.color() };
         let p = ui.painter().clone();
-        icons::draw(&p, a.status.kind.icon(), Rect::from_center_size(pos2(rect.left() + 18.0, rect.center().y), Vec2::splat(17.0)), color);
+        icons::draw(
+            &p,
+            a.status.kind.icon(),
+            Rect::from_center_size(pos2(rect.left() + 18.0, rect.center().y), Vec2::splat(17.0)),
+            color,
+        );
         let x = rect.left() + 38.0;
         let end = rect.right() - if inside { 76.0 } else { 58.0 };
         let ink = if quiet { theme::SECONDARY } else { theme::TEXT };
@@ -213,10 +229,28 @@ impl App {
             Some(p) => format!("{p} · {}", self.doc.workspaces[a.workspace].name),
             None => String::new(),
         };
-        text(&p, pos2(x + used + 8.0, rect.top() + 15.0), &place, theme::ui_font(12.0), theme::MUTED, end - x - used - 8.0);
-        text(&p, pos2(x, rect.top() + 32.0), &a.status.describe(), theme::ui_font(12.0), theme::SECONDARY, end - x);
+        text(
+            &p,
+            pos2(x + used + 8.0, rect.top() + 15.0),
+            &place,
+            theme::ui_font(12.0),
+            theme::MUTED,
+            end - x - used - 8.0,
+        );
+        text(
+            &p,
+            pos2(x, rect.top() + 32.0),
+            &a.status.describe(),
+            theme::ui_font(12.0),
+            theme::SECONDARY,
+            end - x,
+        );
         if inside {
-            let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink(8.0)).layout(Layout::right_to_left(Align::Center)));
+            let mut ui = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(rect.shrink(8.0))
+                    .layout(Layout::right_to_left(Align::Center)),
+            );
             ui.spacing_mut().item_spacing.x = 2.0;
             if let Some(h) = self.hub.clone() {
                 if icon_button(&mut ui, Icon::Clock, "Snooze for 10 minutes").clicked() {
@@ -227,9 +261,21 @@ impl App {
                 }
             }
         } else if let Some(since) = a.status.since_ms {
-            p.text(pos2(rect.right() - 10.0, rect.center().y), Align2::RIGHT_CENTER, elapsed(now.saturating_sub(since)), theme::ui_font(12.0), color);
+            p.text(
+                pos2(rect.right() - 10.0, rect.center().y),
+                Align2::RIGHT_CENTER,
+                elapsed(now.saturating_sub(since)),
+                theme::ui_font(12.0),
+                color,
+            );
         }
-        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{}: {}", a.name, a.status.describe())));
+        r.widget_info(|| {
+            egui::WidgetInfo::labeled(
+                egui::Role::Button,
+                true,
+                format!("{}: {}", a.name, a.status.describe()),
+            )
+        });
         if r.clicked() {
             self.queue_open = false;
             self.focus_session(&a.id);
@@ -247,7 +293,9 @@ impl App {
                     if icon_button(ui, Icon::Settings, &self.tip(Action::Settings)).clicked() {
                         self.actions.push(Action::Settings);
                     }
-                    if icon_label_button(ui, Icon::Plus, theme::TEXT, "New", &self.tip(Action::NewTerminal)).clicked() {
+                    if icon_label_button(ui, Icon::Plus, theme::TEXT, "New", &self.tip(Action::NewTerminal))
+                        .clicked()
+                    {
                         self.actions.push(Action::NewTerminal);
                     }
                 });
@@ -264,7 +312,10 @@ impl App {
                         self.zoom_by(0.8);
                     }
                     let zoom = format!("{:.0}%", self.doc.current().camera.zoom * 100.0);
-                    let r = ui.add_sized(vec2(48.0, 28.0), egui::Button::new(RichText::new(zoom).color(theme::SECONDARY)).frame(false));
+                    let r = ui.add_sized(
+                        vec2(48.0, 28.0),
+                        egui::Button::new(RichText::new(zoom).color(theme::SECONDARY)).frame(false),
+                    );
                     if r.on_hover_text("Zoom to 100%").clicked() {
                         let z = 1.0 / self.doc.current().camera.zoom;
                         self.zoom_by(z);
@@ -282,7 +333,9 @@ impl App {
                             self.go_back();
                         }
                     });
-                    if icon_toggle(ui, Icon::Layers, &self.tip(Action::Minimap), self.settings.show_minimap).clicked() {
+                    if icon_toggle(ui, Icon::Layers, &self.tip(Action::Minimap), self.settings.show_minimap)
+                        .clicked()
+                    {
                         self.actions.push(Action::Minimap);
                     }
                 });
@@ -350,7 +403,11 @@ impl App {
         if icon_button(ui, Icon::Fit, "Focus group").clicked() {
             self.focus_group(id);
         }
-        let (icon, tip) = if collapsed { (Icon::ChevronRight, "Expand group") } else { (Icon::ChevronDown, "Collapse group") };
+        let (icon, tip) = if collapsed {
+            (Icon::ChevronRight, "Expand group")
+        } else {
+            (Icon::ChevronDown, "Collapse group")
+        };
         if icon_button(ui, icon, tip).clicked() {
             self.toggle_group(id);
         }
@@ -413,7 +470,12 @@ impl App {
         self.item(ui, Action::NewTerminal);
         self.item(ui, Action::FitAll);
         ui.menu_button("Arrange all", |ui| {
-            for (l, how) in [("Balanced", Arrange::Balanced), ("Grid", Arrange::Grid), ("Row", Arrange::Horizontal), ("Column", Arrange::Vertical)] {
+            for (l, how) in [
+                ("Balanced", Arrange::Balanced),
+                ("Grid", Arrange::Grid),
+                ("Row", Arrange::Horizontal),
+                ("Column", Arrange::Vertical),
+            ] {
                 if ui.button(l).clicked() {
                     self.selection.clear();
                     self.selected_group = None;
@@ -443,7 +505,8 @@ impl App {
         }
         self.item(ui, Action::FocusTerminal);
         if ui.button("Rename").clicked() {
-            self.dialog = Some(Dialog::name("Rename terminal", &s.name, super::dialogs::Naming::Session(id.into())));
+            self.dialog =
+                Some(Dialog::name("Rename terminal", &s.name, super::dialogs::Naming::Session(id.into())));
         }
         self.item(ui, Action::Duplicate);
         if let Some(d) = s.cwd.clone() {
@@ -524,7 +587,8 @@ impl App {
         }
         ui.separator();
         if ui.button("Rename").clicked() {
-            self.dialog = Some(Dialog::name("Rename group", &g.name, super::dialogs::Naming::Group(id.into())));
+            self.dialog =
+                Some(Dialog::name("Rename group", &g.name, super::dialogs::Naming::Group(id.into())));
         }
         ui.menu_button("Accent", |ui| {
             ui.horizontal(|ui| {
@@ -606,19 +670,40 @@ impl App {
                 let map = Camera::fitting_free(all, geo::Rect::new(0.0, 0.0, size.x.into(), size.y.into()));
                 let place = |r: geo::Rect| {
                     let s = map.rect_to_screen(r);
-                    Rect::from_min_size(rect.min + vec2(s.x as f32, s.y as f32), vec2((s.w as f32).max(3.0), (s.h as f32).max(3.0)))
+                    Rect::from_min_size(
+                        rect.min + vec2(s.x as f32, s.y as f32),
+                        vec2((s.w as f32).max(3.0), (s.h as f32).max(3.0)),
+                    )
                 };
                 let p = ui.painter_at(rect);
                 for g in &w.groups {
-                    p.rect_stroke(place(g.shown()), 2.0, Stroke::new(1.0, theme::BORDER_HOVER), StrokeKind::Inside);
+                    p.rect_stroke(
+                        place(g.shown()),
+                        2.0,
+                        Stroke::new(1.0, theme::BORDER_HOVER),
+                        StrokeKind::Inside,
+                    );
                 }
                 for s in w.sessions.iter().filter(|s| !w.is_hidden(s)) {
                     let status = self.status(s);
                     let m = place(s.rect);
                     let strong = status.needs_attention() || status.kind == StatusKind::Working;
-                    p.rect_filled(m, 1.5, if strong { theme::alpha(status.kind.color(), if status.alerting() { 1.0 } else { 0.45 }) } else { theme::BORDER_HOVER });
+                    p.rect_filled(
+                        m,
+                        1.5,
+                        if strong {
+                            theme::alpha(status.kind.color(), if status.alerting() { 1.0 } else { 0.45 })
+                        } else {
+                            theme::BORDER_HOVER
+                        },
+                    );
                 }
-                p.rect_stroke(place(visible).intersect(rect), 2.0, Stroke::new(1.0, theme::SECONDARY), StrokeKind::Inside);
+                p.rect_stroke(
+                    place(visible).intersect(rect),
+                    2.0,
+                    Stroke::new(1.0, theme::SECONDARY),
+                    StrokeKind::Inside,
+                );
                 if let Some(at) = r.interact_pointer_pos() {
                     let q = at - rect.min;
                     let c = map.to_world(point(q.x.into(), q.y.into()));
@@ -641,7 +726,8 @@ impl App {
     fn offscreen_marks(&mut self, ctx: &Context, queue: &[Attention]) {
         let (camera, w) = (self.doc.current().camera, self.doc.current());
         let view = camera.visible(self.view.w, self.view.h);
-        let frame = Rect::from_min_max(pos2(34.0, 82.0), pos2(self.view.w as f32 - 34.0, self.view.h as f32 - 82.0));
+        let frame =
+            Rect::from_min_max(pos2(34.0, 82.0), pos2(self.view.w as f32 - 34.0, self.view.h as f32 - 82.0));
         if !frame.is_positive() {
             return;
         }
@@ -659,7 +745,9 @@ impl App {
             let c = camera.to_screen(r.center());
             let mid = frame.center();
             let d = vec2(c.x as f32, c.y as f32) - mid.to_vec2();
-            let k = (frame.width() / 2.0 / d.x.abs().max(0.01)).min(frame.height() / 2.0 / d.y.abs().max(0.01)).min(1.0);
+            let k = (frame.width() / 2.0 / d.x.abs().max(0.01))
+                .min(frame.height() / 2.0 / d.y.abs().max(0.01))
+                .min(1.0);
             let at = mid + d * k;
             match chips.iter_mut().find(|c| c.0.distance(at) < 46.0) {
                 Some(c) => c.3 += 1,
@@ -668,26 +756,51 @@ impl App {
         }
         let mut go = None;
         for (i, (at, angle, a, n)) in chips.into_iter().enumerate() {
-            Area::new(Id::unique(("offscreen", i))).fixed_pos(at).pivot(Align2::CENTER_CENTER).order(Order::Middle).fade_in(false).show(ctx, |ui| {
-                let width = if n > 1 { 62.0 } else { 48.0 };
-                let (rect, r) = ui.allocate_exact_size(vec2(width, 28.0), Sense::click());
-                let color = a.status.kind.color();
-                let p = ui.painter();
-                p.rect(rect, 8.0, if r.hovered() { theme::HOVER } else { theme::RAISED }, Stroke::new(1.5, color), StrokeKind::Inside);
-                icons::draw(p, a.status.kind.icon(), Rect::from_center_size(pos2(rect.left() + 15.0, rect.center().y), Vec2::splat(14.0)), color);
-                if n > 1 {
-                    p.text(pos2(rect.left() + 31.0, rect.center().y), Align2::CENTER_CENTER, n, theme::semibold(12.0), theme::TEXT);
-                }
-                let c = pos2(rect.right() - 14.0, rect.center().y);
-                let dir = Vec2::angled(angle);
-                let side = dir.rot90();
-                let line = Stroke::new(1.6, color);
-                p.line_segment([c - dir * 6.0, c + dir * 5.0], line);
-                p.add(egui::Shape::line(vec![c + dir + side * 4.0, c + dir * 5.0, c + dir - side * 4.0], line));
-                if r.on_hover_text(format!("{}: {}", a.name, a.status.describe())).clicked() {
-                    go = Some(a.id.clone());
-                }
-            });
+            Area::new(Id::unique(("offscreen", i)))
+                .fixed_pos(at)
+                .pivot(Align2::CENTER_CENTER)
+                .order(Order::Middle)
+                .fade_in(false)
+                .show(ctx, |ui| {
+                    let width = if n > 1 { 62.0 } else { 48.0 };
+                    let (rect, r) = ui.allocate_exact_size(vec2(width, 28.0), Sense::click());
+                    let color = a.status.kind.color();
+                    let p = ui.painter();
+                    p.rect(
+                        rect,
+                        8.0,
+                        if r.hovered() { theme::HOVER } else { theme::RAISED },
+                        Stroke::new(1.5, color),
+                        StrokeKind::Inside,
+                    );
+                    icons::draw(
+                        p,
+                        a.status.kind.icon(),
+                        Rect::from_center_size(pos2(rect.left() + 15.0, rect.center().y), Vec2::splat(14.0)),
+                        color,
+                    );
+                    if n > 1 {
+                        p.text(
+                            pos2(rect.left() + 31.0, rect.center().y),
+                            Align2::CENTER_CENTER,
+                            n,
+                            theme::semibold(12.0),
+                            theme::TEXT,
+                        );
+                    }
+                    let c = pos2(rect.right() - 14.0, rect.center().y);
+                    let dir = Vec2::angled(angle);
+                    let side = dir.rot90();
+                    let line = Stroke::new(1.6, color);
+                    p.line_segment([c - dir * 6.0, c + dir * 5.0], line);
+                    p.add(egui::Shape::line(
+                        vec![c + dir + side * 4.0, c + dir * 5.0, c + dir - side * 4.0],
+                        line,
+                    ));
+                    if r.on_hover_text(format!("{}: {}", a.name, a.status.describe())).clicked() {
+                        go = Some(a.id.clone());
+                    }
+                });
         }
         if let Some(id) = go {
             self.focus_session(&id);

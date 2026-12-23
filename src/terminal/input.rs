@@ -137,8 +137,7 @@ pub fn encode_paste(text: &str, mode: TermMode) -> Vec<u8> {
 /// Whether pasting would immediately run several lines in a shell without paste support.
 pub fn paste_needs_confirmation(text: &str, mode: TermMode) -> bool {
     // `encode_paste` turns every line terminator into Enter, so a bare CR counts as well.
-    !mode.contains(TermMode::BRACKETED_PASTE)
-        && text.trim_end_matches(['\r', '\n']).contains(['\r', '\n'])
+    !mode.contains(TermMode::BRACKETED_PASTE) && text.trim_end_matches(['\r', '\n']).contains(['\r', '\n'])
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

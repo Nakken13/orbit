@@ -47,7 +47,8 @@ fn percentiles(v: &mut [f32]) -> String {
 
 impl Bench {
     fn add(&mut self, i: usize) {
-        let flood = matches!(self.scenario.as_str(), "floods" | "hidden") || (self.scenario == "flood" && i == 0);
+        let flood =
+            matches!(self.scenario.as_str(), "floods" | "hidden") || (self.scenario == "flood" && i == 0);
         let args: &[&str] = match self.scenario.as_str() {
             _ if flood => &["flood", "0"],
             "active" | "camera" | "minimized" => &["tick", "200"],
@@ -61,7 +62,11 @@ impl Bench {
     }
 
     fn bytes(&self) -> u64 {
-        self.ids.iter().filter_map(|i| self.app.terminal(i)).map(orbit::terminal::Terminal::bytes_received).sum()
+        self.ids
+            .iter()
+            .filter_map(|i| self.app.terminal(i))
+            .map(orbit::terminal::Terminal::bytes_received)
+            .sum()
     }
 
     fn place(&mut self, t: f64) {
@@ -105,9 +110,17 @@ impl Bench {
             mb(children.private_bytes),
             (self.bytes().saturating_sub(self.bytes)) as f32 / wall / 1e6,
         );
-        println!("          frame cpu {} | frame gap {}", percentiles(&mut self.cost), percentiles(&mut self.interval));
+        println!(
+            "          frame cpu {} | frame gap {}",
+            percentiles(&mut self.cost),
+            percentiles(&mut self.interval)
+        );
         if !self.latency.is_empty() {
-            println!("          key to drawn echo {} ({} keys)", percentiles(&mut self.latency), self.latency.len());
+            println!(
+                "          key to drawn echo {} ({} keys)",
+                percentiles(&mut self.latency),
+                self.latency.len()
+            );
         }
         if self.scenario == "churn" {
             println!("          {} terminals opened and closed", self.churned);
@@ -134,7 +147,8 @@ impl eframe::App for Bench {
                 self.place(0.0);
                 self.app.activate(self.ids.first().cloned().as_deref());
                 ctx.request_repaint_after(Duration::from_millis(100));
-                let up = self.ids.iter().all(|i| self.app.terminal(i).is_some_and(|t| t.bytes_received() > 0));
+                let up =
+                    self.ids.iter().all(|i| self.app.terminal(i).is_some_and(|t| t.bytes_received() > 0));
                 if up && t > Duration::from_secs(4) {
                     if self.scenario == "minimized" {
                         ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
@@ -212,24 +226,29 @@ fn main() {
     let mut options = native_options([1600.0, 900.0]);
     options.viewport = options.viewport.with_position([-6000.0, 0.0]).with_active(false).with_taskbar(false);
     let (scenario, count, seconds) = (a[1].clone(), a[2].parse().unwrap(), a[3].parse().unwrap());
-    eframe::run_native("bench", options, Box::new(move |cc| {
-        Ok(Box::new(Bench {
-            app: App::with_dir(&cc.egui_ctx, dir),
-            scenario,
-            count,
-            seconds,
-            ids: Vec::new(),
-            phase: 0,
-            at: Instant::now(),
-            usage: Usage::default(),
-            frames: 0,
-            bytes: 0,
-            cost: Vec::new(),
-            interval: Vec::new(),
-            last: Instant::now(),
-            sent: None,
-            latency: Vec::new(),
-            churned: 0,
-        }))
-    })).unwrap();
+    eframe::run_native(
+        "bench",
+        options,
+        Box::new(move |cc| {
+            Ok(Box::new(Bench {
+                app: App::with_dir(&cc.egui_ctx, dir),
+                scenario,
+                count,
+                seconds,
+                ids: Vec::new(),
+                phase: 0,
+                at: Instant::now(),
+                usage: Usage::default(),
+                frames: 0,
+                bytes: 0,
+                cost: Vec::new(),
+                interval: Vec::new(),
+                last: Instant::now(),
+                sent: None,
+                latency: Vec::new(),
+                churned: 0,
+            }))
+        }),
+    )
+    .unwrap();
 }

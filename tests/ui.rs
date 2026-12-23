@@ -28,6 +28,15 @@ fn fixture() -> String {
     env!("CARGO_BIN_EXE_orbit-fixture").to_owned()
 }
 
+/// Asks Windows for a live process. An ended one can still be opened while a handle to it exists.
+fn fixture_runs(pid: u32) -> bool {
+    let out = std::process::Command::new("tasklist")
+        .args(["/FI", &format!("PID eq {pid}"), "/FI", "IMAGENAME eq orbit-fixture.exe", "/NH"])
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&out.stdout).contains("orbit-fixture")
+}
+
 impl Ui {
     fn new() -> Self {
         let dir = std::env::temp_dir().join(format!("orbit-ui-{}", orbit::platform::uuid_v4()));
@@ -132,7 +141,13 @@ impl Ui {
         self.modifiers = modifiers;
         self.frame(vec![
             Event::PointerMoved(p),
-            Event::MouseWheel { unit: MouseWheelUnit::Line, delta: vec2(0.0, lines), modifiers, phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel },
+            Event::MouseWheel {
+                unit: MouseWheelUnit::Line,
+                delta: vec2(0.0, lines),
+                modifiers,
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
+            },
         ]);
         self.modifiers = Modifiers::NONE;
         // Text is redrawn sharply once the camera has settled.
@@ -361,6 +376,7 @@ fn closing_asks_and_layout_survives_a_restart() {
     ui.wait(&id, "echo K ready");
     ui.wait(&gone, "echo G ready");
     let pid = ui.app.terminal(&gone).unwrap().pty().pid();
+    assert!(fixture_runs(pid));
     ui.click(ui.header(&gone));
     ui.key(Key::W, CTRL_SHIFT);
     assert!(ui.app.dialog_open() && ui.app.terminal(&gone).is_some());
@@ -377,7 +393,7 @@ fn closing_asks_and_layout_survives_a_restart() {
     let rect = ui.rect(&id);
     let dir = ui.dir.clone();
     ui.app.on_exit(None);
-    assert_ne!(orbit::platform::process::pid_usage(pid).map(|u| u.private_bytes > 0), Some(true), "its process ended");
+    assert!(!fixture_runs(pid), "its process ended");
     let again = Ui::open(dir);
     let s = again.app.doc.current().session(&id).expect("restored");
     assert_eq!((s.rect, s.name.as_str()), (rect, "keep"));

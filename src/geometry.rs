@@ -137,9 +137,7 @@ impl Camera {
         Self { origin: point(m.x - view.x / 2.0 / zoom, m.y - view.y / 2.0 / zoom), zoom }
     }
     pub fn is_valid(&self) -> bool {
-        self.origin.x.is_finite()
-            && self.origin.y.is_finite()
-            && (MIN_ZOOM..=MAX_ZOOM).contains(&self.zoom)
+        self.origin.x.is_finite() && self.origin.y.is_finite() && (MIN_ZOOM..=MAX_ZOOM).contains(&self.zoom)
     }
 }
 

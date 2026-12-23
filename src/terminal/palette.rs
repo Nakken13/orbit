@@ -4,11 +4,7 @@ use alacritty_terminal::term::color::Colors;
 use alacritty_terminal::vte::ansi::{Color, NamedColor, Rgb};
 
 const fn rgb(v: u32) -> Rgb {
-    Rgb {
-        r: (v >> 16) as u8,
-        g: (v >> 8) as u8,
-        b: v as u8,
-    }
+    Rgb { r: (v >> 16) as u8, g: (v >> 8) as u8, b: v as u8 }
 }
 
 /// Muted ANSI palette tuned for the #111113 terminal background.
@@ -54,11 +50,7 @@ impl Palette {
             16..232 => {
                 let i = i - 16;
                 let level = |v: usize| if v == 0 { 0 } else { (55 + v * 40) as u8 };
-                Rgb {
-                    r: level(i / 36),
-                    g: level(i / 6 % 6),
-                    b: level(i % 6),
-                }
+                Rgb { r: level(i / 36), g: level(i / 6 % 6), b: level(i % 6) }
             }
             232..=255 => {
                 let v = (8 + (i - 232) * 10) as u8;
@@ -89,11 +81,7 @@ impl Palette {
 
 fn dim(c: Rgb) -> Rgb {
     let f = |v: u8| (u16::from(v) * 2 / 3) as u8;
-    Rgb {
-        r: f(c.r),
-        g: f(c.g),
-        b: f(c.b),
-    }
+    Rgb { r: f(c.r), g: f(c.g), b: f(c.b) }
 }
 
 #[cfg(test)]

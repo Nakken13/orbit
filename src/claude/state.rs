@@ -325,7 +325,9 @@ impl Tracker {
                     self.add_pending(e, now);
                 }
             }
-            "elicitation_dialog" | "elicitation_url_dialog" | "agent_needs_input"
+            "elicitation_dialog"
+            | "elicitation_url_dialog"
+            | "agent_needs_input"
             | "quota_auto_resume_stale" => {
                 if !self.has_question() && current {
                     self.add_pending(e, now);
@@ -350,26 +352,17 @@ impl Tracker {
     }
 
     fn resolve_questions(&mut self, at: u64) {
-        self.pending
-            .retain(|p| p.kind != Kind::Question || p.tool.is_some() || p.at > at);
+        self.pending.retain(|p| p.kind != Kind::Question || p.tool.is_some() || p.at > at);
     }
 
     fn is_completed(&self, e: &HookEvent) -> bool {
-        self.completed
-            .iter()
-            .any(|c| c.agent == e.agent && c.id.is_some() && c.id == e.tool_use)
+        self.completed.iter().any(|c| c.agent == e.agent && c.id.is_some() && c.id == e.tool_use)
     }
 
     fn add_pending(&mut self, e: &HookEvent, now: u64) {
         let kind = match e.event.as_str() {
-            "PermissionRequest" => e
-                .tool
-                .as_deref()
-                .and_then(interactive_tool)
-                .unwrap_or(Kind::Permission),
-            "Notification" if e.notification.as_deref() == Some("permission_prompt") => {
-                Kind::Permission
-            }
+            "PermissionRequest" => e.tool.as_deref().and_then(interactive_tool).unwrap_or(Kind::Permission),
+            "Notification" if e.notification.as_deref() == Some("permission_prompt") => Kind::Permission,
             _ => Kind::Question,
         };
         // Late request: the main turn it belongs to is already over, or its tool already ran.
@@ -403,10 +396,7 @@ impl Tracker {
     }
 
     fn in_flight_count(&self, agent: &Option<String>, tool: Option<&str>) -> usize {
-        self.in_flight
-            .iter()
-            .filter(|f| f.agent == *agent && Some(f.tool.as_str()) == tool)
-            .count()
+        self.in_flight.iter().filter(|f| f.agent == *agent && Some(f.tool.as_str()) == tool).count()
     }
 
     /// Settles a tool call. Requests carry no call id, so a request is considered resolved once
@@ -432,14 +422,11 @@ impl Tracker {
                 break;
             }
             // Prefer the request the user visibly answered, then the oldest.
-            let answered = matching
-                .iter()
-                .find(|&&i| self.pending[i].answered_at.is_some());
+            let answered = matching.iter().find(|&&i| self.pending[i].answered_at.is_some());
             self.pending.remove(*answered.unwrap_or(&matching[0]));
         }
         // A request known only from a notification has no tool to match against.
-        self.pending
-            .retain(|p| p.tool.is_some() || p.kind != Kind::Permission || p.at > e.at);
+        self.pending.retain(|p| p.tool.is_some() || p.kind != Kind::Permission || p.at > e.at);
     }
 
     /// The user pressed a key that answers a permission dialog in this terminal.
@@ -486,9 +473,7 @@ impl Tracker {
 
     pub fn snapshot(&self) -> Snapshot {
         let open = || self.pending.iter().filter(|p| p.answered_at.is_none());
-        let first = open()
-            .find(|p| p.kind == Kind::Permission)
-            .or_else(|| open().next());
+        let first = open().find(|p| p.kind == Kind::Permission).or_else(|| open().next());
         let answered = self.pending.iter().filter_map(|p| p.answered_at).max();
         let (state, confidence, since_ms, reason) = match first {
             Some(p) => {
@@ -520,18 +505,10 @@ impl Tracker {
                     ),
                 }
             }
-            None if answered.is_some() => (
-                AgentState::Working,
-                Confidence::Inferred,
-                self.base_since_ms,
-                "Permission answered".into(),
-            ),
-            None => (
-                self.base,
-                Confidence::Reported,
-                self.base_since_ms,
-                self.base_reason.clone(),
-            ),
+            None if answered.is_some() => {
+                (AgentState::Working, Confidence::Inferred, self.base_since_ms, "Permission answered".into())
+            }
+            None => (self.base, Confidence::Reported, self.base_since_ms, self.base_reason.clone()),
         };
         Snapshot {
             state,
@@ -595,12 +572,8 @@ mod tests {
         }
         fn make(&mut self, name: &str, f: impl FnOnce(&mut HookEvent)) -> HookEvent {
             self.at += 1000 * TICKS_MS;
-            let mut e = HookEvent {
-                event: name.into(),
-                session: "s1".into(),
-                at: self.at,
-                ..Default::default()
-            };
+            let mut e =
+                HookEvent { event: name.into(), session: "s1".into(), at: self.at, ..Default::default() };
             f(&mut e);
             e
         }

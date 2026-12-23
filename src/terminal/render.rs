@@ -99,11 +99,7 @@ impl Glyphs {
 
     fn layout(&self, ctx: &Context, text: &str, key: Key) -> Vec<Quad> {
         let ppp = ctx.pixels_per_point();
-        let family = if key.bold {
-            FontFamily::Name(theme::MONO_BOLD.into())
-        } else {
-            FontFamily::Monospace
-        };
+        let family = if key.bold { FontFamily::Name(theme::MONO_BOLD.into()) } else { FontFamily::Monospace };
         let mut job = LayoutJob::default();
         job.append(
             text,
@@ -124,10 +120,7 @@ impl Glyphs {
                         let uv = g.uv_rect;
                         Quad {
                             // Relative to the vertical middle of the row, so any font centres.
-                            offset: vec2(
-                                g.pos.x + uv.offset.x,
-                                g.pos.y + uv.offset.y - row.row.size.y / 2.0,
-                            ),
+                            offset: vec2(g.pos.x + uv.offset.x, g.pos.y + uv.offset.y - row.row.size.y / 2.0),
                             size: uv.size,
                             uv: Rect::from_min_max(
                                 pos2(f32::from(uv.min[0]) / w, f32::from(uv.min[1]) / h),
@@ -279,7 +272,10 @@ pub fn build(term: &Emulator, spec: &Spec, glyphs: &mut Glyphs, ctx: &Context) -
                         }
                         (_, CursorShape::Beam) => {
                             let w = (hair * 2.0).min(area.width());
-                            front.add_colored_rect(Rect::from_min_size(area.min, vec2(w, area.height())), tint);
+                            front.add_colored_rect(
+                                Rect::from_min_size(area.min, vec2(w, area.height())),
+                                tint,
+                            );
                         }
                         (_, CursorShape::Underline) => {
                             let h = hair * 2.0;
@@ -295,7 +291,9 @@ pub fn build(term: &Emulator, spec: &Spec, glyphs: &mut Glyphs, ctx: &Context) -
                     }
                 }
                 let blank = matches!(cell.c, ' ' | '\0' | '\t')
-                    || flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER | Flags::HIDDEN);
+                    || flags.intersects(
+                        Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER | Flags::HIDDEN,
+                    );
                 if !blank {
                     let area = Rect::from_min_max(pos2(px(x0), y0), pos2(px(x0 + cw * span), y1));
                     if !box_glyph(&mut front, cell.c, area, fg, hair, ppp) {
@@ -341,10 +339,7 @@ pub fn build(term: &Emulator, spec: &Spec, glyphs: &mut Glyphs, ctx: &Context) -
             if run.map(|r| r.1) != bg {
                 if let Some((start, c)) = run {
                     back.add_colored_rect(
-                        Rect::from_min_max(
-                            pos2(px(start as f32 * cw), y0),
-                            pos2(px(col as f32 * cw), y1),
-                        ),
+                        Rect::from_min_max(pos2(px(start as f32 * cw), y0), pos2(px(col as f32 * cw), y1)),
                         c,
                     );
                 }
@@ -475,7 +470,10 @@ fn box_glyph(mesh: &mut Mesh, c: char, r: Rect, fg: Color32, hair: f32, ppp: f32
     }
     match c {
         '╭' | '╮' | '╯' | '╰' => {
-            let (cx, cy) = (snap(r.center().x - light / 2.0) + light / 2.0, snap(r.center().y - light / 2.0) + light / 2.0);
+            let (cx, cy) = (
+                snap(r.center().x - light / 2.0) + light / 2.0,
+                snap(r.center().y - light / 2.0) + light / 2.0,
+            );
             let (sx, sy) = match c {
                 '╭' => (1.0, 1.0),
                 '╮' => (-1.0, 1.0),
@@ -501,10 +499,7 @@ fn box_glyph(mesh: &mut Mesh, c: char, r: Rect, fg: Color32, hair: f32, ppp: f32
                 mesh.add_triangle(base + 2 * i + 1, base + 2 * i + 2, base + 2 * i + 3);
             }
             let half = light / 2.0;
-            mesh.add_colored_rect(
-                Rect::from_two_pos(pos2(cx - half, center.y), pos2(cx + half, edge_y)),
-                fg,
-            );
+            mesh.add_colored_rect(Rect::from_two_pos(pos2(cx - half, center.y), pos2(cx + half, edge_y)), fg);
         }
         '▀' => mesh.add_colored_rect(part(0.0, 0.0, 1.0, 0.5), fg),
         '▁'..='█' => {
@@ -523,9 +518,8 @@ fn box_glyph(mesh: &mut Mesh, c: char, r: Rect, fg: Color32, hair: f32, ppp: f32
         '▕' => mesh.add_colored_rect(part(0.875, 0.0, 1.0, 1.0), fg),
         '▖'..='▟' => {
             // Quadrants: upper-left, upper-right, lower-left, lower-right.
-            const Q: [u8; 10] = [
-                0b0010, 0b0001, 0b1000, 0b1011, 0b1001, 0b1110, 0b1101, 0b0100, 0b0110, 0b0111,
-            ];
+            const Q: [u8; 10] =
+                [0b0010, 0b0001, 0b1000, 0b1011, 0b1001, 0b1110, 0b1101, 0b0100, 0b0110, 0b0111];
             let bits = Q[(c as u32 - 0x2596) as usize];
             for (bit, x, y) in [(8, 0.0, 0.0), (4, 0.5, 0.0), (2, 0.0, 0.5), (1, 0.5, 0.5)] {
                 if bits & bit != 0 {

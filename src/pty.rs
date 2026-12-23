@@ -97,13 +97,7 @@ impl Pty {
         let mut console: HPCON = 0;
         // SAFETY: valid pipe handles; the console handle is owned by `Shared`.
         let hr = unsafe {
-            CreatePseudoConsole(
-                coord(cols, rows),
-                in_read.raw(),
-                out_write.raw(),
-                0,
-                &mut console,
-            )
+            CreatePseudoConsole(coord(cols, rows), in_read.raw(), out_write.raw(), 0, &mut console)
         };
         if hr < 0 {
             return Err(io::Error::from_raw_os_error(hr));
@@ -122,19 +116,14 @@ impl Pty {
         };
         let shared = Arc::new(Shared {
             console: Mutex::new(Some(console)),
-            input: Mutex::new(Input {
-                queue: VecDeque::new(),
-                closed: false,
-            }),
+            input: Mutex::new(Input { queue: VecDeque::new(), closed: false }),
             input_ready: Condvar::new(),
             exit_code: Mutex::new(None),
             process,
             pid,
             job,
         });
-        thread("orbit-pty-read", PARSE_STACK, move || {
-            read_loop(&out_read, sink)
-        })?;
+        thread("orbit-pty-read", PARSE_STACK, move || read_loop(&out_read, sink))?;
         let s = shared.clone();
         thread("orbit-pty-write", IO_STACK, move || write_loop(&s, &in_write))?;
         let s = shared.clone();
@@ -285,18 +274,11 @@ fn restore_ctrl_c() {
 }
 
 fn thread(name: &str, stack: usize, f: impl FnOnce() + Send + 'static) -> io::Result<()> {
-    std::thread::Builder::new()
-        .name(name.into())
-        .stack_size(stack)
-        .spawn(f)
-        .map(drop)
+    std::thread::Builder::new().name(name.into()).stack_size(stack).spawn(f).map(drop)
 }
 
 fn coord(cols: u16, rows: u16) -> COORD {
-    COORD {
-        X: cols.clamp(2, 1000) as i16,
-        Y: rows.clamp(1, 1000) as i16,
-    }
+    COORD { X: cols.clamp(2, 1000) as i16, Y: rows.clamp(1, 1000) as i16 }
 }
 
 fn pipe() -> io::Result<(Handle, Handle)> {
@@ -315,16 +297,8 @@ fn read_loop(pipe: &Handle, mut sink: impl PtySink) {
         while let Some(deadline) = sink.deadline() {
             let mut available = 0;
             // SAFETY: only the byte count is requested.
-            let ok = unsafe {
-                PeekNamedPipe(
-                    pipe.raw(),
-                    null_mut(),
-                    0,
-                    null_mut(),
-                    &mut available,
-                    null_mut(),
-                )
-            };
+            let ok =
+                unsafe { PeekNamedPipe(pipe.raw(), null_mut(), 0, null_mut(), &mut available, null_mut()) };
             if ok == 0 || available > 0 {
                 break;
             }
@@ -336,15 +310,7 @@ fn read_loop(pipe: &Handle, mut sink: impl PtySink) {
         }
         let mut n = 0;
         // SAFETY: the buffer is valid for its length.
-        let ok = unsafe {
-            ReadFile(
-                pipe.raw(),
-                buf.as_mut_ptr(),
-                buf.len() as u32,
-                &mut n,
-                null_mut(),
-            )
-        };
+        let ok = unsafe { ReadFile(pipe.raw(), buf.as_mut_ptr(), buf.len() as u32, &mut n, null_mut()) };
         if ok == 0 {
             break;
         }
@@ -375,15 +341,7 @@ fn write_loop(shared: &Shared, pipe: &Handle) {
         while !rest.is_empty() {
             let mut n = 0;
             // SAFETY: `rest` is valid for its length.
-            let ok = unsafe {
-                WriteFile(
-                    pipe.raw(),
-                    rest.as_ptr(),
-                    rest.len() as u32,
-                    &mut n,
-                    null_mut(),
-                )
-            };
+            let ok = unsafe { WriteFile(pipe.raw(), rest.as_ptr(), rest.len() as u32, &mut n, null_mut()) };
             if ok == 0 {
                 return;
             }
@@ -404,9 +362,8 @@ fn command_line(command: &Command) -> Vec<u16> {
 
 /// Builds a sorted, case-insensitive environment block with overrides applied.
 fn environment(overrides: &BTreeMap<String, Option<String>>) -> Vec<u16> {
-    let mut vars: BTreeMap<String, (OsString, OsString)> = std::env::vars_os()
-        .map(|(k, v)| (k.to_string_lossy().to_uppercase(), (k, v)))
-        .collect();
+    let mut vars: BTreeMap<String, (OsString, OsString)> =
+        std::env::vars_os().map(|(k, v)| (k.to_string_lossy().to_uppercase(), (k, v))).collect();
     for (k, v) in overrides {
         let key = k.to_uppercase();
         match v {
@@ -493,9 +450,7 @@ fn create_process(command: &Command, console: HPCON, job: &Job) -> io::Result<(H
 /// Waits until `pid` is gone, for tests and shutdown.
 pub fn wait_for_exit(pty: &Pty, timeout: Duration) -> bool {
     // SAFETY: the handle is owned by the PTY.
-    unsafe {
-        WaitForSingleObject(pty.shared.process.raw(), timeout.as_millis() as u32) == WAIT_OBJECT_0
-    }
+    unsafe { WaitForSingleObject(pty.shared.process.raw(), timeout.as_millis() as u32) == WAIT_OBJECT_0 }
 }
 
 #[cfg(test)]
@@ -510,9 +465,7 @@ mod tests {
         let block = String::from_utf16(&environment(&o)).unwrap();
         let vars: Vec<&str> = block.split('\0').filter(|s| !s.is_empty()).collect();
         assert_eq!(
-            vars.iter()
-                .filter(|v| v.to_uppercase().starts_with("PATH="))
-                .collect::<Vec<_>>(),
+            vars.iter().filter(|v| v.to_uppercase().starts_with("PATH=")).collect::<Vec<_>>(),
             [&"path=X"]
         );
         assert!(!vars.iter().any(|v| v.to_uppercase().starts_with("SYSTEMROOT=")));
