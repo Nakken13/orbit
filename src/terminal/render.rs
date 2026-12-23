@@ -55,12 +55,21 @@ pub struct Glyphs {
     clusters: HashMap<(String, Key), Vec<Quad>>,
     atlas: [usize; 2],
     fill: f32,
+    /// Sizes are kept in points, so they are only right at this scale.
+    ppp: f32,
     epoch: u64,
 }
 
 impl Default for Glyphs {
     fn default() -> Self {
-        Self { simple: HashMap::new(), clusters: HashMap::new(), atlas: [1, 1], fill: 0.0, epoch: 0 }
+        Self {
+            simple: HashMap::new(),
+            clusters: HashMap::new(),
+            atlas: [1, 1],
+            fill: 0.0,
+            ppp: 1.0,
+            epoch: 0,
+        }
     }
 }
 
@@ -69,15 +78,17 @@ const MAX_CACHED: usize = 6000;
 const MAX_COMBINING: usize = 8;
 
 impl Glyphs {
-    /// Drops positions that egui invalidated by growing or clearing its atlas.
+    /// Drops positions that egui invalidated by growing or clearing its atlas, and those of another
+    /// display scale.
     pub fn begin_frame(&mut self, ctx: &Context) {
         let (atlas, fill) = ctx.fonts(|f| (f.font_image_resolution(), f.font_atlas_fill_ratio()));
-        if atlas != self.atlas || fill + 1e-4 < self.fill {
+        let ppp = ctx.pixels_per_point();
+        if atlas != self.atlas || fill + 1e-4 < self.fill || ppp != self.ppp {
             self.simple.clear();
             self.clusters.clear();
             self.epoch += 1;
         }
-        (self.atlas, self.fill) = (atlas, fill);
+        (self.atlas, self.fill, self.ppp) = (atlas, fill, ppp);
     }
 
     /// Positions stay valid when forgotten, so this is safe in the middle of a frame.
@@ -594,6 +605,28 @@ impl MeshCache {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The same physical size at another scale has another size in points.
+    #[test]
+    fn glyphs_follow_the_display_scale() {
+        let ctx = Context::default();
+        ctx.set_fonts(theme::fonts(None));
+        let key = Key { c: 'M', bold: false, size: 28, bin: 0 };
+        let mut kept = Glyphs::default();
+        for ppp in [1.5, 1.0, 1.25] {
+            ctx.set_pixels_per_point(ppp);
+            let frame = |glyphs: &mut Glyphs| {
+                let mut quad = None;
+                let mut output = ctx.run_ui(eframe::egui::RawInput::default(), |ui| {
+                    glyphs.begin_frame(ui.ctx());
+                    quad = glyphs.get(ui.ctx(), key);
+                });
+                output.textures_delta.clear();
+                quad.unwrap().size
+            };
+            assert_eq!(frame(&mut kept), frame(&mut Glyphs::default()), "at {ppp}");
+        }
+    }
 
     #[test]
     fn cells_are_whole_points() {
