@@ -151,6 +151,8 @@ pub struct App {
     zoom_goal: Option<(egui::Pos2, f64)>,
     camera_moved: Instant,
     back: Vec<(String, Camera)>,
+    /// Scale of the minimap while the pointer holds it.
+    minimap_hold: Option<Camera>,
     active: Option<String>,
     selection: Vec<String>,
     selected_group: Option<String>,
@@ -255,6 +257,7 @@ impl App {
             zoom_goal: None,
             camera_moved: Instant::now(),
             back: Vec::new(),
+            minimap_hold: None,
             active: None,
             selection: Vec::new(),
             selected_group: None,

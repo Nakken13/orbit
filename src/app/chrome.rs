@@ -339,11 +339,6 @@ impl App {
                             self.go_back();
                         }
                     });
-                    if icon_toggle(ui, Icon::Layers, &self.tip(Action::Minimap), self.settings.show_minimap)
-                        .clicked()
-                    {
-                        self.actions.push(Action::Minimap);
-                    }
                 });
             });
         });
@@ -717,7 +712,14 @@ impl App {
                 let visible = w.camera.visible(self.view.w, self.view.h);
                 let Some(content) = w.content() else { return };
                 let all = bounds([content, visible]).unwrap_or(content);
-                let map = Camera::fitting_free(all, geo::Rect::new(0.0, 0.0, size.x.into(), size.y.into()));
+                let fitted =
+                    Camera::fitting_free(all, geo::Rect::new(0.0, 0.0, size.x.into(), size.y.into()));
+                // Moving the view changes what the map must show. Refitting it under a held pointer would
+                // move the view again, faster and faster.
+                let pointer = r.interact_pointer_pos();
+                let pressed = pointer.is_some() && self.minimap_hold.is_none();
+                let map = self.minimap_hold.unwrap_or(fitted);
+                self.minimap_hold = pointer.map(|_| map);
                 let place = |r: geo::Rect| {
                     let s = map.rect_to_screen(r);
                     Rect::from_min_size(
@@ -754,12 +756,12 @@ impl App {
                     Stroke::new(1.0, theme::SECONDARY),
                     StrokeKind::Inside,
                 );
-                if let Some(at) = r.interact_pointer_pos() {
+                if let Some(at) = pointer {
                     let q = at - rect.min;
                     let c = map.to_world(point(q.x.into(), q.y.into()));
                     let z = w.camera.zoom;
                     let origin = point(c.x - self.view.w / 2.0 / z, c.y - self.view.h / 2.0 / z);
-                    if r.drag_started() || r.clicked() {
+                    if pressed {
                         let ws = self.doc.current().id.clone();
                         let from = self.doc.current().camera;
                         self.back.push((ws, from));

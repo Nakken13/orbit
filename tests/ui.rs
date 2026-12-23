@@ -478,3 +478,40 @@ fn favorite_folders_survive_a_restart_and_fill_the_dialog() {
     assert!(!ui.app.dialog_open());
     assert_eq!(ui.app.doc.current().sessions.last().unwrap().cwd, Some(home));
 }
+
+#[test]
+fn minimap_follows_the_pointer_at_a_constant_scale() {
+    let mut ui = Ui::new();
+    ui.add("one", &["idle"], 100.0);
+    ui.frame(vec![]);
+    let start = ui.app.doc.current().camera;
+
+    // Near the corner of the map, so that the view leaves the area it showed.
+    let mut p = pos2(1410.0, 835.0);
+    ui.frame(vec![Event::PointerMoved(p)]);
+    ui.button(p, PointerButton::Primary, true);
+    let pressed = ui.app.doc.current().camera.origin;
+    assert_ne!(pressed, start.origin, "the press lands on the minimap");
+    for _ in 0..5 {
+        ui.frame(vec![]);
+    }
+    assert_eq!(ui.app.doc.current().camera.origin, pressed, "a still pointer keeps the view still");
+
+    let mut last = pressed.x;
+    let mut steps = Vec::new();
+    for _ in 0..5 {
+        p.x += 10.0;
+        ui.frame(vec![Event::PointerMoved(p)]);
+        let x = ui.app.doc.current().camera.origin.x;
+        steps.push(x - last);
+        last = x;
+    }
+    assert!(steps[0] > 0.0 && steps.iter().all(|s| (s - steps[0]).abs() < 1e-3), "{steps:?}");
+
+    ui.button(p, PointerButton::Primary, false);
+    ui.frame(vec![]);
+    assert_eq!(ui.app.doc.current().camera.origin.x, last, "releasing does not move the view");
+    ui.app.trigger(Action::Back);
+    ui.frame(vec![]);
+    assert_eq!(ui.app.doc.current().camera, start, "back returns to the view before the press");
+}
