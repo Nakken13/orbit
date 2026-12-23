@@ -7,7 +7,7 @@
 | `src/claude/` | CLI discovery, session hook settings, pipe server, agent state machine |
 | `src/bin/orbit-hook.rs` | Hook bridge started by Claude Code |
 | `src/model.rs` | Workspaces, sessions, groups, templates, layout undo history |
-| `src/persist.rs` | Versioned JSON, atomic replacement |
+| `src/persist.rs` | Versioned JSON, atomic replacement, upgrades, backups |
 | `src/git.rs` | Repository metadata read from files; Git runs only for the opt-in dirty check and worktree creation |
 | `src/app/` | Window: `mod` (lifecycle), `canvas`, `chrome`, `dialogs`, `keyboard`, `status` |
 
@@ -25,6 +25,29 @@ inspected to guess a state.
 
 Closing: the console is closed, the program gets a grace period, then only its own process is ended.
 Quitting waits for terminals that are still closing.
+
+## Saved data
+
+`workspaces.json` and `settings.json` each implement `Saved`: a file name and an ordered list of upgrade
+steps. The version is the number of steps plus one, so it cannot change without a step. Opening a file
+upgrades it in memory. The first save of a session that changes a file first keeps what it replaces:
+
+| Current file | Kept as |
+|---|---|
+| Older version | `*.v1.json`, never replaced; the save stops if this copy fails |
+| Good | `*.bak1.json` to `*.bak3.json`, newest first, rotated at most once per session |
+| Damaged | `*.corrupt-<time>.json`; the save stops if this copy fails |
+| Unreadable, refused by an upgrade step, or from a newer Orbit | Not touched; nothing is saved over it |
+
+Opening moves a file only in one case: damaged without any backup, it is renamed `*.corrupt-<time>.json`.
+With a good backup it stays in place until the user chooses to restore or start empty; a declined backup is
+copied to `*.kept-<time>.json`. With a backup that cannot be read at that moment, the file counts as
+unreadable. While a file is not saved, a notice says so until dismissed.
+
+Rule for 2.0: one version bump, from 1 to 2, made by the object model. Every later 2.0 field is additive
+with `#[serde(default)]` and changes neither the version nor an existing field. That does not cover a new
+value of a saved enum (`Kind`, `Action`): an earlier 2.0 build would call the whole file damaged, so the
+enum needs a tolerant reader before 2.0 is released. A released step is never edited. Any change to saved data runs `cargo test --test persistence`, which opens version 1 files.
 
 ## Trust boundaries
 

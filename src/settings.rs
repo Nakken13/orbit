@@ -7,8 +7,7 @@ use eframe::egui::{Key, Modifiers};
 use serde::{Deserialize, Serialize};
 
 use crate::model::Kind;
-
-pub const VERSION: u32 = 1;
+use crate::persist::{Saved, Step};
 
 macro_rules! actions {
     ($($name:ident $label:literal $default:literal,)*) => {
@@ -155,6 +154,21 @@ pub struct Settings {
     pub favorites: Vec<PathBuf>,
 }
 
+impl Saved for Settings {
+    const FILE: &'static str = "settings.json";
+    const STEPS: &'static [Step] = &[];
+
+    fn sanitize(mut self) -> Self {
+        let clean = |v: f32, d: f32, lo, hi| if v.is_finite() { v.clamp(lo, hi) } else { d };
+        self.font_size = clean(self.font_size, 14.0, 8.0, 28.0);
+        self.zoom_sensitivity = clean(self.zoom_sensitivity, 1.0, 0.2, 4.0);
+        self.scrollback = self.scrollback.clamp(100, 50_000);
+        self.shortcuts.retain(|_, s| s.is_empty() || Shortcut::parse(s).is_some());
+        self.favorites.retain(|d| d.is_absolute());
+        self
+    }
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -181,16 +195,6 @@ impl Default for Settings {
 }
 
 impl Settings {
-    pub fn sanitize(mut self) -> Self {
-        let clean = |v: f32, d: f32, lo, hi| if v.is_finite() { v.clamp(lo, hi) } else { d };
-        self.font_size = clean(self.font_size, 14.0, 8.0, 28.0);
-        self.zoom_sensitivity = clean(self.zoom_sensitivity, 1.0, 0.2, 4.0);
-        self.scrollback = self.scrollback.clamp(100, 50_000);
-        self.shortcuts.retain(|_, s| s.is_empty() || Shortcut::parse(s).is_some());
-        self.favorites.retain(|d| d.is_absolute());
-        self
-    }
-
     pub fn is_favorite(&self, dir: &Path) -> bool {
         self.favorites.iter().any(|f| same_folder(f, dir))
     }

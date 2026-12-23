@@ -1,0 +1,196 @@
+{
+  "version": 1,
+  "data": {
+    "active": 1,
+    "workspaces": [
+      {
+        "id": "9a4e1b7c-52d8-4c3f-b6a1-000000000001",
+        "name": "Personal",
+        "camera": {
+          "origin": {
+            "x": -120.5,
+            "y": 40.0
+          },
+          "zoom": 0.75
+        },
+        "sessions": [
+          {
+            "id": "1f6d2a90-7c41-4b1e-8a10-000000000001",
+            "name": "api",
+            "kind": "claude",
+            "cwd": "C:\\Projects\\sample\\api",
+            "startup": null,
+            "model": "opus",
+            "effort": "high",
+            "conversation": "c3a1f0de-1111-4222-8333-444455556666",
+            "rect": {
+              "x": 0.0,
+              "y": 0.0,
+              "w": 860.0,
+              "h": 560.0
+            },
+            "group": "5b0c7c1e-3f0a-4d52-9a55-0d6f1c2e7a01"
+          },
+          {
+            "id": "1f6d2a90-7c41-4b1e-8a10-000000000002",
+            "name": "server",
+            "kind": "power_shell",
+            "cwd": "C:\\Projects\\sample\\api",
+            "startup": "cargo run",
+            "model": null,
+            "effort": null,
+            "conversation": null,
+            "rect": {
+              "x": 900.0,
+              "y": 0.0,
+              "w": 860.0,
+              "h": 560.0
+            },
+            "group": "5b0c7c1e-3f0a-4d52-9a55-0d6f1c2e7a01"
+          },
+          {
+            "id": "1f6d2a90-7c41-4b1e-8a10-000000000003",
+            "name": "notes été",
+            "kind": "cmd",
+            "cwd": null,
+            "startup": null,
+            "model": null,
+            "effort": null,
+            "conversation": null,
+            "rect": {
+              "x": 0.0,
+              "y": 900.0,
+              "w": 640.0,
+              "h": 400.0
+            },
+            "group": null
+          }
+        ],
+        "groups": [
+          {
+            "id": "5b0c7c1e-3f0a-4d52-9a55-0d6f1c2e7a01",
+            "name": "Backend",
+            "accent": 3,
+            "dir": "C:\\Projects\\sample\\api",
+            "rect": {
+              "x": -20.0,
+              "y": -56.0,
+              "w": 1800.0,
+              "h": 636.0
+            },
+            "collapsed": false
+          }
+        ]
+      },
+      {
+        "id": "9a4e1b7c-52d8-4c3f-b6a1-000000000002",
+        "name": "Client",
+        "camera": {
+          "origin": {
+            "x": 0.0,
+            "y": 0.0
+          },
+          "zoom": 1.0
+        },
+        "sessions": [
+          {
+            "id": "1f6d2a90-7c41-4b1e-8a10-000000000004",
+            "name": "monitor",
+            "kind": {
+              "custom": {
+                "program": "C:\\Tools\\monitor.exe",
+                "args": [
+                  "--watch",
+                  "two words"
+                ]
+              }
+            },
+            "cwd": "D:\\Work\\client",
+            "startup": null,
+            "model": null,
+            "effort": null,
+            "conversation": null,
+            "rect": {
+              "x": 100.0,
+              "y": 100.0,
+              "w": 760.0,
+              "h": 480.0
+            },
+            "group": "5b0c7c1e-3f0a-4d52-9a55-0d6f1c2e7a02"
+          }
+        ],
+        "groups": [
+          {
+            "id": "5b0c7c1e-3f0a-4d52-9a55-0d6f1c2e7a02",
+            "name": "Watch",
+            "accent": null,
+            "dir": null,
+            "rect": {
+              "x": 80.0,
+              "y": 44.0,
+              "w": 800.0,
+              "h": 556.0
+            },
+            "collapsed": true
+          }
+        ]
+      }
+    ],
+    "templates": [
+      {
+        "name": "Pair",
+        "sessions": [
+          {
+            "id": "1f6d2a90-7c41-4b1e-8a10-000000000005",
+            "name": "claude",
+            "kind": "claude",
+            "cwd": "C:\\Projects\\sample\\web",
+            "startup": null,
+            "model": null,
+            "effort": null,
+            "conversation": null,
+            "rect": {
+              "x": 0.0,
+              "y": 0.0,
+              "w": 860.0,
+              "h": 560.0
+            },
+            "group": "5b0c7c1e-3f0a-4d52-9a55-0d6f1c2e7a01"
+          },
+          {
+            "id": "1f6d2a90-7c41-4b1e-8a10-000000000006",
+            "name": "shell",
+            "kind": "power_shell",
+            "cwd": "C:\\Projects\\sample\\web",
+            "startup": "npm run dev",
+            "model": null,
+            "effort": null,
+            "conversation": null,
+            "rect": {
+              "x": 900.0,
+              "y": 0.0,
+              "w": 860.0,
+              "h": 560.0
+            },
+            "group": null
+          }
+        ],
+        "groups": [
+          {
+            "id": "5b0c7c1e-3f0a-4d52-9a55-0d6f1c2e7a01",
+            "name": "Web",
+            "accent": 1,
+            "dir": "C:\\Projects\\sample\\web",
+            "rect": {
+              "x": -20.0,
+              "y": -56.0,
+              "w": 900.0,
+              "h": 636.0
+            },
+            "collapsed": false
+          }
+        ]
+      }
+    ]
+  }
+}

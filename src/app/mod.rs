@@ -23,11 +23,11 @@ use crate::claude::state::AgentState;
 use crate::geometry::{self as geo, Camera, Detail, bounds, free_slot, point};
 use crate::git::GitCache;
 use crate::model::{self, Document, History, Kind, Session};
-use crate::persist::{self, Loaded};
+use crate::persist::{self, Loaded, Saved, Writer};
 use crate::platform::load::Monitor;
 use crate::platform::shell::resolve;
 use crate::pty;
-use crate::settings::{self, Action, Settings};
+use crate::settings::{Action, Settings};
 use crate::terminal::render::{Glyphs, MeshCache, advance_ratio, cell_size};
 use crate::terminal::{GridSize, NEVER, Terminal, Waker};
 use crate::theme;
@@ -74,7 +74,8 @@ pub enum Start {
 
 enum Msg {
     Launched(String, u64, Result<Box<Terminal>, String>),
-    Cli(Option<Cli>),
+    /// Result of the search with this number; only the latest one counts.
+    Cli(u64, Option<Cli>),
     Folder(Option<PathBuf>),
     /// Favorites whose folder is not reachable right now.
     MissingFavorites(Vec<PathBuf>),
@@ -127,8 +128,12 @@ pub struct App {
     pub doc: Document,
     pub settings: Settings,
     dir: PathBuf,
-    /// A newer Orbit wrote the files; never overwrite them.
+    /// A newer Orbit wrote in this folder; never overwrite its files.
     read_only: bool,
+    /// Files that could not be opened, so never written in this session.
+    held: Vec<&'static str>,
+    /// Damaged files, not written before the user has answered.
+    offers: Vec<Offer>,
     saver: Sender<Save>,
     save_thread: Option<std::thread::JoinHandle<()>>,
     dirty_since: Option<Instant>,
@@ -142,6 +147,7 @@ pub struct App {
     /// Started the first time the load bar is shown.
     load: Option<Monitor>,
     cli: CliState,
+    searches: u64,
     waiting_for_cli: Vec<(String, Start)>,
     tx: Sender<Msg>,
     rx: Receiver<Msg>,
@@ -169,6 +175,8 @@ pub struct App {
     queue_open: bool,
     diagnostics: Option<dialogs::Diagnostics>,
     notice: Option<(Notice, Instant)>,
+    /// Problems found while starting. Each stays until dismissed: unsaved work may depend on it.
+    problems: Vec<String>,
     allow_close: bool,
     clipboard: Option<arboard::Clipboard>,
     /// Stands in for the system clipboard in tests, which must not touch the user's own.
@@ -178,30 +186,63 @@ pub struct App {
     pub frames: u64,
 }
 
-enum Save {
-    Document(Vec<u8>),
-    Settings(Vec<u8>),
+struct Save {
+    file: &'static str,
+    change: Change,
 }
 
-fn load_file<T: serde::de::DeserializeOwned>(
-    path: &std::path::Path,
-    version: u32,
-    notices: &mut Vec<String>,
-    read_only: &mut bool,
-) -> Option<T> {
-    match persist::load(path, version, |_, _| None) {
-        Loaded::Ok(v) => Some(v),
-        Loaded::Missing => None,
-        Loaded::Recovered(backup) => {
-            let name = backup.file_name().unwrap_or_default().to_string_lossy().into_owned();
-            notices.push(format!("A damaged file was set aside as {name}"));
-            None
+enum Change {
+    Write(Vec<u8>),
+    /// The user did not want this backup.
+    Declined(PathBuf),
+}
+
+/// A good backup of a damaged file, waiting for the user's decision.
+struct Offer {
+    file: &'static str,
+    saved: std::time::SystemTime,
+    copy: PathBuf,
+    data: Restored,
+}
+
+enum Restored {
+    Document(Document),
+    Settings(Settings),
+}
+
+/// What opening the saved files found besides their data.
+#[derive(Default)]
+struct Opening {
+    notices: Vec<String>,
+    offers: Vec<Offer>,
+    held: Vec<&'static str>,
+    read_only: bool,
+}
+
+impl Opening {
+    fn load<T: Saved>(&mut self, dir: &std::path::Path, restored: fn(T) -> Restored) -> Option<T> {
+        match persist::load(dir) {
+            Loaded::Ok(v) => return Some(v),
+            Loaded::Missing => {}
+            Loaded::Damaged(b) => {
+                let data = restored(b.data);
+                self.offers.push(Offer { file: T::FILE, saved: b.saved, copy: b.path, data });
+            }
+            Loaded::Recovered(aside) => {
+                let name = aside.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                self.notices.push(format!("A damaged file was set aside as {name}"));
+            }
+            Loaded::TooNew(_) => {
+                self.read_only = true;
+                self.notices.push("Saved by a newer Orbit. Changes will not be saved".into());
+            }
+            Loaded::Unreadable(why) => {
+                self.held.push(T::FILE);
+                self.notices
+                    .push(format!("Changes to {} will not be saved, it could not be opened: {why}", T::FILE));
+            }
         }
-        Loaded::TooNew(_) => {
-            *read_only = true;
-            notices.push("Saved by a newer Orbit. Changes will not be saved".into());
-            None
-        }
+        None
     }
 }
 
@@ -211,15 +252,10 @@ impl App {
     }
 
     pub fn with_dir(ctx: &Context, dir: PathBuf) -> Self {
-        let (mut notices, mut read_only) = (Vec::new(), false);
-        let settings: Settings =
-            load_file(&dir.join("settings.json"), settings::VERSION, &mut notices, &mut read_only)
-                .map(Settings::sanitize)
-                .unwrap_or_default();
-        let doc: Document =
-            load_file(&dir.join("workspaces.json"), model::VERSION, &mut notices, &mut read_only)
-                .map(Document::sanitize)
-                .unwrap_or_default();
+        let mut opening = Opening::default();
+        let settings: Settings = opening.load(&dir, Restored::Settings).unwrap_or_default();
+        let doc: Document = opening.load(&dir, Restored::Document).unwrap_or_default();
+        let Opening { mut notices, offers, held, read_only } = opening;
         ctx.set_fonts(theme::fonts(settings.font_family.as_deref()));
         theme::apply(ctx);
         let waker = Arc::new(UiWaker(ctx.clone()));
@@ -241,6 +277,7 @@ impl App {
             settings,
             dir,
             read_only,
+            held,
             saver,
             save_thread: Some(save_thread),
             dirty_since: None,
@@ -249,6 +286,7 @@ impl App {
             runs: 0,
             hub,
             cli: CliState::Searching,
+            searches: 0,
             waiting_for_cli: Vec::new(),
             tx,
             rx,
@@ -267,11 +305,13 @@ impl App {
             ratio: 0.0,
             cell: Vec2::ZERO,
             actions: Vec::new(),
-            dialog: None,
+            dialog: (!offers.is_empty()).then_some(Dialog::Restore),
+            offers,
             find: None,
             queue_open: false,
             diagnostics: None,
-            notice: notices.pop().map(|n| (Notice::Error(n), Instant::now())),
+            notice: None,
+            problems: notices,
             allow_close: false,
             clipboard: None,
             test_clipboard: None,
@@ -308,6 +348,13 @@ impl App {
         self.dialog.is_some()
     }
 
+    /// The passing notice and the lasting ones.
+    #[doc(hidden)]
+    pub fn notices(&self) -> Vec<String> {
+        let shown = self.notice.iter().map(|(Notice::Info(t) | Notice::Error(t), _)| t);
+        shown.chain(&self.problems).cloned().collect()
+    }
+
     #[doc(hidden)]
     pub fn trigger(&mut self, action: Action) {
         self.actions.push(action);
@@ -327,10 +374,12 @@ impl App {
 
     fn find_cli(&mut self) {
         self.cli = CliState::Searching;
+        self.searches += 1;
+        let search = self.searches;
         let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
         let custom = self.settings.claude_path.clone();
         std::thread::spawn(move || {
-            let _ = tx.send(Msg::Cli(Cli::discover(custom.as_deref())));
+            let _ = tx.send(Msg::Cli(search, Cli::discover(custom.as_deref())));
             ctx.request_repaint();
         });
     }
@@ -353,11 +402,7 @@ impl App {
 
     fn save_settings(&mut self) {
         self.apply_settings();
-        if !self.read_only
-            && let Ok(v) = persist::encode(settings::VERSION, &self.settings)
-        {
-            let _ = self.saver.send(Save::Settings(v));
-        }
+        self.save(&self.settings);
     }
 
     fn touch(&mut self) {
@@ -366,10 +411,52 @@ impl App {
 
     fn save_document(&mut self) {
         self.dirty_since = None;
+        self.save(&self.doc);
+    }
+
+    fn save<T: Saved>(&self, data: &T) {
+        let held = self.held.contains(&T::FILE) || self.offers.iter().any(|o| o.file == T::FILE);
         if !self.read_only
-            && let Ok(v) = persist::encode(model::VERSION, &self.doc)
+            && !held
+            && let Ok(bytes) = persist::encode(data)
         {
-            let _ = self.saver.send(Save::Document(v));
+            let _ = self.saver.send(Save { file: T::FILE, change: Change::Write(bytes) });
+        }
+    }
+
+    /// Uses the first offered backup, or keeps the empty start. The writer sets the damaged file aside.
+    fn answer_offer(&mut self, restore: bool) {
+        let offer = self.offers.remove(0);
+        match offer.data {
+            Restored::Document(d) if restore => self.doc = d,
+            Restored::Settings(s) if restore => {
+                self.settings = s;
+                self.ctx.set_fonts(theme::fonts(self.settings.font_family.as_deref()));
+                self.find_cli();
+            }
+            _ => {
+                let _ = self.saver.send(Save { file: offer.file, change: Change::Declined(offer.copy) });
+            }
+        }
+        if offer.file == Document::FILE {
+            self.save_document();
+        } else {
+            self.save_settings();
+        }
+        if restore && self.offers.is_empty() {
+            self.reopen_sessions();
+        }
+    }
+
+    /// Starts the sessions of the current workspace when the user wants that at each opening.
+    fn reopen_sessions(&mut self) {
+        if !self.settings.reopen_sessions {
+            return;
+        }
+        for id in self.doc.current().sessions.iter().map(|s| s.id.clone()).collect::<Vec<_>>() {
+            if !self.live.contains_key(&id) {
+                self.start(&id, Start::Resume);
+            }
         }
     }
 
@@ -1033,7 +1120,8 @@ impl App {
                         Err(e) => l.failure = Some(e),
                     }
                 }
-                Msg::Cli(found) => {
+                Msg::Cli(search, _) if search != self.searches => {}
+                Msg::Cli(_, found) => {
                     self.cli = found.map_or(CliState::Missing, CliState::Found);
                     for (id, how) in std::mem::take(&mut self.waiting_for_cli) {
                         if self.live.remove(&id).is_some() {
@@ -1041,7 +1129,7 @@ impl App {
                         }
                     }
                 }
-                Msg::SaveFailed(e) => self.error(format!("Could not save: {e}")),
+                Msg::SaveFailed(e) => self.error(format!("Could not save {e}")),
                 other => self.dialog_message(other),
             }
         }
@@ -1122,12 +1210,8 @@ impl eframe::App for App {
             (i.focused, v.minimized == Some(true), v.close_requested(), i.stable_dt)
         });
         self.measure_font();
-        if self.frames == 0 && self.settings.reopen_sessions {
-            for id in self.doc.current().sessions.iter().map(|s| s.id.clone()).collect::<Vec<_>>() {
-                if !self.live.contains_key(&id) {
-                    self.start(&id, Start::Resume);
-                }
-            }
+        if self.frames == 0 {
+            self.reopen_sessions();
         }
         self.receive();
         self.track_sessions(focused);
@@ -1205,19 +1289,20 @@ impl eframe::App for App {
 fn start_saver(dir: PathBuf, tx: Sender<Msg>, ctx: Context) -> (Sender<Save>, std::thread::JoinHandle<()>) {
     let (saver, requests) = channel::<Save>();
     let thread = std::thread::spawn(move || {
-        let mut last: [Vec<u8>; 2] = Default::default();
-        while let Ok(s) = requests.recv() {
-            let (slot, name, bytes) = match s {
-                Save::Document(b) => (0, "workspaces.json", b),
-                Save::Settings(b) => (1, "settings.json", b),
-            };
-            if last[slot] == bytes {
-                continue;
-            }
-            match persist::write_atomic(&dir.join(name), &bytes) {
-                Ok(()) => last[slot] = bytes,
-                Err(e) => {
-                    let _ = tx.send(Msg::SaveFailed(e.to_string()));
+        let mut writers = [Writer::new::<Document>(&dir), Writer::new::<Settings>(&dir)];
+        while let Ok(first) = requests.recv() {
+            let batch: Vec<_> = std::iter::once(first).chain(requests.try_iter()).collect();
+            for (i, Save { file, change }) in batch.iter().enumerate() {
+                let Some(writer) = writers.iter_mut().find(|w| w.file == *file) else { continue };
+                let newer = |s: &Save| s.file == *file && matches!(s.change, Change::Write(_));
+                let result = match change {
+                    // A slider asks for a save in every frame; only the last one matters.
+                    Change::Write(_) if batch[i + 1..].iter().any(newer) => continue,
+                    Change::Write(bytes) => writer.write(bytes),
+                    Change::Declined(copy) => writer.keep_declined(copy),
+                };
+                if let Err(e) = result {
+                    let _ = tx.send(Msg::SaveFailed(format!("{file}: {e}")));
                     ctx.request_repaint();
                 }
             }

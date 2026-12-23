@@ -6,9 +6,8 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::geometry::{Camera, Rect, bounds};
+use crate::persist::{Saved, Step};
 use crate::platform::uuid_v4;
-
-pub const VERSION: u32 = 1;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -320,15 +319,11 @@ pub struct Document {
     pub templates: Vec<Template>,
 }
 
-impl Default for Document {
-    fn default() -> Self {
-        Self { active: 0, workspaces: vec![Workspace::new("Personal")], templates: Vec::new() }
-    }
-}
+impl Saved for Document {
+    const FILE: &'static str = "workspaces.json";
+    const STEPS: &'static [Step] = &[];
 
-impl Document {
-    /// Makes any deserialized document safe to use.
-    pub fn sanitize(mut self) -> Self {
+    fn sanitize(mut self) -> Self {
         let mut seen = HashSet::new();
         for w in &mut self.workspaces {
             w.sessions.retain(|s| crate::platform::is_uuid(&s.id) && seen.insert(s.id.clone()));
@@ -340,6 +335,15 @@ impl Document {
         self.active = self.active.min(self.workspaces.len() - 1);
         self
     }
+}
+
+impl Default for Document {
+    fn default() -> Self {
+        Self { active: 0, workspaces: vec![Workspace::new("Personal")], templates: Vec::new() }
+    }
+}
+
+impl Document {
     pub fn current(&self) -> &Workspace {
         &self.workspaces[self.active]
     }

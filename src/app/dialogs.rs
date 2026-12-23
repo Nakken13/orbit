@@ -8,8 +8,9 @@ use eframe::egui::{
     ViewportCommand, vec2,
 };
 
+use super::status::elapsed;
 use super::widgets::{danger, hint, icon_button, panel, primary, secondary, text};
-use super::{App, CliState, Live, Msg, Start};
+use super::{App, CliState, Live, Msg, Restored, Start};
 use crate::geometry as geo;
 use crate::git::Worktree;
 use crate::icons::{self, Icon};
@@ -98,6 +99,7 @@ pub enum Dialog {
     Settings(Tab),
     Worktrees(Box<Trees>),
     GroupFolder(String),
+    Restore,
 }
 
 impl Dialog {
@@ -204,12 +206,16 @@ impl App {
             Dialog::Palette(p) => self.palette(ctx, p),
             Dialog::Settings(tab) => self.settings_dialog(ctx, tab),
             Dialog::Worktrees(t) => self.worktree_dialog(ctx, t),
+            Dialog::Restore => self.restore_dialog(ctx),
             Dialog::GroupFolder(_) => {
                 let (_, close) =
                     modal(ctx, 300.0, |ui| hint(ui, "Choose a folder in the window that opened"));
                 if close { Outcome::Close } else { Outcome::Keep }
             }
         };
+        if matches!(outcome, Outcome::Close) && self.dialog.is_none() && !self.offers.is_empty() {
+            self.dialog = Some(Dialog::Restore);
+        }
         // An action may already have opened the next dialog.
         if matches!(outcome, Outcome::Keep) && self.dialog.is_none() {
             self.dialog = Some(d);
@@ -818,6 +824,49 @@ impl App {
             self.touch();
         }
         if r.is_some() { Outcome::Close } else { Outcome::Keep }
+    }
+
+    /// Nothing is saved over the damaged file before an answer, so Escape does not close this.
+    fn restore_dialog(&mut self, ctx: &Context) -> Outcome {
+        let Some(offer) = self.offers.first() else { return Outcome::Close };
+        let age = offer.saved.elapsed().unwrap_or_default().as_millis() as u64;
+        let count = |n: usize, what: &str| format!("{n} {what}{}", if n == 1 { "" } else { "s" });
+        let (heading, holds, without) = match &offer.data {
+            Restored::Document(d) => (
+                "Restore your workspaces?",
+                format!(
+                    " It holds {} and {}.",
+                    count(d.workspaces.len(), "workspace"),
+                    count(d.workspaces.iter().map(|w| w.sessions.len()).sum(), "terminal")
+                ),
+                "Start empty",
+            ),
+            Restored::Settings(_) => ("Restore your settings?", String::new(), "Use defaults"),
+        };
+        let (answer, _) = modal(ctx, 420.0, |ui| {
+            title(ui, heading);
+            ui.label(format!(
+                "{} is damaged. Orbit has a copy saved {} ago.{holds}",
+                offer.file,
+                elapsed(age)
+            ));
+            hint(ui, "The damaged file is kept. Starting empty keeps the copy too.");
+            let mut answer = None;
+            actions(ui, |ui| {
+                if primary(ui, true, "Restore").clicked() {
+                    answer = Some(true);
+                }
+                if secondary(ui, without).clicked() {
+                    answer = Some(false);
+                }
+            });
+            answer
+        });
+        let Some(restore) = answer else { return Outcome::Keep };
+        self.answer_offer(restore);
+        // The next question must not start on the button that answered this one.
+        ctx.memory_mut(|m| m.stop_text_input());
+        Outcome::Close
     }
 
     fn paste_dialog(&mut self, ctx: &Context, id: &str, content: &str) -> Outcome {

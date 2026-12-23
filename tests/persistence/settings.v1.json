@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "data": {
+    "font_size": 15.5,
+    "font_family": "Cascadia Mono",
+    "scrollback": 5000,
+    "zoom_sensitivity": 1.5,
+    "reduced_motion": true,
+    "snapping": false,
+    "show_grid": false,
+    "show_minimap": false,
+    "show_load": false,
+    "notify_actions": false,
+    "notify_finished": false,
+    "terminal_clipboard": false,
+    "git_dirty": true,
+    "claude_path": "C:\\Tools\\claude.exe",
+    "default_kind": "power_shell",
+    "reopen_sessions": true,
+    "shortcuts": {
+      "new_terminal": "Ctrl+Shift+T",
+      "palette": "Ctrl+Shift+P",
+      "minimap": ""
+    },
+    "favorites": [
+      "C:\\Projects\\sample\\api",
+      "D:\\Work\\client"
+    ]
+  }
+}

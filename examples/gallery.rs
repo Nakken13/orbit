@@ -45,7 +45,7 @@ impl Gallery {
             ("Migration", "billing", "feat/invites", "permission"),
         ];
         let n = match self.scene.as_str() {
-            "empty" => 0,
+            "empty" | "damaged" | "newer" | "locked" => 0,
             "one" | "failed" | "exited" | "new" => 1,
             "four" | "interactive" | "focus" | "permission" | "selected" | "restore" | "preview" => 4,
             _ => 10,
@@ -114,7 +114,7 @@ impl Gallery {
             a.doc.current_mut().camera = orbit::geometry::Camera { origin: point(x, y), zoom };
         };
         match self.scene.as_str() {
-            "empty" => {}
+            "empty" | "damaged" | "newer" | "locked" => {}
             "one" | "interactive" => {
                 a.focus_session(&self.ids[if self.scene == "one" { 0 } else { 1 }]);
                 if self.scene == "interactive" {
@@ -188,7 +188,7 @@ impl eframe::App for Gallery {
                     .filter(|i| self.app.doc.current().session(i).unwrap().kind.is_claude())
                     .count();
                 let expected = match self.scene.as_str() {
-                    "restore" | "empty" | "failed" | "exited" => 0,
+                    "restore" | "empty" | "damaged" | "newer" | "locked" | "failed" | "exited" => 0,
                     _ => claude,
                 };
                 let settled = self
@@ -270,6 +270,21 @@ fn main() {
     std::fs::create_dir_all(&base).unwrap();
     let settings = serde_json::json!({ "version": 1, "data": { "claude_path": fixture(), "notify_actions": false, "notify_finished": false } });
     std::fs::write(base.join("settings.json"), settings.to_string()).unwrap();
+    if a[1] == "damaged" {
+        let old = include_str!("../tests/persistence/workspaces.v1.json");
+        std::fs::write(base.join("workspaces.bak1.json"), old).unwrap();
+        std::fs::write(base.join("workspaces.json"), "{").unwrap();
+    }
+    if a[1] == "newer" {
+        std::fs::write(base.join("workspaces.json"), r#"{"version":9,"data":{}}"#).unwrap();
+    }
+    // Held open for the whole capture, as another program would.
+    let _held = (a[1] == "locked").then(|| {
+        use std::os::windows::fs::OpenOptionsExt;
+        let mut file = std::fs::File::options();
+        file.write(true).create(true).truncate(true).share_mode(0);
+        file.open(base.join("workspaces.json")).unwrap()
+    });
     let mut options = native_options([w, h]);
     // Off-screen and never focused, so it does not disturb whoever is using the computer.
     options.viewport = options
