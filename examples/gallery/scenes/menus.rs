@@ -7,8 +7,8 @@ pub const SCENES: &[Scene] = &[
     Scene {
         name: "menu-canvas",
         build: four,
-        // The gap between the four frames.
-        show: |_| on_screen(Step::Menu(Spot::World(828.0, 570.0))),
+        // Beside the frames: from afar the gap between them is as narrow as their edges.
+        show: |_| on_screen(Step::Menu(Spot::World(-100.0, 570.0))),
         shows: "Arrange all",
         ..SCENE
     },

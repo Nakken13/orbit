@@ -22,6 +22,9 @@ use crate::stage::{Spot, Stage, Step};
 pub const TOO_OLD: i32 = 3;
 
 const TIMEOUT: Duration = Duration::from_secs(40);
+/// For a scene that was played and does not show what it should. Shorter than the time until the
+/// sessions are too old, which would hide the reason.
+const TIMEOUT_SHOWN: Duration = Duration::from_secs(10);
 /// Longer than the fading of menus and the redrawing of terminals seen from afar.
 const REST: u64 = 600;
 
@@ -106,7 +109,8 @@ impl Window {
         match self.perform(ctx, task) {
             None => self.since = Instant::now(),
             Some((task, waiting_for)) => {
-                if self.since.elapsed() > TIMEOUT {
+                let limit = if matches!(task, Task::Shoot(_)) { TIMEOUT_SHOWN } else { TIMEOUT };
+                if self.since.elapsed() > limit {
                     self.fail(&format!("timed out waiting for {waiting_for}"));
                 }
                 self.tasks.push_front(task);
