@@ -50,6 +50,7 @@ without `orbit-hook.exe`, Claude sessions run but report no state.
 | Focus terminal | Ctrl+Shift+Enter |
 | Zoom in / out | Ctrl+Shift+Up / Ctrl+Shift+Down |
 | Group / arrange / duplicate | Ctrl+Shift+G / A / D |
+| Rename the selected terminal or group | F2, on the canvas only |
 | Close terminal | Ctrl+Shift+W |
 | Copy / paste | Ctrl+Shift+C / Ctrl+Shift+V |
 | Minimap / settings | Ctrl+Shift+M / Ctrl+Shift+, |

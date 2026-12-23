@@ -62,11 +62,34 @@ First Claude session in three clicks for a new user; plain terminals complete wi
 
 Rules: plain keys, Ctrl+letter and Alt+letter belong to the terminal. While a terminal is active, Orbit may take Ctrl+Shift and Ctrl+0. Ctrl+Alt with a character is AltGr on AZERTY and other layouts, so it is never a default. Single keys work only on the canvas.
 
+Each action has a context in `src/settings.rs`:
+
+| Context | Acts |
+|---|---|
+| Everywhere | always on the canvas; while a terminal or a text field has the keyboard, only with Ctrl+Shift, Ctrl+Alt or Ctrl+0 |
+| Canvas | only when no terminal is active and no text field is focused, with any key. An active terminal too small to type in does not count; one that has ended does, because its user may still be typing |
+
+Every action acts on the canvas, so two actions never share a combination, whatever their contexts. A combination chosen by the user wins over a default: the action whose default it was has no shortcut, and Settings names the action that has it.
+
 Taken in 0.1 with Ctrl+Shift: A B C D F G H J K M N U V W, comma, Enter, Up, Down.
 
-Candidates for 2.0, to be checked by `e01-shortcut-contexts` against PowerShell, cmd and Claude Code:
+### Keys used by programs
 
-| Action | Candidate |
+Checked on 2026-12-23. A test in `src/settings.rs` holds the full lists and fails when a default takes one of these keys from an active terminal.
+
+| Program | Source | With Ctrl+Shift | Others |
+|---|---|---|---|
+| PowerShell | PSReadLine 2.0.0 on this computer and its current `KeyBindings.cs`, Windows mode | C copy, Enter insert a line below, Left and Right select a word, 2 completion menu | Ctrl with A C H L R S V W X Y Z, ], Space, Enter, Backspace, Delete, arrows, Home, End, PageUp, PageDown; Alt with a digit, A D H, period, minus, question mark, F7; Ctrl+Alt+question mark; F1 to F4, F8 |
+| cmd | doskey page | none | F1 to F9, Alt+F7, Alt+F10, Ctrl+Left, Ctrl+Right, Ctrl+Home, Ctrl+End, Ctrl with C D F S Z |
+| Claude Code | key binding and interactive mode pages | C copy (full screen), minus undo | nearly every Ctrl+letter, Ctrl+X chords; Alt with B D F M O P T V W Y; Shift with arrows, Home, End, Tab |
+
+Two defaults of 0.1 are on these lists and stay: Ctrl+Shift+C copies on both sides; Ctrl+Shift+Enter hides "insert a line below" of PowerShell, where Ctrl+Enter inserts one above.
+
+### Defaults for 2.0
+
+Reserved in `src/settings.rs`. A feature moves its line to the list of actions when it exists.
+
+| Action | Default |
 |---|---|
 | Mission Control | Ctrl+Shift+E |
 | Handle interventions | Ctrl+Shift+I |
@@ -76,9 +99,9 @@ Candidates for 2.0, to be checked by `e01-shortcut-contexts` against PowerShell,
 | Prompt library | Ctrl+Shift+P |
 | Timeline | Ctrl+Shift+T |
 | Distraction-free | Ctrl+Shift+X |
-| Neighbour left, right | Ctrl+Shift+Left, Right |
+| Neighbour left, right | Ctrl+Shift+Home, End. Not Left and Right, which select words in PowerShell |
 | Neighbour above, below | Ctrl+Shift+PageUp, PageDown |
-| Temporary preview | hold Ctrl+Shift, pointer over a session |
-| Canvas only | V select, H pan, T terminal, C Claude, N note, F2 rename, arrows |
+| Temporary preview | hold Ctrl+Shift, pointer over a session: chosen by `e03-peek` |
+| Canvas only | V select, H pan, T terminal, C Claude, N note, arrows; F2 rename exists |
 
 Risk to check by hand: Windows can use Ctrl+Shift to change keyboard layout.
