@@ -1,0 +1,12 @@
+{
+  "note": "Provisional figures of docs/orbit-2/PERFORMANCE_PLAN.md, until e17-baseline-budgets replaces them.",
+  "runs": 3,
+  "max": {
+    "idle 0": { "private_mb": 80, "cpu_percent": 0.5 },
+    "idle 4": { "private_mb": 130, "cpu_percent": 0.5 },
+    "idle 10": { "private_mb": 180, "cpu_percent": 0.5 },
+    "idle 20": { "private_mb": 235, "cpu_percent": 0.5 },
+    "floods 10": { "frame_cpu_p99_ms": 8 },
+    "camera 10": { "frame_cpu_p99_ms": 6 }
+  }
+}

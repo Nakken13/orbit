@@ -32,3 +32,39 @@ binary is the higher one each time; the OpenGL driver is the suspected cause, no
 - **Input latency**: 71 ms median from key to drawn echo. A pseudoconsole echo with no window took
   115 ms median at the same time, so the machine load dominates and Orbit's share is unknown.
 - **Not measured**: GPU memory, long runs (hours), Claude Code's own memory.
+
+## Measuring
+
+Release build only, with nothing else running. The programs that play the terminals are built first:
+
+```
+cargo build --release --bins
+cargo run --release --example bench -- set
+cargo run --release --example bench -- compare
+```
+
+| Command | Effect |
+|---|---|
+| `bench idle 10 8` | One run: scenario, terminals, seconds. `--json out.json` stores it |
+| `bench idle 10 8 --runs 3` | Three runs, each in a new process, stored in `idle-10.json` |
+| `bench set` | The standard scenarios, three runs each, about five minutes |
+| `bench compare [results] [--budgets file]` | Applies `examples/bench/budgets.json` |
+
+- Results go to `target/release/bench/results.json` unless `--json` says otherwise. Each run holds the
+  commit, computer, window size, background load and every figure. The commit is read when the bench
+  starts, so go through `cargo run`.
+- **Valid runs**: a run is invalid when other programs use more than 10% of the processor, while the
+  terminals start or during the measurement, or in a debug build. The result says so and `compare`
+  ignores it. `set` does not start on a busy machine. `--allow-busy` overrides both, only to check the
+  tool itself: with other programs at 74-100%, even private memory spread by 23% over three runs.
+- **Noise**: the runs of one scenario are spread over the whole set, and runs spoiled by other programs
+  are made once more, nine at most. A figure is a regression when it is above its budget in every valid
+  run, and unsettled when only most runs are above.
+- `compare` ends with 0 when every budget is met, 1 for a regression, 2 when the runs give no answer:
+  too few, in disagreement, or from different commits or computers.
+- `--leak 20` keeps 20 MB on purpose, to check that `compare` notices. Only a budget with less than
+  20 MB of room can, such as `idle 0`.
+- Not covered: load that other programs put on the graphics card. When the terminals fill the processor
+  themselves (`floods`), other programs get less of it and the background load reads too low.
+- After a change to the bench or its budgets: `cargo test --example bench`, which plain `cargo test`
+  leaves out.
