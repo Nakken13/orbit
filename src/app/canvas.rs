@@ -77,6 +77,17 @@ struct Move {
     before: model::Layout,
     guides: Vec<Guide>,
     moved: bool,
+    /// Ctrl was held: what to do on release if the pointer never moved.
+    click: Option<CtrlClick>,
+}
+
+/// A Ctrl press on a terminal, either the start of a move or a click with its own meaning.
+struct CtrlClick {
+    id: String,
+    header: bool,
+    at: Pos2,
+    clicks: u8,
+    modifiers: Modifiers,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -290,6 +301,15 @@ impl App {
         let at = self.doc.current().camera.to_world(world(p));
         let toggle = m.shift || m.ctrl;
         match self.hit(p) {
+            hit @ (Hit::Header(_) | Hit::Body(_)) if m.ctrl && !m.shift => {
+                let header = matches!(hit, Hit::Header(_));
+                let (Hit::Header(id) | Hit::Body(id)) = hit else { return };
+                let sessions = self.moving_with(&id);
+                self.begin_move(at, sessions, None);
+                if let Gesture::Move(mv) = &mut self.canvas.gesture {
+                    mv.click = Some(CtrlClick { id, header, at: p, clicks, modifiers: m });
+                }
+            }
             Hit::Canvas => {
                 self.active = None;
                 self.selected_group = None;
@@ -321,34 +341,49 @@ impl App {
             }
             Hit::Header(id) => {
                 if toggle {
-                    if let Some(i) = self.selection.iter().position(|s| *s == id) {
-                        self.selection.remove(i);
-                    } else {
-                        self.selection.push(id);
-                    }
+                    self.toggle_selected(id);
                     return;
                 }
                 if clicks == 2 {
                     self.focus_session(&id);
                     return;
                 }
-                if !self.selection.contains(&id) {
-                    self.select_only(&id);
-                }
-                self.selected_group = None;
-                self.active = Some(id.clone());
-                self.raise(&id);
-                let w = self.doc.current();
-                let sessions = w
-                    .sessions
-                    .iter()
-                    .filter(|s| self.selection.contains(&s.id))
-                    .map(|s| (s.id.clone(), s.rect))
-                    .collect();
+                self.grab(&id);
+                let sessions = self.moving_with(&id);
                 self.begin_move(at, sessions, None);
             }
             Hit::Body(id) => self.press_body(&id, p, clicks, m),
         }
+    }
+
+    fn toggle_selected(&mut self, id: String) {
+        if let Some(i) = self.selection.iter().position(|s| *s == id) {
+            self.selection.remove(i);
+        } else {
+            self.selection.push(id);
+        }
+    }
+
+    /// Activates a terminal that is about to move, keeping a selection it belongs to.
+    fn grab(&mut self, id: &str) {
+        if !self.selection.iter().any(|s| s == id) {
+            self.select_only(id);
+        }
+        self.selected_group = None;
+        self.active = Some(id.to_owned());
+        self.raise(id);
+    }
+
+    /// Terminals that move with `id`: the whole selection when it is part of it.
+    fn moving_with(&self, id: &str) -> Vec<(String, geo::Rect)> {
+        let selected = self.selection.iter().any(|s| s == id);
+        self.doc
+            .current()
+            .sessions
+            .iter()
+            .filter(|s| if selected { self.selection.contains(&s.id) } else { s.id == id })
+            .map(|s| (s.id.clone(), s.rect))
+            .collect()
     }
 
     fn raise(&mut self, id: &str) {
@@ -365,8 +400,15 @@ impl App {
         group: Option<(String, geo::Rect)>,
     ) {
         let before = self.doc.current().layout();
-        self.canvas.gesture =
-            Gesture::Move(Move { start, sessions, group, before, guides: Vec::new(), moved: false });
+        self.canvas.gesture = Gesture::Move(Move {
+            start,
+            sessions,
+            group,
+            before,
+            guides: Vec::new(),
+            moved: false,
+            click: None,
+        });
     }
 
     fn press_body(&mut self, id: &str, p: Pos2, clicks: u8, m: Modifiers) {
@@ -467,6 +509,11 @@ impl App {
         if !mv.moved && dx.hypot(dy) * zoom < 4.0 {
             return mv;
         }
+        if let Some(c) = mv.click.take() {
+            self.grab(&c.id);
+            // Like a header drag, undo restores positions and leaves the terminal in front.
+            mv.before = self.doc.current().layout();
+        }
         mv.moved = true;
         ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
         mv.guides.clear();
@@ -554,6 +601,16 @@ impl App {
     fn release(&mut self, p: Pos2, button: PointerButton, m: Modifiers) {
         match std::mem::take(&mut self.canvas.gesture) {
             Gesture::Move(mv) if button == PointerButton::Primary => {
+                if let Some(c) = mv.click {
+                    if c.header {
+                        self.toggle_selected(c.id);
+                    } else {
+                        // Replays the click, so links open and programs still receive it.
+                        self.press_body(&c.id, c.at, c.clicks, c.modifiers);
+                        self.release(p, button, c.modifiers);
+                    }
+                    return;
+                }
                 if !mv.moved {
                     // A plain click on one of several selected frames narrows the selection to it.
                     if mv.group.is_none()
@@ -621,9 +678,14 @@ impl App {
                 }
                 let link =
                     m.ctrl && self.cell_at(id, p).is_some_and(|(c, r, _)| self.link_at(id, c, r).is_some());
-                if link { CursorIcon::PointingHand } else { CursorIcon::Text }
+                match (link, m.ctrl && !m.shift) {
+                    (true, _) => CursorIcon::PointingHand,
+                    (_, true) => CursorIcon::Grab,
+                    _ => CursorIcon::Text,
+                }
             }
             Hit::Canvas if space => CursorIcon::Grab,
+            Hit::Header(_) | Hit::Body(_) if m.ctrl && !m.shift => CursorIcon::Grab,
             _ => CursorIcon::Default,
         };
         ui.ctx().set_cursor_icon(icon);

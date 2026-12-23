@@ -22,8 +22,9 @@ without `orbit-hook.exe`, Claude sessions run but report no state.
 - **New terminal**: `+ New`. Choose Claude Code, PowerShell, Command Prompt or a custom program.
 - **Move around**: wheel or middle-drag pans, `Ctrl`+wheel zooms at the cursor. Over the active
   terminal, the wheel scrolls its history.
-- **Arrange**: drag a header to move, an edge to resize. Select several terminals to group, align or
-  arrange them. Zooming never resizes a program; only resizing its frame does.
+- **Arrange**: drag a header to move, or hold `Ctrl` and drag anywhere on a terminal. Drag an
+  edge to resize. Select several terminals to group, align or arrange them. Zooming never resizes
+  a program; only resizing its frame does.
 - **Attention**: the top bar counts sessions by state. `Ctrl+Shift+J` goes to the most urgent one.
   Acknowledging silences an alert; it does not answer it.
 - **Computer load**: the bottom right bar shows CPU, memory and GPU use. Hide it in Settings.

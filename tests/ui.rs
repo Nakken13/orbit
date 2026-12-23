@@ -280,6 +280,55 @@ fn frames_move_and_undo_restores_layout_only() {
 }
 
 #[test]
+fn ctrl_drag_moves_a_terminal_from_its_body() {
+    let mut ui = Ui::new();
+    let a = ui.add("a", &["raw"], 100.0);
+    let b = ui.add("b", &["echo", "B"], 600.0);
+    ui.wait(&a, "raw ready");
+    ui.wait(&b, "echo B ready");
+    let (ra, rb) = (ui.rect(&a), ui.rect(&b));
+    let by = vec2(30.0, 200.0);
+    let ctrl_drag = |ui: &mut Ui, from: Pos2| {
+        ui.modifiers = CTRL;
+        ui.drag(from, from + by, PointerButton::Primary);
+        ui.modifiers = Modifiers::NONE;
+    };
+    let shifted = |r: Rect, now: Rect| {
+        (now.x - r.x - 30.0).abs() < 0.01
+            && (now.y - r.y - 200.0).abs() < 0.01
+            && (now.w, now.h) == (r.w, r.h)
+    };
+    let from = ui.at(&a, 0.5, 0.6);
+    ctrl_drag(&mut ui, from);
+    assert!(shifted(ra, ui.rect(&a)));
+    assert_eq!(ui.rect(&b), rb);
+    // Nothing was selected as text: Ctrl+C still interrupts, in the terminal that moved.
+    ui.key(Key::C, CTRL);
+    ui.wait(&a, "<03>");
+    ui.app.trigger(Action::Undo);
+    ui.frame(vec![]);
+    assert_eq!(ui.rect(&a), ra);
+
+    // Without movement, Ctrl+click on a header still adds to the selection, which moves together.
+    ui.click(ui.header(&a));
+    ui.modifiers = CTRL;
+    ui.click(ui.header(&b));
+    ui.modifiers = Modifiers::NONE;
+    assert_eq!((ui.rect(&a), ui.rect(&b)), (ra, rb));
+    let from = ui.at(&b, 0.5, 0.6);
+    ctrl_drag(&mut ui, from);
+    assert!(shifted(ra, ui.rect(&a)) && shifted(rb, ui.rect(&b)));
+
+    // Without movement, Ctrl+click on a body still activates that terminal.
+    ui.modifiers = CTRL;
+    ui.click(ui.at(&b, 0.5, 0.6));
+    ui.modifiers = Modifiers::NONE;
+    ui.text("hi");
+    ui.key(Key::Enter, Modifiers::NONE);
+    ui.wait(&b, "[B] hi");
+}
+
+#[test]
 fn selection_copies_and_ctrl_c_then_interrupts() {
     let mut ui = Ui::new();
     let id = ui.add("raw", &["raw"], 100.0);
