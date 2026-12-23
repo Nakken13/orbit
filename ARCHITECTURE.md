@@ -9,7 +9,13 @@
 | `src/model.rs` | Workspaces, sessions, groups, templates, layout undo history |
 | `src/persist.rs` | Versioned JSON, atomic replacement, upgrades, backups |
 | `src/git.rs` | Repository metadata read from files; Git runs only for the opt-in dirty check and worktree creation |
-| `src/app/` | Window: `mod` (lifecycle), `canvas`, `chrome`, `dialogs`, `keyboard`, `status` |
+| `src/geometry/` | World rectangles and camera (`mod`), level of `detail`, `arrange`, `snap` |
+| `src/app/mod.rs` | Window state, lifecycle and the frame loop |
+| `src/app/{sessions,camera,edit,clipboard,restore}.rs` | Starting and ending sessions; camera movement; layout edits; copy and paste; damaged files and reopening |
+| `src/app/{keyboard,status,widgets}.rs` | Keyboard owner; session states shown to the user; shared controls |
+| `src/app/canvas/` | Order of drawing (`mod`), terminal frames (`card/`), pointer input (`input/`), group frames (`frames`) |
+| `src/app/chrome/` | Floating bars, one file each: `identity`, `attention`, `toolbar`, `minimap`, `monitor`, `marks`, `menus`, `notices`, `empty` |
+| `src/app/dialogs/` | Shared parts (`mod`) and one file per dialog |
 
 ## Flow
 

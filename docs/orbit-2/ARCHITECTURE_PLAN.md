@@ -14,10 +14,10 @@ src/
   timeline.rs prompts.rs launch.rs recovery.rs assets.rs markdown.rs highlight.rs links.rs handoff.rs files.rs crew.rs
   app/
     mod.rs W        App, lifecycle, frame
-    sessions.rs camera.rs edit.rs keyboard.rs status.rs widgets.rs insert.rs drop.rs
+    sessions.rs camera.rs edit.rs clipboard.rs keyboard.rs status.rs widgets.rs insert.rs drop.rs
     canvas/{mod W, card/, input/, frames, peek, links}
     chrome/{mod W, identity, attention, toolbar, minimap, monitor, marks, menus W, notices, empty}
-    dialogs/{mod W, new_terminal, palette, settings W, find, paste, confirm, worktree}
+    dialogs/{mod W, new_terminal, name, palette, settings W, diagnostics, find, paste, confirm, worktree}
     objects/{mod W, one file per kind}
     mission/ composer/ prompts/ git/ files/  restore.rs inspector.rs usage.rs resources.rs timeline.rs handoff.rs crew.rs
 tests/{persistence/, ui/main.rs W + one module per area, scenarios/, terminal.rs, hooks.rs, git.rs}
