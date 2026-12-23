@@ -233,6 +233,7 @@ fn wait(mut child: Child, limit: Duration) -> Result<ExitStatus, String> {
     }
 }
 
+/// Only `Lock` creates it, see `private`.
 fn root() -> PathBuf {
     std::env::var_os("PUBLIC").map_or_else(std::env::temp_dir, PathBuf::from).join("orbit-gallery")
 }
@@ -244,18 +245,21 @@ struct Lock {
 }
 
 impl Lock {
-    /// Takes the first of these files that is free, and waits while there is none.
+    /// Takes the first of these files in `root` that is free, and waits while there is none.
     fn wait(files: &[PathBuf], patience: Duration) -> Result<Self, String> {
         let start = Instant::now();
         loop {
             let mut why = String::new();
             for path in files {
                 // The last gallery to end removes the folder.
-                let made = path.parent().map_or(Ok(()), std::fs::create_dir_all);
+                let made = crate::private::create(&root());
                 let mut options = File::options();
                 options.write(true).create(true).truncate(true).share_mode(0);
                 match made.and_then(|()| options.open(path)) {
                     Ok(file) => return Ok(Self { file: Some(file), path: path.clone() }),
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                        return Err(format!("{}: {e}", root().display()));
+                    }
                     Err(e) => why = format!("{}: {e}", path.display()),
                 }
             }

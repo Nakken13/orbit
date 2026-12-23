@@ -22,6 +22,7 @@
 mod batch;
 mod compare;
 mod fixed;
+mod private;
 mod scenes;
 mod stage;
 mod window;
