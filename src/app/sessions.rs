@@ -10,6 +10,7 @@ use super::dialogs::Dialog;
 use super::status::{self, Attention, Kind as StatusKind, Status};
 use super::{App, CLOSE_GRACE, CliState, DEFAULT_GRID, HEADER, Live, Msg, PAD, Start};
 use crate::claude::hooks::{self, Conversation};
+use crate::claude::policy::Locations;
 use crate::claude::state::AgentState;
 use crate::geometry::{self as geo, Detail, free_slot};
 use crate::model::{self, Kind, Session};
@@ -105,6 +106,7 @@ impl App {
             .map_err(|e| start_error(&command, &e));
             if let (Ok(t), Some(h)) = (&result, &hub) {
                 h.set_owner(&id, t.pty().owner_check());
+                h.check_settings(&id, Locations::new(command.cwd.as_deref(), &command.env));
             }
             let _ = tx.send(Msg::Launched(id, run, result));
             ctx.request_repaint();
