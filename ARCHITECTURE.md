@@ -28,7 +28,8 @@ Input: `raw_input_hook` sends keys either to the UI or to the single active term
 
 Attention: hook, `orbit-hook`, named pipe, `Tracker` (state machine), then the queue, borders, minimap
 and optional toasts. This runs on pipe threads, so it works while minimized. Terminal text is never
-inspected to guess a state.
+inspected to guess a state. `src/claude/EVENTS.md` gives the decision for each Claude Code event. When settings
+turn hooks off, `policy.rs` finds out and the session is Unknown with the reason.
 
 Closing: the console is closed, the program gets a grace period, then only its own process is ended.
 Quitting waits for terminals that are still closing.

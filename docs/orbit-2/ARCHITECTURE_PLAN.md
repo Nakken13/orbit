@@ -55,7 +55,7 @@ Other wiring files: `Cargo.toml`, `Cargo.lock`, `ARCHITECTURE.md`, `DECISIONS.md
 | Session transcripts under `~/.claude/projects` | Exact token counts per message; works for past sessions; local | Undocumented format; contains conversation text that must not be kept; duplicates to remove; files up to 70 MB seen |
 | Status line command | Official; context use, limits, estimated cost | One command only: passing ours would probably replace the user's |
 | OpenTelemetry | Official counters per session | Needs a local listener, which the README excludes |
-| Hooks | Already present | No token figures seen in the documentation, to confirm |
+| Hooks | Already present | No token counts per turn. `SessionStart` gives `context_tokens` on resume and fork only |
 
 First hypothesis: numbers from transcripts, with consent, called best effort. `e11-usage-source` decides.
 
@@ -67,13 +67,18 @@ Reported by documentation reading or deduced; to be settled by the task named.
 
 | Fact | Task |
 |---|---|
-| `tool_use_id` present in permission request events: sources disagree; the code assumes not | `e06-lifecycle-audit` |
-| `context_window`, `model` and `effort` in common hook fields | `e06-lifecycle-audit` |
+| A `/fork` or background session reports to the terminal that started it | `e06-live-claude-validation` |
+| `/compact` and a prompt refused by another hook send an event that ends the turn | `e06-live-claude-validation` |
 | A status line given by `--settings` replaces the user's | `e11-usage-source` |
 | Multi-line paste into Claude Code does not submit with bracketed paste; large pastes are shown shortened | `e09-terminal-insertion`, `e06-live-claude-validation` |
 | Holding Ctrl+Shift has no effect in terminal programs, but may change the Windows layout | `e03-peek` |
 | Hosted Windows machines can run the OpenGL and ConPTY tests | `e18-windows-ci` |
 | WebView2 over an OpenGL window: order, clipping, focus | `e15-webview-feasibility` |
+
+Settled by the documentation on 2026-12-23 (`src/claude/EVENTS.md`):
+
+- Permission requests carry no `tool_use_id`.
+- `model` and `context_window` are common fields from 2.1.345, `effort` is an object with a `level`. `context_window` gives the size of the window, not its use.
 
 ## Compatibility
 
