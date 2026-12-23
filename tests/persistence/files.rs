@@ -7,7 +7,7 @@ use orbit::settings::{Action, Settings};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{Dir, SETTINGS, WORKSPACES, lock};
+use super::{Dir, SETTINGS, WORKSPACES, lock, save};
 
 /// The workspace file as a later Orbit could store it.
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
@@ -29,10 +29,6 @@ fn second(mut v: Value) -> Option<Value> {
 impl Saved for Later {
     const FILE: &'static str = "workspaces.json";
     const STEPS: &'static [Step] = &[first, second];
-}
-
-fn save<T: Saved>(dir: &Dir, value: &T) {
-    Writer::new::<T>(&dir.0).write(&persist::encode(value).unwrap()).unwrap();
 }
 
 fn named(name: &str) -> Document {

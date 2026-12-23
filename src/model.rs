@@ -4,10 +4,12 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::geometry::{Camera, Rect, bounds};
+use crate::objects::Object;
 use crate::persist::{Saved, Step};
-use crate::platform::uuid_v4;
+use crate::platform::{is_uuid, uuid_v4};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -58,6 +60,9 @@ pub struct Session {
     pub rect: Rect,
     #[serde(default)]
     pub group: Option<String>,
+    /// Position in the pile shared with objects. `None` until placed: above everything else.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub order: Option<i64>,
     /// Environment overrides can hold secrets, so they live in memory only.
     #[serde(skip)]
     pub env: BTreeMap<String, String>,
@@ -76,13 +81,14 @@ impl Session {
             conversation: None,
             rect,
             group: None,
+            order: None,
             env: BTreeMap::new(),
         }
     }
 
     /// Same launch configuration under a new identity, without the conversation.
     pub fn duplicate(&self) -> Self {
-        Self { id: uuid_v4(), conversation: None, ..self.clone() }
+        Self { id: uuid_v4(), conversation: None, order: None, ..self.clone() }
     }
 
     /// Folder name shown as the project.
@@ -142,11 +148,54 @@ pub struct Workspace {
     pub sessions: Vec<Session>,
     #[serde(default)]
     pub groups: Vec<Group>,
+    #[serde(default)]
+    pub objects: Vec<Object>,
 }
 
-/// Geometry and membership only, so undo can never touch a process or its input.
-#[derive(Clone, Debug, PartialEq)]
+/// Anything that lies on the canvas at its own height.
+#[derive(Clone, Copy, Debug)]
+pub enum Item<'a> {
+    Session(&'a Session),
+    Object(&'a Object),
+}
+
+impl Item<'_> {
+    pub fn id(&self) -> &str {
+        match self {
+            Self::Session(s) => &s.id,
+            Self::Object(o) => &o.id,
+        }
+    }
+    pub fn rect(&self) -> Rect {
+        match self {
+            Self::Session(s) => s.rect,
+            Self::Object(o) => o.rect,
+        }
+    }
+    pub fn group(&self) -> Option<&str> {
+        match self {
+            Self::Session(s) => s.group.as_deref(),
+            Self::Object(o) => o.group.as_deref(),
+        }
+    }
+    fn order(&self) -> i64 {
+        match self {
+            Self::Session(s) => s.order.unwrap_or(i64::MAX),
+            Self::Object(o) => o.order,
+        }
+    }
+}
+
+/// Geometry and membership of sessions, so undo can never touch a process or its input. Objects
+/// are whole: nothing runs in them, so undo can bring them back.
+#[derive(Clone, Debug)]
 pub struct Layout {
+    frames: Frames,
+    objects: Vec<Object>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Frames {
     sessions: Vec<(String, Rect, Option<String>)>,
     groups: Vec<Group>,
 }
@@ -159,6 +208,7 @@ impl Workspace {
             camera: Camera::default(),
             sessions: Vec::new(),
             groups: Vec::new(),
+            objects: Vec::new(),
         }
     }
 
@@ -174,53 +224,117 @@ impl Workspace {
     pub fn group_mut(&mut self, id: &str) -> Option<&mut Group> {
         self.groups.iter_mut().find(|g| g.id == id)
     }
+    /// Sessions of a group, without its objects.
     pub fn members<'a>(&'a self, group: &'a str) -> impl Iterator<Item = &'a Session> {
         self.sessions.iter().filter(move |s| s.group.as_deref() == Some(group))
     }
     pub fn is_hidden(&self, s: &Session) -> bool {
-        s.group.as_deref().and_then(|g| self.group(g)).is_some_and(|g| g.collapsed)
+        self.is_collapsed(s.group.as_deref())
+    }
+    pub fn is_collapsed(&self, group: Option<&str>) -> bool {
+        group.and_then(|g| self.group(g)).is_some_and(|g| g.collapsed)
     }
 
-    /// Everything visible: groups and sessions outside collapsed groups.
+    /// Everything visible: groups, and sessions and objects outside collapsed groups.
     pub fn content(&self) -> Option<Rect> {
-        bounds(
-            self.groups
-                .iter()
-                .map(Group::shown)
-                .chain(self.sessions.iter().filter(|s| !self.is_hidden(s)).map(|s| s.rect)),
-        )
+        let items = self.items().filter(|i| !self.is_collapsed(i.group())).map(|i| i.rect());
+        bounds(self.groups.iter().map(Group::shown).chain(items))
     }
 
     pub fn layout(&self) -> Layout {
+        let mut objects = self.objects.clone();
+        // Ungrouping may leave the name of the group behind: recorded as the change that it is.
+        for o in &mut objects {
+            o.group.take_if(|g| self.group(g).is_none());
+        }
+        Layout { frames: self.frames(), objects }
+    }
+
+    fn frames(&self) -> Frames {
         let mut sessions: Vec<_> =
             self.sessions.iter().map(|s| (s.id.clone(), s.rect, s.group.clone())).collect();
         sessions.sort_by(|a, b| a.0.cmp(&b.0));
-        Layout { sessions, groups: self.groups.clone() }
+        Frames { sessions, groups: self.groups.clone() }
     }
 
     /// Restores positions and groups of sessions that still exist.
-    pub fn apply(&mut self, layout: &Layout) {
-        self.groups.clone_from(&layout.groups);
-        for (id, rect, group) in &layout.sessions {
+    fn apply(&mut self, frames: &Frames) {
+        self.groups.clone_from(&frames.groups);
+        for (id, rect, group) in &frames.sessions {
             if let Some(s) = self.session_mut(id) {
                 s.rect = *rect;
                 s.group.clone_from(group);
             }
         }
-        self.repair();
+    }
+
+    pub fn object(&self, id: &str) -> Option<&Object> {
+        self.objects.iter().find(|o| o.id == id)
+    }
+    pub fn object_mut(&mut self, id: &str) -> Option<&mut Object> {
+        self.objects.iter_mut().find(|o| o.id == id)
+    }
+    /// Adds an object above everything else.
+    pub fn add_object(&mut self, mut o: Object) {
+        o.order = self.place_sessions().saturating_add(1);
+        self.objects.push(o);
+    }
+
+    /// Sessions and objects, in no useful order.
+    pub fn items(&self) -> impl Iterator<Item = Item<'_>> {
+        self.objects.iter().map(Item::Object).chain(self.sessions.iter().map(Item::Session))
+    }
+    /// Identity, frame and group of every session and object.
+    pub fn frames_mut(&mut self) -> impl Iterator<Item = (&str, &mut Rect, &mut Option<String>)> {
+        let sessions = self.sessions.iter_mut().map(|s| (s.id.as_str(), &mut s.rect, &mut s.group));
+        sessions.chain(self.objects.iter_mut().map(|o| (o.id.as_str(), &mut o.rect, &mut o.group)))
+    }
+
+    /// Sessions and objects, back to front.
+    pub fn stack(&self) -> Vec<Item<'_>> {
+        let mut items: Vec<_> = self.items().collect();
+        items.sort_by_key(Item::order);
+        items
+    }
+
+    /// Gives a place to sessions added since the last change of the pile, and returns the highest.
+    /// Places that exist never change: the undo history remembers those of deleted objects.
+    fn place_sessions(&mut self) -> i64 {
+        let placed = self.sessions.iter().filter_map(|s| s.order);
+        let mut top = placed.chain(self.objects.iter().map(|o| o.order)).max().unwrap_or(0);
+        for s in self.sessions.iter_mut().filter(|s| s.order.is_none()) {
+            top = top.saturating_add(1);
+            s.order = Some(top);
+        }
+        top
     }
 
     pub fn raise(&mut self, id: &str) {
-        if let Some(i) = self.sessions.iter().position(|s| s.id == id) {
-            let s = self.sessions.remove(i);
-            self.sessions.push(s);
+        if self.stack().last().is_some_and(|i| i.id() == id) {
+            return;
         }
+        let top = self.place_sessions();
+        self.place(id, top.saturating_add(1));
     }
     pub fn lower(&mut self, id: &str) {
-        if let Some(i) = self.sessions.iter().position(|s| s.id == id) {
-            let s = self.sessions.remove(i);
-            self.sessions.insert(0, s);
+        if self.stack().first().is_some_and(|i| i.id() == id) {
+            return;
         }
+        self.place_sessions();
+        let bottom = self.stack().first().map_or(0, Item::order);
+        self.place(id, bottom.saturating_sub(1));
+    }
+    fn place(&mut self, id: &str, order: i64) {
+        if let Some(o) = self.object_mut(id) {
+            o.order = order;
+        } else if let Some(s) = self.session_mut(id) {
+            s.order = Some(order);
+            self.sort_sessions();
+        }
+    }
+    /// The list of sessions is itself back to front.
+    fn sort_sessions(&mut self) {
+        self.sessions.sort_by_key(|s| Item::Session(s).order());
     }
 
     /// Moves a group together with its members.
@@ -228,30 +342,30 @@ impl Workspace {
         if let Some(g) = self.group_mut(id) {
             g.rect = g.rect.translated(dx, dy);
         }
-        for s in self.sessions.iter_mut().filter(|s| s.group.as_deref() == Some(id)) {
-            s.rect = s.rect.translated(dx, dy);
+        for (_, rect, _) in self.frames_mut().filter(|(_, _, group)| group.as_deref() == Some(id)) {
+            *rect = rect.translated(dx, dy);
         }
     }
 
     pub fn fit_group(&mut self, id: &str) {
-        if let Some(b) = bounds(self.members(id).map(|s| s.rect))
+        if let Some(b) = bounds(self.items().filter(|i| i.group() == Some(id)).map(|i| i.rect()))
             && let Some(g) = self.group_mut(id)
         {
             g.rect = Group::frame(b);
         }
     }
 
-    /// Assigns a session to the expanded group under its centre, if any.
+    /// Assigns a session or an object to the expanded group under its centre, if any.
     pub fn regroup(&mut self, id: &str) {
-        let Some(center) = self.session(id).map(|s| s.rect.center()) else { return };
+        let Some(center) = self.items().find(|i| i.id() == id).map(|i| i.rect().center()) else { return };
         let target = self
             .groups
             .iter()
             .filter(|g| !g.collapsed && g.rect.contains(center))
             .min_by(|a, b| (a.rect.w * a.rect.h).total_cmp(&(b.rect.w * b.rect.h)))
             .map(|g| g.id.clone());
-        if let Some(s) = self.session_mut(id) {
-            s.group = target;
+        if let Some((_, _, group)) = self.frames_mut().find(|(i, ..)| *i == id) {
+            *group = target;
         }
     }
 
@@ -275,9 +389,14 @@ impl Workspace {
             if !s.rect.is_valid() {
                 s.rect = Rect::new(0.0, 0.0, 760.0, 480.0);
             }
-            if s.group.as_ref().is_some_and(|g| !groups.contains(g)) {
-                s.group = None;
+            s.group.take_if(|g| !groups.contains(g));
+        }
+        self.sort_sessions();
+        for o in &mut self.objects {
+            if !o.rect.is_valid() {
+                o.rect = Rect::new(0.0, 0.0, 240.0, 160.0);
             }
+            o.group.take_if(|g| !groups.contains(g));
         }
     }
 }
@@ -287,13 +406,20 @@ pub struct Template {
     pub name: String,
     pub sessions: Vec<Session>,
     pub groups: Vec<Group>,
+    #[serde(default)]
+    pub objects: Vec<Object>,
 }
 
 impl Template {
     /// Launch configurations and layout, without conversations or environment.
     pub fn capture(name: impl Into<String>, w: &Workspace) -> Self {
         let strip = |s: &Session| Session { conversation: None, env: BTreeMap::new(), ..s.clone() };
-        Self { name: name.into(), sessions: w.sessions.iter().map(strip).collect(), groups: w.groups.clone() }
+        Self {
+            name: name.into(),
+            sessions: w.sessions.iter().map(strip).collect(),
+            groups: w.groups.clone(),
+            objects: w.objects.clone(),
+        }
     }
 
     /// New workspace with fresh identities. Nothing is started.
@@ -302,11 +428,13 @@ impl Template {
         let ids: BTreeMap<&str, String> = self.groups.iter().map(|g| (g.id.as_str(), uuid_v4())).collect();
         w.groups =
             self.groups.iter().map(|g| Group { id: ids[g.id.as_str()].clone(), ..g.clone() }).collect();
+        let group = |old: &Option<String>| old.as_deref().and_then(|g| ids.get(g).cloned());
         w.sessions = self
             .sessions
             .iter()
-            .map(|s| Session { group: s.group.as_deref().and_then(|g| ids.get(g).cloned()), ..s.duplicate() })
+            .map(|s| Session { group: group(&s.group), order: s.order, ..s.duplicate() })
             .collect();
+        w.objects = self.objects.iter().map(|o| Object { group: group(&o.group), ..o.duplicate() }).collect();
         w
     }
 }
@@ -319,14 +447,33 @@ pub struct Document {
     pub templates: Vec<Template>,
 }
 
+/// Version 1 to 2.
+fn add_objects(mut data: Value) -> Option<Value> {
+    for list in ["workspaces", "templates"] {
+        let Some(list) = data.get_mut(list) else { continue };
+        for w in list.as_array_mut()? {
+            w.as_object_mut()?.entry("objects").or_insert_with(|| Value::Array(Vec::new()));
+        }
+    }
+    Some(data)
+}
+
 impl Saved for Document {
     const FILE: &'static str = "workspaces.json";
-    const STEPS: &'static [Step] = &[];
+    const STEPS: &'static [Step] = &[add_objects];
 
     fn sanitize(mut self) -> Self {
         let mut seen = HashSet::new();
         for w in &mut self.workspaces {
-            w.sessions.retain(|s| crate::platform::is_uuid(&s.id) && seen.insert(s.id.clone()));
+            w.sessions.retain(|s| is_uuid(&s.id) && seen.insert(s.id.clone()));
+        }
+        // After every session, so that an object never takes the place of a terminal.
+        for w in &mut self.workspaces {
+            for o in &mut w.objects {
+                if !is_uuid(&o.id) || !seen.insert(o.id.clone()) {
+                    o.id = uuid_v4();
+                }
+            }
             w.repair();
         }
         if self.workspaces.is_empty() {
@@ -358,17 +505,92 @@ impl Document {
     }
 }
 
+/// One object on both sides of an edit. `None` where it does not exist.
+#[derive(Debug)]
+struct Change {
+    now: Option<Object>,
+    then: Option<Object>,
+}
+
+impl Change {
+    /// Objects that differ between the two layouts. The height does not count, as for sessions.
+    fn all(then: Vec<Object>, now: &[Object]) -> Vec<Self> {
+        let same = |a: &Object, b: &Object| a.rect == b.rect && a.group == b.group && a.content == b.content;
+        let mut left: BTreeMap<&str, &Object> = now.iter().map(|o| (o.id.as_str(), o)).collect();
+        let mut changes = Vec::new();
+        for then in then {
+            let now = left.remove(then.id.as_str());
+            if !now.is_some_and(|now| same(&then, now)) {
+                changes.push(Self { now: now.cloned(), then: Some(then) });
+            }
+        }
+        changes.extend(left.into_values().map(|o| Self { now: Some(o.clone()), then: None }));
+        changes
+    }
+
+    /// Goes back to `then` and returns the way forward. Only what the edit changed is touched, so
+    /// that text typed since, or an object removed by other means, stays as it is.
+    fn revert(self, w: &mut Workspace) -> Option<Self> {
+        let id = self.now.as_ref().or(self.then.as_ref())?.id.clone();
+        let current = w.object(&id).cloned();
+        match (&self.now, &self.then) {
+            (None, Some(then)) if current.is_none() => w.objects.push(then.clone()),
+            (Some(_), None) => w.objects.retain(|o| o.id != id),
+            (Some(now), Some(then)) => {
+                if let Some(o) = w.object_mut(&id) {
+                    if now.rect != then.rect {
+                        o.rect = then.rect;
+                    }
+                    if now.group != then.group {
+                        o.group.clone_from(&then.group);
+                    }
+                    if now.content != then.content {
+                        o.content.clone_from(&then.content);
+                        o.changed = then.changed;
+                    }
+                }
+            }
+            _ => {}
+        }
+        Some(Self { now: self.then, then: current })
+    }
+}
+
+/// State to go back to.
+struct Entry {
+    /// `None` when the edit changed objects only: groups renamed since then stay as they are.
+    frames: Option<Frames>,
+    objects: Vec<Change>,
+}
+
+impl Entry {
+    fn revert(self, w: &mut Workspace) -> Self {
+        // The way forward must not remember groups that no longer exist.
+        w.repair();
+        let frames = self.frames.map(|then| {
+            let now = w.frames();
+            w.apply(&then);
+            now
+        });
+        let objects = self.objects.into_iter().filter_map(|c| c.revert(w)).collect();
+        w.repair();
+        Self { frames, objects }
+    }
+}
+
 /// Bounded undo history for layout edits.
 #[derive(Default)]
 pub struct History {
-    undo: Vec<Layout>,
-    redo: Vec<Layout>,
+    undo: Vec<Entry>,
+    redo: Vec<Entry>,
 }
 
 impl History {
     pub fn record(&mut self, before: Layout, after: &Layout) {
-        if before != *after {
-            self.undo.push(before);
+        let objects = Change::all(before.objects, &after.objects);
+        let frames = (before.frames != after.frames).then_some(before.frames);
+        if frames.is_some() || !objects.is_empty() {
+            self.undo.push(Entry { frames, objects });
             self.redo.clear();
             if self.undo.len() > 100 {
                 self.undo.remove(0);
@@ -376,15 +598,13 @@ impl History {
         }
     }
     pub fn undo(&mut self, w: &mut Workspace) -> bool {
-        let Some(l) = self.undo.pop() else { return false };
-        self.redo.push(w.layout());
-        w.apply(&l);
+        let Some(e) = self.undo.pop() else { return false };
+        self.redo.push(e.revert(w));
         true
     }
     pub fn redo(&mut self, w: &mut Workspace) -> bool {
-        let Some(l) = self.redo.pop() else { return false };
-        self.undo.push(w.layout());
-        w.apply(&l);
+        let Some(e) = self.redo.pop() else { return false };
+        self.undo.push(e.revert(w));
         true
     }
 }
@@ -392,6 +612,7 @@ impl History {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::objects::{Content, Text};
 
     fn workspace() -> Workspace {
         let mut w = Workspace::new("w");
@@ -462,6 +683,226 @@ mod tests {
         assert!(w.sessions[0].rect.is_valid() && w.sessions[1].group.is_none() && w.camera.is_valid());
         let empty = Document { active: 3, workspaces: vec![], templates: vec![] }.sanitize();
         assert_eq!(empty.current().name, "Personal");
+    }
+
+    fn note(w: &mut Workspace, text: &str, x: f64) -> String {
+        let o = Object::new(content(text), Rect::new(x, 0.0, 40.0, 40.0));
+        let id = o.id.clone();
+        w.add_object(o);
+        id
+    }
+
+    fn content(text: &str) -> Content {
+        Content::Text { text: Text::new(text).unwrap() }
+    }
+
+    fn edit(w: &mut Workspace, h: &mut History, f: impl FnOnce(&mut Workspace)) {
+        let before = w.layout();
+        f(w);
+        h.record(before, &w.layout());
+    }
+
+    /// Names of sessions and texts of objects, back to front.
+    fn pile(w: &Workspace) -> String {
+        let name = |i: &Item| match i {
+            Item::Session(s) => s.name.clone(),
+            Item::Object(Object { content: Content::Text { text }, .. }) => text.as_str().to_owned(),
+            Item::Object(_) => "?".into(),
+        };
+        w.stack().iter().map(name).collect::<Vec<_>>().join(" ")
+    }
+
+    #[test]
+    fn objects_and_sessions_share_one_pile() {
+        let mut w = workspace();
+        let a = note(&mut w, "a", 0.0);
+        let b = note(&mut w, "b", 0.0);
+        assert_eq!(pile(&w), "s0 s1 s2 a b");
+        let s1 = w.sessions[1].id.clone();
+        w.raise(&s1);
+        w.raise(&a);
+        assert_eq!(pile(&w), "s0 s2 b s1 a");
+        // The window adds a new terminal at the end of the list, without placing it.
+        let mut new = w.sessions[0].duplicate();
+        new.name = "new".into();
+        w.sessions.push(new);
+        assert_eq!(pile(&w), "s0 s2 b s1 a new");
+        w.lower(&b);
+        assert_eq!(pile(&w), "b s0 s2 s1 a new");
+        w.lower(&s1);
+        assert_eq!(pile(&w), "s1 b s0 s2 a new");
+        let names: Vec<_> = w.sessions.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, ["s1", "s0", "s2", "new"], "the list follows the pile");
+        w.sessions.retain(|s| s.name != "s0");
+        assert_eq!(pile(&w), "s1 b s2 a new");
+    }
+
+    /// Every click raises: it must not change the file each time.
+    #[test]
+    fn raising_what_is_on_top_changes_nothing() {
+        let mut w = workspace();
+        let before = w.clone();
+        let top = w.sessions[2].id.clone();
+        w.raise(&top);
+        assert_eq!(w, before);
+        let a = note(&mut w, "a", 0.0);
+        let before = w.clone();
+        w.raise(&a);
+        assert_eq!(w, before);
+    }
+
+    #[test]
+    fn undo_and_redo_of_a_deleted_object() {
+        let (mut w, mut h) = (workspace(), History::default());
+        let a = note(&mut w, "a", 7.0);
+        note(&mut w, "b", 0.0);
+        w.object_mut(&a).unwrap().group = Some(w.groups[0].id.clone());
+        let expected = w.object(&a).cloned();
+        edit(&mut w, &mut h, |w| w.objects.retain(|o| o.id != a));
+        let s0 = w.sessions[0].id.clone();
+        w.raise(&s0);
+        assert!(h.undo(&mut w));
+        assert_eq!(w.object(&a).cloned(), expected);
+        assert_eq!(pile(&w), "s1 s2 a b s0");
+        assert!(h.redo(&mut w) && w.object(&a).is_none());
+        assert!(h.undo(&mut w));
+        assert_eq!(w.object(&a).cloned(), expected);
+    }
+
+    #[test]
+    fn undo_of_a_creation_can_be_redone_with_the_text_typed_since() {
+        let (mut w, mut h) = (workspace(), History::default());
+        let mut a = String::new();
+        edit(&mut w, &mut h, |w| a = note(w, "", 0.0));
+        w.object_mut(&a).unwrap().set_content(content("typed"));
+        assert!(h.undo(&mut w) && w.objects.is_empty());
+        assert!(h.redo(&mut w));
+        assert_eq!(w.object(&a).unwrap().content, content("typed"));
+    }
+
+    #[test]
+    fn undo_of_a_move_keeps_the_text_typed_since() {
+        let (mut w, mut h) = (workspace(), History::default());
+        let a = note(&mut w, "old", 0.0);
+        edit(&mut w, &mut h, |w| w.object_mut(&a).unwrap().rect.x = 500.0);
+        w.object_mut(&a).unwrap().set_content(content("new"));
+        assert!(h.undo(&mut w));
+        let o = w.object(&a).unwrap();
+        assert_eq!((o.rect.x, &o.content), (0.0, &content("new")));
+    }
+
+    #[test]
+    fn a_recorded_text_edit_is_undone() {
+        let (mut w, mut h) = (workspace(), History::default());
+        let a = note(&mut w, "old", 0.0);
+        edit(&mut w, &mut h, |w| w.object_mut(&a).unwrap().set_content(content("new")));
+        assert!(h.undo(&mut w));
+        assert_eq!(w.object(&a).unwrap().content, content("old"));
+        assert!(h.redo(&mut w));
+        assert_eq!(w.object(&a).unwrap().content, content("new"));
+    }
+
+    #[test]
+    fn undo_leaves_objects_of_other_edits_alone() {
+        let (mut w, mut h) = (workspace(), History::default());
+        edit(&mut w, &mut h, |w| w.sessions[0].rect.x = 999.0);
+        note(&mut w, "a", 0.0);
+        assert!(h.undo(&mut w));
+        assert_eq!(pile(&w), "s0 s1 s2 a");
+    }
+
+    #[test]
+    fn undo_of_an_ungrouping_brings_objects_back_in() {
+        let (mut w, mut h) = (workspace(), History::default());
+        let a = note(&mut w, "a", 0.0);
+        let g = w.groups[0].id.clone();
+        w.object_mut(&a).unwrap().group = Some(g.clone());
+        // As the window does it, knowing only sessions.
+        edit(&mut w, &mut h, |w| w.groups.clear());
+        edit(&mut w, &mut h, |w| w.sessions[2].rect.x = 999.0);
+        assert!(h.undo(&mut w));
+        assert_eq!(w.object(&a).unwrap().group, None);
+        assert!(h.undo(&mut w));
+        assert_eq!(w.object(&a).unwrap().group, Some(g));
+    }
+
+    #[test]
+    fn an_ungrouping_can_be_undone_twice() {
+        let (mut w, mut h) = (workspace(), History::default());
+        let a = note(&mut w, "a", 0.0);
+        let g = w.groups[0].id.clone();
+        w.object_mut(&a).unwrap().group = Some(g.clone());
+        edit(&mut w, &mut h, |w| w.groups.clear());
+        assert!(h.undo(&mut w) && h.redo(&mut w));
+        assert_eq!(w.object(&a).unwrap().group, None);
+        assert!(h.undo(&mut w));
+        assert_eq!(w.object(&a).unwrap().group, Some(g));
+    }
+
+    /// Renaming a group is not in the history, so undoing something else must not revert it.
+    #[test]
+    fn undo_of_an_object_edit_keeps_a_group_renamed_since() {
+        let (mut w, mut h) = (workspace(), History::default());
+        let a = note(&mut w, "a", 0.0);
+        edit(&mut w, &mut h, |w| w.object_mut(&a).unwrap().rect.x = 500.0);
+        w.groups[0].name = "renamed".into();
+        assert!(h.undo(&mut w));
+        assert_eq!((w.object(&a).unwrap().rect.x, w.groups[0].name.as_str()), (0.0, "renamed"));
+        assert!(h.redo(&mut w));
+        assert_eq!((w.object(&a).unwrap().rect.x, w.groups[0].name.as_str()), (500.0, "renamed"));
+    }
+
+    #[test]
+    fn groups_hold_objects() {
+        let mut w = workspace();
+        let a = note(&mut w, "a", 150.0);
+        let g = w.groups[0].id.clone();
+        w.regroup(&a);
+        assert_eq!(w.object(&a).unwrap().group.as_ref(), Some(&g));
+        w.move_group(&g, 1000.0, 0.0);
+        assert_eq!(w.object(&a).unwrap().rect.x, 1150.0);
+        w.object_mut(&a).unwrap().rect.y = 400.0;
+        w.fit_group(&g);
+        assert_eq!(w.groups[0].rect.bottom(), 440.0 + GROUP_PAD);
+        assert_eq!(w.content().unwrap().bottom(), 440.0 + GROUP_PAD);
+        w.groups[0].collapsed = true;
+        assert_eq!(w.content().unwrap().bottom(), 50.0, "the terminal outside the group");
+    }
+
+    #[test]
+    fn objects_far_from_terminals_count_as_visible() {
+        let mut w = workspace();
+        note(&mut w, "a", 5000.0);
+        assert_eq!(w.content().unwrap().right(), 5040.0);
+    }
+
+    #[test]
+    fn templates_carry_objects() {
+        let mut w = workspace();
+        let a = note(&mut w, "a", 3.0);
+        w.object_mut(&a).unwrap().group = Some(w.groups[0].id.clone());
+        w.object_mut(&a).unwrap().created = 5;
+        let top = w.sessions[2].id.clone();
+        w.raise(&top);
+        let new = Template::capture("t", &w).instantiate();
+        assert_eq!(pile(&new), "s0 s1 a s2");
+        let o = &new.objects[0];
+        assert_eq!((o.rect, &o.content), (w.objects[0].rect, &w.objects[0].content));
+        assert_eq!(o.group.as_ref(), Some(&new.groups[0].id));
+        assert!(o.id != a && o.created > 5);
+    }
+
+    #[test]
+    fn damaged_objects_are_repaired_not_dropped() {
+        let mut w = workspace();
+        for _ in 0..2 {
+            note(&mut w, "a", 0.0);
+        }
+        w.objects[0].rect.w = f64::NAN;
+        w.objects[1].group = Some("ghost".into());
+        let d = Document { active: 0, workspaces: vec![w], templates: vec![] }.sanitize();
+        let o = &d.current().objects;
+        assert!(o.len() == 2 && o[0].rect.is_valid() && o[1].group.is_none());
     }
 
     #[test]

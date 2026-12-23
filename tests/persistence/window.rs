@@ -10,15 +10,15 @@ use serde_json::json;
 use super::{Dir, SETTINGS, WORKSPACES, lock};
 
 /// The real application on a data directory, without a window.
-struct Window<'a> {
+pub struct Window<'a> {
     ctx: egui::Context,
-    app: App,
+    pub app: App,
     frame: eframe::Frame,
     dir: &'a Dir,
 }
 
 impl<'a> Window<'a> {
-    fn open(dir: &'a Dir) -> Self {
+    pub fn open(dir: &'a Dir) -> Self {
         if !dir.path("settings.json").exists() {
             // Keeps Orbit from looking for the real Claude Code.
             let data = json!({ "claude_path": env!("CARGO_BIN_EXE_orbit-fixture"),
@@ -33,7 +33,7 @@ impl<'a> Window<'a> {
         w
     }
 
-    fn step(&mut self, events: Vec<Event>) {
+    pub fn step(&mut self, events: Vec<Event>) {
         let mut input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 1000.0))),
             focused: true,
@@ -54,7 +54,7 @@ impl<'a> Window<'a> {
         self.step(vec![]);
     }
 
-    fn close(mut self) {
+    pub fn close(mut self) {
         self.app.on_exit(None);
     }
 
@@ -76,7 +76,7 @@ fn damaged() -> Dir {
 }
 
 #[test]
-fn a_version_1_folder_opens_and_closes_unchanged() {
+fn a_version_1_folder_opens_and_closes_with_everything_it_holds() {
     let dir = Dir::new();
     dir.write("workspaces.json", WORKSPACES);
     let w = Window::open(&dir);
@@ -84,7 +84,15 @@ fn a_version_1_folder_opens_and_closes_unchanged() {
     assert!(w.app.notices().is_empty() && !w.app.dialog_open());
     w.close();
     let read = |t: &str| serde_json::from_str::<serde_json::Value>(t).unwrap();
-    assert_eq!(read(&dir.read("workspaces.json")), read(WORKSPACES));
+    let mut expected = read(WORKSPACES);
+    expected["version"] = json!(2);
+    for list in ["workspaces", "templates"] {
+        for w in expected["data"][list].as_array_mut().unwrap() {
+            w["objects"] = json!([]);
+        }
+    }
+    assert_eq!(read(&dir.read("workspaces.json")), expected);
+    assert_eq!(dir.read("workspaces.v1.json"), WORKSPACES);
 }
 
 #[test]

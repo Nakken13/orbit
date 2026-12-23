@@ -8,6 +8,7 @@ use std::time::{Duration, SystemTime};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use serde_json::value::RawValue;
 
 /// Orbit's data directory: `ORBIT_DATA_DIR`, else `%APPDATA%\Orbit`.
 pub fn data_dir() -> PathBuf {
@@ -120,16 +121,20 @@ enum Content<T> {
 }
 
 fn decode<T: Saved>(bytes: &[u8]) -> Content<T> {
-    let Ok(e) = serde_json::from_slice::<Envelope<Value>>(bytes) else { return Content::Damaged };
+    let Ok(e) = serde_json::from_slice::<Envelope<&RawValue>>(bytes) else { return Content::Damaged };
     if e.version > T::VERSION {
         return Content::TooNew(e.version);
     }
+    if e.version == T::VERSION {
+        // Read from the text itself: a tree of values would reorder and round what is kept as is.
+        return serde_json::from_str(e.data.get()).map_or(Content::Damaged, |d| Content::Good(e.version, d));
+    }
     let Some(done) = e.version.checked_sub(1) else { return Content::Damaged };
-    let data = T::STEPS[done as usize..].iter().try_fold(e.data, |value, step| step(value));
+    let Ok(data) = serde_json::from_str::<Value>(e.data.get()) else { return Content::Damaged };
+    let data = T::STEPS[done as usize..].iter().try_fold(data, |value, step| step(value));
     match data.and_then(|d| serde_json::from_value(d).ok()) {
         Some(d) => Content::Good(e.version, d),
-        None if e.version < T::VERSION => Content::NotUpgraded(e.version),
-        None => Content::Damaged,
+        None => Content::NotUpgraded(e.version),
     }
 }
 

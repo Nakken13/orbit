@@ -2,10 +2,13 @@
 //! Uses its own data directories and never starts Claude Code.
 
 mod files;
+mod objects;
 mod window;
 
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
+
+use orbit::persist::{self, Saved, Writer};
 
 pub const WORKSPACES: &str = include_str!("workspaces.v1.json");
 pub const SETTINGS: &str = include_str!("settings.v1.json");
@@ -53,6 +56,10 @@ impl Drop for Dir {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
+}
+
+pub fn save<T: Saved>(dir: &Dir, value: &T) {
+    Writer::new::<T>(&dir.0).write(&persist::encode(value).unwrap()).unwrap();
 }
 
 /// Keeps a file open so that nobody else can read, replace or delete it.
