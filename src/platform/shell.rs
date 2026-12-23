@@ -98,18 +98,17 @@ pub fn quote_arg(arg: &str, out: &mut String) {
     out.push('"');
 }
 
-fn shell_open(file: &std::ffi::OsStr, params: Option<&str>) -> bool {
+fn shell_open(file: &std::ffi::OsStr) -> bool {
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
     let (verb, file) = (wide("open"), wide(file));
-    let params = params.map(wide);
     // SAFETY: all strings are null-terminated and outlive the call.
     let r = unsafe {
         ShellExecuteW(
             std::ptr::null_mut(),
             verb.as_ptr(),
             file.as_ptr(),
-            params.as_ref().map_or(std::ptr::null(), |p| p.as_ptr()),
+            std::ptr::null(),
             std::ptr::null(),
             SW_SHOWNORMAL,
         )
@@ -119,12 +118,18 @@ fn shell_open(file: &std::ffi::OsStr, params: Option<&str>) -> bool {
 
 /// Opens a directory in Explorer. Refuses anything that is not an existing directory.
 pub fn open_directory(dir: &Path) -> bool {
-    dir.is_dir() && shell_open(dir.as_os_str(), None)
+    if !dir.is_absolute() || !dir.is_dir() {
+        return false;
+    }
+    // With the trailing separator `tool` can never be completed to a sibling `tool.exe`.
+    let mut folder = dir.as_os_str().to_owned();
+    folder.push("\\");
+    shell_open(&folder)
 }
 
 /// Opens a web link. Only http(s) is accepted so terminal output cannot launch programs.
 pub fn open_url(url: &str) -> bool {
-    is_safe_url(url) && shell_open(std::ffi::OsStr::new(url), None)
+    is_safe_url(url) && shell_open(std::ffi::OsStr::new(url))
 }
 
 pub fn is_safe_url(url: &str) -> bool {

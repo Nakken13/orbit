@@ -1,13 +1,15 @@
 //! Lightweight, read-mostly Git metadata.
 //!
-//! Branch and repository names come from files, without starting Git. Only the dirty indicator and
-//! worktree operations run `git`, on a background thread with cached results.
+//! Branch and repository names come from files, without starting Git. A repository's own
+//! configuration can name programs that Git runs (fsmonitor, hooks, filters), so `git` is started
+//! only for worktree actions the user asks for and for the opt-in dirty indicator.
 
 use std::collections::HashMap;
 use std::os::windows::process::CommandExt;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf, Prefix};
 use std::process::Stdio;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::time::{Duration, Instant};
 
@@ -35,7 +37,11 @@ pub fn inspect(dir: &Path) -> Option<RepoInfo> {
     let (git_dir, linked) = if dot.is_file() {
         let text = std::fs::read_to_string(&dot).ok()?;
         let target = PathBuf::from(text.strip_prefix("gitdir:")?.trim());
-        let target = if target.is_absolute() { target } else { root.join(target) };
+        let target = root.join(target);
+        // Following a planted `gitdir: //host/share` would send the user's credentials to it.
+        if !same_volume(&target, root) {
+            return None;
+        }
         let linked = target.parent().is_some_and(|p| p.ends_with("worktrees"));
         (target, linked)
     } else {
@@ -62,8 +68,51 @@ pub fn inspect(dir: &Path) -> Option<RepoInfo> {
     })
 }
 
+/// Whether `target` lives on a local drive, or on the same share as the worktree itself.
+fn same_volume(target: &Path, root: &Path) -> bool {
+    fn prefix(p: &Path) -> Option<Prefix<'_>> {
+        match p.components().next() {
+            Some(Component::Prefix(p)) => Some(p.kind()),
+            _ => None,
+        }
+    }
+    match prefix(target) {
+        Some(Prefix::Disk(_) | Prefix::VerbatimDisk(_)) => true,
+        Some(kind) => prefix(root) == Some(kind),
+        None => false,
+    }
+}
+
+/// Repositories whose local configuration could make `git status` run a program.
+fn config_may_execute(info: &RepoInfo) -> bool {
+    let dot = info.worktree.join(".git");
+    let common = if dot.is_dir() {
+        dot
+    } else {
+        match linked_git_dir(&info.worktree).and_then(|d| Some(d.ancestors().nth(2)?.to_owned())) {
+            Some(d) => d,
+            None => return true,
+        }
+    };
+    ["config", "config.worktree"].iter().any(|name| {
+        let path = common.join(name);
+        path.exists()
+            && std::fs::read_to_string(path).map_or(true, |text| {
+                let text = text.to_ascii_lowercase();
+                ["[filter", "[include", "fsmonitor", "[diff"].iter().any(|k| text.contains(k))
+            })
+    })
+}
+
+fn linked_git_dir(root: &Path) -> Option<PathBuf> {
+    let text = std::fs::read_to_string(root.join(".git")).ok()?;
+    let target = root.join(text.strip_prefix("gitdir:")?.trim());
+    same_volume(&target, root).then_some(target)
+}
+
 fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
     let out = std::process::Command::new("git")
+        .args(["-c", "core.fsmonitor=false", "-c", "core.hooksPath=NUL"])
         .arg("-C")
         .arg(dir)
         .args(args)
@@ -139,6 +188,8 @@ pub fn create_worktree(dir: &Path, branch: &str) -> Result<PathBuf, String> {
 pub struct GitCache {
     entries: Arc<Mutex<HashMap<PathBuf, Slot>>>,
     requests: SyncSender<PathBuf>,
+    /// Opt-in: also run `git status` for the uncommitted-changes indicator.
+    pub check_dirty: Arc<AtomicBool>,
 }
 
 #[derive(Default)]
@@ -152,15 +203,19 @@ impl GitCache {
         let entries: Arc<Mutex<HashMap<PathBuf, Slot>>> = Arc::default();
         let (requests, rx): (_, Receiver<PathBuf>) = sync_channel(64);
         let cache = entries.clone();
+        let check_dirty = Arc::new(AtomicBool::new(false));
+        let dirty = check_dirty.clone();
         let _ = std::thread::Builder::new()
             .name("orbit-git".into())
             .stack_size(256 * 1024)
             .spawn(move || {
                 for dir in rx {
                     let info = inspect(&dir).map(|mut i| {
-                        i.dirty = git(&dir, &["status", "--porcelain", "-uno"])
-                            .ok()
-                            .map(|s| !s.trim().is_empty());
+                        if dirty.load(Ordering::Relaxed) && !config_may_execute(&i) {
+                            i.dirty = git(&dir, &["status", "--porcelain", "-uno"])
+                                .ok()
+                                .map(|s| !s.trim().is_empty());
+                        }
                         i
                     });
                     let mut map = cache.lock();
@@ -172,7 +227,7 @@ impl GitCache {
                     }
                 }
             });
-        Self { entries, requests }
+        Self { entries, requests, check_dirty }
     }
 
     /// Last known metadata. Schedules a refresh when stale.
@@ -203,6 +258,26 @@ mod tests {
         for bad in ["", "-D", "a..b", "a b", "x.lock", "/a", "a/", "a;b", "a//b"] {
             assert!(!valid_branch(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn hostile_repositories_are_not_followed_or_executed() {
+        let base = std::env::temp_dir().join(format!("orbit-evil-{}", crate::platform::uuid_v4()));
+        std::fs::create_dir_all(&base).unwrap();
+        for target in ["//host.invalid/share/x", r"\\host.invalid\share\x", r"\\?\UNC\host.invalid\s\x", r"\\.\pipe\x"] {
+            std::fs::write(base.join(".git"), format!("gitdir: {target}")).unwrap();
+            assert_eq!(inspect(&base), None, "{target}");
+        }
+        std::fs::remove_file(base.join(".git")).unwrap();
+        git(&base, &["init", "-q"]).unwrap();
+        let info = inspect(&base).unwrap();
+        assert!(!config_may_execute(&info));
+        let config = base.join(".git/config");
+        let mut text = std::fs::read_to_string(&config).unwrap();
+        text.push_str("[filter \"x\"]\n\tclean = calc.exe\n");
+        std::fs::write(&config, text).unwrap();
+        assert!(config_may_execute(&info));
+        std::fs::remove_dir_all(base).unwrap();
     }
 
     #[test]

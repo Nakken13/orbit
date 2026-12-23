@@ -1,1 +1,609 @@
+//! Turns emulator cells into a single textured mesh per terminal.
+//!
+//! Glyphs come from egui's shared atlas, so all terminals use one texture. Each glyph is rasterized
+//! for its exact on-screen size and drawn 1:1, which keeps text sharp at every zoom level.
 
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use alacritty_terminal::grid::Dimensions;
+use alacritty_terminal::index::{Column, Line, Point};
+use alacritty_terminal::term::cell::Flags;
+use alacritty_terminal::term::{TermMode, cell::Cell};
+use alacritty_terminal::vte::ansi::{Color, CursorShape, NamedColor, Rgb};
+use eframe::egui::text::{LayoutJob, TextFormat};
+use eframe::egui::{Color32, Context, FontFamily, FontId, Mesh, Pos2, Rect, Vec2, pos2, vec2};
+
+use super::Emulator;
+use super::palette::Palette;
+use crate::theme;
+
+/// Ratio of advance width to font size of the terminal font, measured once.
+pub fn advance_ratio(ctx: &Context) -> f32 {
+    let id = FontId::monospace(100.0);
+    ctx.fonts_mut(|f| f.glyph_width(&id, 'M')).max(1.0) / 100.0
+}
+
+/// Logical cell size at 100 % zoom. Whole points, so common display scales give whole pixels.
+pub fn cell_size(font_size: f32, ratio: f32) -> Vec2 {
+    let w = (font_size * ratio).round().max(4.0);
+    vec2(w, (w / ratio * 1.25).round())
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct Key {
+    c: char,
+    bold: bool,
+    /// Font size in half physical pixels.
+    size: u16,
+    /// Horizontal subpixel offset in quarter pixels.
+    bin: u8,
+}
+
+#[derive(Clone, Copy)]
+struct Quad {
+    offset: Vec2,
+    size: Vec2,
+    uv: Rect,
+    advance: f32,
+    colored: bool,
+}
+
+/// Glyph positions in the shared atlas, valid for one atlas `epoch`.
+pub struct Glyphs {
+    simple: HashMap<Key, Option<Quad>>,
+    clusters: HashMap<(String, Key), Vec<Quad>>,
+    atlas: [usize; 2],
+    fill: f32,
+    epoch: u64,
+}
+
+impl Default for Glyphs {
+    fn default() -> Self {
+        Self { simple: HashMap::new(), clusters: HashMap::new(), atlas: [1, 1], fill: 0.0, epoch: 0 }
+    }
+}
+
+const MAX_CACHED: usize = 6000;
+
+impl Glyphs {
+    /// Drops positions that egui invalidated by growing or clearing its atlas.
+    pub fn begin_frame(&mut self, ctx: &Context) {
+        let (atlas, fill) = ctx.fonts(|f| (f.font_image_resolution(), f.font_atlas_fill_ratio()));
+        if atlas != self.atlas || fill + 1e-4 < self.fill || self.simple.len() > MAX_CACHED {
+            self.simple.clear();
+            self.clusters.clear();
+            self.epoch += 1;
+        }
+        (self.atlas, self.fill) = (atlas, fill);
+    }
+
+    /// True when the atlas grew while meshes were built, making this frame's coordinates stale.
+    pub fn atlas_changed(&self, ctx: &Context) -> bool {
+        ctx.fonts(|f| f.font_image_resolution()) != self.atlas
+    }
+
+    pub fn epoch(&self) -> u64 {
+        self.epoch
+    }
+
+    fn layout(&self, ctx: &Context, text: &str, key: Key) -> Vec<Quad> {
+        let ppp = ctx.pixels_per_point();
+        let family = if key.bold {
+            FontFamily::Name(theme::MONO_BOLD.into())
+        } else {
+            FontFamily::Monospace
+        };
+        let mut job = LayoutJob::default();
+        job.append(
+            text,
+            f32::from(key.bin) * 0.25 / ppp,
+            TextFormat::simple(FontId::new(f32::from(key.size) * 0.5 / ppp, family), Color32::WHITE),
+        );
+        let galley = ctx.fonts_mut(|f| f.layout_job(job));
+        let [w, h] = self.atlas.map(|v| v as f32);
+        galley
+            .rows
+            .first()
+            .map(|row| {
+                row.row
+                    .glyphs
+                    .iter()
+                    .filter(|g| !g.uv_rect.is_nothing())
+                    .map(|g| {
+                        let uv = g.uv_rect;
+                        Quad {
+                            // Relative to the vertical middle of the row, so any font centres.
+                            offset: vec2(
+                                g.pos.x + uv.offset.x,
+                                g.pos.y + uv.offset.y - row.row.size.y / 2.0,
+                            ),
+                            size: uv.size,
+                            uv: Rect::from_min_max(
+                                pos2(f32::from(uv.min[0]) / w, f32::from(uv.min[1]) / h),
+                                pos2(f32::from(uv.max[0]) / w, f32::from(uv.max[1]) / h),
+                            ),
+                            advance: g.advance_width,
+                            colored: g.is_color,
+                        }
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    fn get(&mut self, ctx: &Context, key: Key) -> Option<Quad> {
+        if let Some(q) = self.simple.get(&key) {
+            return *q;
+        }
+        let q = self.layout(ctx, key.c.encode_utf8(&mut [0; 4]), key).first().copied();
+        self.simple.insert(key, q);
+        q
+    }
+
+    fn cluster(&mut self, ctx: &Context, cell: &Cell, extra: &[char], key: Key) -> Vec<Quad> {
+        let text: String = std::iter::once(cell.c).chain(extra.iter().copied()).collect();
+        if let Some(q) = self.clusters.get(&(text.clone(), key)) {
+            return q.clone();
+        }
+        let q = self.layout(ctx, &text, key);
+        self.clusters.insert((text, key), q.clone());
+        q
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CursorLook {
+    None,
+    Hollow,
+    Solid,
+}
+
+/// What to draw. Doubles as the cache key together with content generation and atlas epoch.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Spec {
+    pub cell: Vec2,
+    /// Font size in half physical pixels.
+    pub font: u16,
+    pub ppp: f32,
+    /// First viewport line and number of lines and columns.
+    pub first: usize,
+    pub rows: usize,
+    pub cols: usize,
+    pub cursor: CursorLook,
+}
+
+impl Spec {
+    /// Rounds the font down so that a glyph never exceeds its cell.
+    pub fn new(cell: Vec2, ratio: f32, ppp: f32, rows: usize, cols: usize, cursor: CursorLook) -> Self {
+        let font = ((cell.x / ratio * ppp * 2.0) + 0.05).floor().max(4.0) as u16;
+        Self { cell, font, ppp, first: 0, rows, cols, cursor }
+    }
+}
+
+fn color(c: Rgb) -> Color32 {
+    Color32::from_rgb(c.r, c.g, c.b)
+}
+
+/// Viewport line of the last row with visible content.
+pub fn last_content_row(term: &Emulator) -> usize {
+    let grid = term.grid();
+    let offset = grid.display_offset() as i32;
+    (0..grid.screen_lines())
+        .rev()
+        .find(|&row| {
+            let line = &grid[Line(row as i32 - offset)];
+            (0..grid.columns()).any(|c| {
+                let cell = &line[Column(c)];
+                cell.c != ' ' && cell.c != '\0'
+            })
+        })
+        .unwrap_or(0)
+}
+
+/// Builds the mesh with its origin at the top-left cell corner. The caller places it on a whole
+/// physical pixel.
+pub fn build(term: &Emulator, spec: &Spec, glyphs: &mut Glyphs, ctx: &Context) -> Mesh {
+    let palette = Palette::default();
+    let grid = term.grid();
+    let overrides = term.colors();
+    let offset = grid.display_offset() as i32;
+    let selection = term.selection.as_ref().and_then(|s| s.to_range(term));
+    let ppp = spec.ppp;
+    let px = |v: f32| (v * ppp).round() / ppp;
+    let cw = spec.cell.x;
+    let ch = spec.cell.y;
+    let whole = ((cw * ppp) - (cw * ppp).round()).abs() < 0.01;
+    let hair = (ppp.round().max(1.0)) / ppp;
+
+    let mut back = Mesh::default();
+    let mut front = Mesh::default();
+    let cursor_point = grid.cursor.point;
+    let cursor_shape = if term.mode().contains(TermMode::SHOW_CURSOR) {
+        term.cursor_style().shape
+    } else {
+        CursorShape::Hidden
+    };
+    let rows = spec.rows.min(grid.screen_lines().saturating_sub(spec.first));
+    let cols = spec.cols.min(grid.columns());
+
+    for row in 0..rows {
+        let line = Line((spec.first + row) as i32 - offset);
+        let cells = &grid[line];
+        let (y0, y1) = (px(row as f32 * ch), px((row + 1) as f32 * ch));
+        let mut run: Option<(usize, Color32)> = None;
+        for col in 0..=cols {
+            let mut bg = None;
+            if col < cols {
+                let cell = &cells[Column(col)];
+                let point = Point::new(line, Column(col));
+                let selected = selection.is_some_and(|s| s.contains(point));
+                let flags = cell.flags;
+                let bold = flags.contains(Flags::BOLD);
+                let mut fg = palette.resolve(cell.fg, overrides, bold, flags.contains(Flags::DIM));
+                let mut back_color = palette.resolve(cell.bg, overrides, false, false);
+                let mut filled = cell.bg != Color::Named(NamedColor::Background);
+                if flags.contains(Flags::INVERSE) {
+                    std::mem::swap(&mut fg, &mut back_color);
+                    filled = true;
+                }
+                let mut fg = color(fg);
+                if filled {
+                    bg = Some(color(back_color));
+                }
+                if selected {
+                    bg = Some(theme::SELECTION);
+                }
+                let wide = flags.contains(Flags::WIDE_CHAR);
+                let x0 = col as f32 * cw;
+                let span = if wide { 2.0 } else { 1.0 };
+                if spec.cursor != CursorLook::None && point == cursor_point {
+                    let area = Rect::from_min_max(pos2(px(x0), y0), pos2(px(x0 + cw * span), y1));
+                    let tint = color(palette.cursor);
+                    match (spec.cursor, cursor_shape) {
+                        (_, CursorShape::Hidden) => {}
+                        (CursorLook::Hollow, _) | (_, CursorShape::HollowBlock) => {
+                            outline(&mut front, area, hair, theme::MUTED);
+                        }
+                        (_, CursorShape::Beam) => {
+                            let w = (hair * 2.0).min(area.width());
+                            front.add_colored_rect(Rect::from_min_size(area.min, vec2(w, area.height())), tint);
+                        }
+                        (_, CursorShape::Underline) => {
+                            let h = hair * 2.0;
+                            front.add_colored_rect(
+                                Rect::from_min_max(pos2(area.min.x, area.max.y - h), area.max),
+                                tint,
+                            );
+                        }
+                        _ => {
+                            front.add_colored_rect(area, tint);
+                            fg = color(palette.background);
+                        }
+                    }
+                }
+                let blank = matches!(cell.c, ' ' | '\0' | '\t')
+                    || flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER | Flags::HIDDEN);
+                if !blank {
+                    let area = Rect::from_min_max(pos2(px(x0), y0), pos2(px(x0 + cw * span), y1));
+                    if !box_glyph(&mut front, cell.c, area, fg, hair, ppp) {
+                        let origin = x0 * ppp;
+                        let bin = if whole { 0 } else { ((origin - origin.floor()) * 4.0) as u8 };
+                        let key = Key { c: cell.c, bold, size: spec.font, bin };
+                        let at = pos2(if whole { px(x0) } else { origin.floor() / ppp }, (y0 + y1) / 2.0);
+                        let italic = flags.contains(Flags::ITALIC);
+                        match cell.zerowidth() {
+                            None => {
+                                if let Some(q) = glyphs.get(ctx, key) {
+                                    glyph(&mut front, q, at, cw * span, wide, italic, fg, ppp);
+                                }
+                            }
+                            Some(extra) => {
+                                for q in glyphs.cluster(ctx, cell, extra, key) {
+                                    glyph(&mut front, q, at, cw * span, wide, italic, fg, ppp);
+                                }
+                            }
+                        }
+                    }
+                }
+                if flags.intersects(Flags::ALL_UNDERLINES) || cell.hyperlink().is_some() {
+                    let tint = cell
+                        .underline_color()
+                        .map_or(fg, |c| color(palette.resolve(c, overrides, false, false)));
+                    let y = y1 - hair * 2.0;
+                    let (a, b) = (px(x0), px(x0 + cw));
+                    front.add_colored_rect(Rect::from_min_max(pos2(a, y), pos2(b, y + hair)), tint);
+                    if flags.contains(Flags::DOUBLE_UNDERLINE) {
+                        let y = y - hair * 2.0;
+                        front.add_colored_rect(Rect::from_min_max(pos2(a, y), pos2(b, y + hair)), tint);
+                    }
+                }
+                if flags.contains(Flags::STRIKEOUT) {
+                    let y = px((y0 + y1) / 2.0);
+                    front.add_colored_rect(
+                        Rect::from_min_max(pos2(px(x0), y), pos2(px(x0 + cw), y + hair)),
+                        fg,
+                    );
+                }
+            }
+            if run.map(|r| r.1) != bg {
+                if let Some((start, c)) = run {
+                    back.add_colored_rect(
+                        Rect::from_min_max(
+                            pos2(px(start as f32 * cw), y0),
+                            pos2(px(col as f32 * cw), y1),
+                        ),
+                        c,
+                    );
+                }
+                run = bg.map(|c| (col, c));
+            }
+        }
+    }
+    back.append(front);
+    back.vertices.shrink_to_fit();
+    back.indices.shrink_to_fit();
+    back
+}
+
+#[allow(clippy::too_many_arguments)]
+fn glyph(mesh: &mut Mesh, q: Quad, at: Pos2, room: f32, wide: bool, italic: bool, fg: Color32, ppp: f32) {
+    let mut scale = 1.0;
+    // Fallback fonts can be wider than the cell grid allows.
+    if q.advance > room * 1.15 && q.size.x > room {
+        scale = room / q.size.x;
+    }
+    let shift = if wide { ((room - q.advance * scale) / 2.0).max(0.0) } else { 0.0 };
+    let min = at + q.offset * scale + vec2(shift, 0.0);
+    let min = pos2((min.x * ppp).round() / ppp, (min.y * ppp).round() / ppp);
+    let rect = Rect::from_min_size(min, q.size * scale);
+    let first = mesh.vertices.len();
+    mesh.add_rect_with_uv(rect, q.uv, if q.colored { Color32::WHITE } else { fg });
+    if italic {
+        // Synthetic slant around the baseline.
+        for v in &mut mesh.vertices[first..] {
+            v.pos.x += (at.y - v.pos.y) * 0.2;
+        }
+    }
+}
+
+fn outline(mesh: &mut Mesh, r: Rect, w: f32, c: Color32) {
+    for side in [
+        Rect::from_min_max(r.min, pos2(r.max.x, r.min.y + w)),
+        Rect::from_min_max(pos2(r.min.x, r.max.y - w), r.max),
+        Rect::from_min_max(r.min, pos2(r.min.x + w, r.max.y)),
+        Rect::from_min_max(pos2(r.max.x - w, r.min.y), r.max),
+    ] {
+        mesh.add_colored_rect(side, c);
+    }
+}
+
+/// Line weights towards left, right, up and down: 0 none, 1 light, 2 heavy.
+fn box_arms(c: char) -> Option<[u8; 4]> {
+    Some(match c {
+        '─' => [1, 1, 0, 0],
+        '━' => [2, 2, 0, 0],
+        '│' => [0, 0, 1, 1],
+        '┃' => [0, 0, 2, 2],
+        '┌' => [0, 1, 0, 1],
+        '┐' => [1, 0, 0, 1],
+        '└' => [0, 1, 1, 0],
+        '┘' => [1, 0, 1, 0],
+        '├' => [0, 1, 1, 1],
+        '┤' => [1, 0, 1, 1],
+        '┬' => [1, 1, 0, 1],
+        '┴' => [1, 1, 1, 0],
+        '┼' => [1, 1, 1, 1],
+        '┏' => [0, 2, 0, 2],
+        '┓' => [2, 0, 0, 2],
+        '┗' => [0, 2, 2, 0],
+        '┛' => [2, 0, 2, 0],
+        '┣' => [0, 2, 2, 2],
+        '┫' => [2, 0, 2, 2],
+        '┳' => [2, 2, 0, 2],
+        '┻' => [2, 2, 2, 0],
+        '╋' => [2, 2, 2, 2],
+        '╴' => [1, 0, 0, 0],
+        '╵' => [0, 0, 1, 0],
+        '╶' => [0, 1, 0, 0],
+        '╷' => [0, 0, 0, 1],
+        '╸' => [2, 0, 0, 0],
+        '╹' => [0, 0, 2, 0],
+        '╺' => [0, 2, 0, 0],
+        '╻' => [0, 0, 0, 2],
+        _ => return None,
+    })
+}
+
+/// Draws box-drawing and block elements as geometry so they join without gaps at any zoom.
+fn box_glyph(mesh: &mut Mesh, c: char, r: Rect, fg: Color32, hair: f32, ppp: f32) -> bool {
+    if !('\u{2500}'..='\u{259f}').contains(&c) {
+        return false;
+    }
+    let snap = |v: f32| (v * ppp).round() / ppp;
+    let light = snap((r.width() / 8.0).max(hair)).max(hair);
+    let part = |x0: f32, y0: f32, x1: f32, y1: f32| {
+        Rect::from_min_max(
+            pos2(snap(r.min.x + r.width() * x0), snap(r.min.y + r.height() * y0)),
+            pos2(snap(r.min.x + r.width() * x1), snap(r.min.y + r.height() * y1)),
+        )
+    };
+    if let Some(arms) = box_arms(c) {
+        let thick = |w: u8| light * f32::from(w);
+        let (vx, hy) = (snap(r.center().x - light / 2.0), snap(r.center().y - light / 2.0));
+        let bar = |w: u8, start: f32| {
+            let t = thick(w);
+            let a = snap(start + light / 2.0 - t / 2.0);
+            (a, a + t)
+        };
+        let joint_x = bar(arms[2].max(arms[3]).max(1), vx);
+        let joint_y = bar(arms[0].max(arms[1]).max(1), hy);
+        for (i, &w) in arms.iter().enumerate().filter(|(_, w)| **w > 0) {
+            let rect = match i {
+                0 | 1 => {
+                    let (y0, y1) = bar(w, hy);
+                    if i == 0 {
+                        Rect::from_min_max(pos2(r.min.x, y0), pos2(joint_x.1, y1))
+                    } else {
+                        Rect::from_min_max(pos2(joint_x.0, y0), pos2(r.max.x, y1))
+                    }
+                }
+                _ => {
+                    let (x0, x1) = bar(w, vx);
+                    if i == 2 {
+                        Rect::from_min_max(pos2(x0, r.min.y), pos2(x1, joint_y.1))
+                    } else {
+                        Rect::from_min_max(pos2(x0, joint_y.0), pos2(x1, r.max.y))
+                    }
+                }
+            };
+            mesh.add_colored_rect(rect, fg);
+        }
+        return true;
+    }
+    match c {
+        '╭' | '╮' | '╯' | '╰' => {
+            let (cx, cy) = (snap(r.center().x - light / 2.0) + light / 2.0, snap(r.center().y - light / 2.0) + light / 2.0);
+            let (sx, sy) = match c {
+                '╭' => (1.0, 1.0),
+                '╮' => (-1.0, 1.0),
+                '╯' => (-1.0, -1.0),
+                _ => (1.0, -1.0),
+            };
+            let edge_x = if sx > 0.0 { r.max.x } else { r.min.x };
+            let edge_y = if sy > 0.0 { r.max.y } else { r.min.y };
+            let radius = (edge_x - cx).abs().min((edge_y - cy).abs());
+            let center = pos2(cx + sx * radius, cy + sy * radius);
+            const STEPS: usize = 8;
+            let ring = |i: usize, d: f32| {
+                let a = std::f32::consts::FRAC_PI_2 * i as f32 / STEPS as f32;
+                pos2(center.x - sx * (radius + d) * a.cos(), center.y - sy * (radius + d) * a.sin())
+            };
+            let base = mesh.vertices.len() as u32;
+            for i in 0..=STEPS {
+                mesh.colored_vertex(ring(i, light / 2.0), fg);
+                mesh.colored_vertex(ring(i, -light / 2.0), fg);
+            }
+            for i in 0..STEPS as u32 {
+                mesh.add_triangle(base + 2 * i, base + 2 * i + 1, base + 2 * i + 2);
+                mesh.add_triangle(base + 2 * i + 1, base + 2 * i + 2, base + 2 * i + 3);
+            }
+            let half = light / 2.0;
+            mesh.add_colored_rect(
+                Rect::from_two_pos(pos2(cx - half, center.y), pos2(cx + half, edge_y)),
+                fg,
+            );
+        }
+        '▀' => mesh.add_colored_rect(part(0.0, 0.0, 1.0, 0.5), fg),
+        '▁'..='█' => {
+            let n = (c as u32 - 0x2580) as f32 / 8.0;
+            mesh.add_colored_rect(part(0.0, 1.0 - n, 1.0, 1.0), fg);
+        }
+        '▉'..='▏' => {
+            let n = (0x2590 - c as u32) as f32 / 8.0;
+            mesh.add_colored_rect(part(0.0, 0.0, n, 1.0), fg);
+        }
+        '▐' => mesh.add_colored_rect(part(0.5, 0.0, 1.0, 1.0), fg),
+        '░' => mesh.add_colored_rect(r, fg.gamma_multiply(0.25)),
+        '▒' => mesh.add_colored_rect(r, fg.gamma_multiply(0.5)),
+        '▓' => mesh.add_colored_rect(r, fg.gamma_multiply(0.75)),
+        '▔' => mesh.add_colored_rect(part(0.0, 0.0, 1.0, 0.125), fg),
+        '▕' => mesh.add_colored_rect(part(0.875, 0.0, 1.0, 1.0), fg),
+        '▖'..='▟' => {
+            // Quadrants: upper-left, upper-right, lower-left, lower-right.
+            const Q: [u8; 10] = [
+                0b0010, 0b0001, 0b1000, 0b1011, 0b1001, 0b1110, 0b1101, 0b0100, 0b0110, 0b0111,
+            ];
+            let bits = Q[(c as u32 - 0x2596) as usize];
+            for (bit, x, y) in [(8, 0.0, 0.0), (4, 0.5, 0.0), (2, 0.0, 0.5), (1, 0.5, 0.5)] {
+                if bits & bit != 0 {
+                    mesh.add_colored_rect(part(x, y, x + 0.5, y + 0.5), fg);
+                }
+            }
+        }
+        _ => return false,
+    }
+    true
+}
+
+/// Mesh of one terminal, rebuilt only when something it depends on changed.
+#[derive(Default)]
+pub struct MeshCache {
+    key: Option<(u64, u64, Spec)>,
+    local: Mesh,
+    placed: Option<(Pos2, Arc<Mesh>)>,
+    pub rebuilds: u64,
+}
+
+impl MeshCache {
+    pub fn get(
+        &mut self,
+        origin: Pos2,
+        generation: u64,
+        spec: Spec,
+        glyphs: &mut Glyphs,
+        ctx: &Context,
+        term: &super::Terminal,
+    ) -> Arc<Mesh> {
+        let key = (generation, glyphs.epoch(), spec);
+        if self.key != Some(key) {
+            self.local = term.with(|t| build(t, &spec, glyphs, ctx));
+            self.key = Some(key);
+            self.placed = None;
+            self.rebuilds += 1;
+        }
+        if let Some((at, mesh)) = &self.placed
+            && *at == origin
+        {
+            return mesh.clone();
+        }
+        let mut mesh = self.local.clone();
+        mesh.translate(origin.to_vec2());
+        let mesh = Arc::new(mesh);
+        self.placed = Some((origin, mesh.clone()));
+        mesh
+    }
+
+    /// Releases geometry of a terminal that is no longer drawn.
+    pub fn clear(&mut self) {
+        *self = Self { rebuilds: self.rebuilds, ..Self::default() };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cells_are_whole_points() {
+        let c = cell_size(14.0, 0.586);
+        assert_eq!((c.x, c.x.fract(), c.y.fract()), (8.0, 0.0, 0.0));
+    }
+
+    #[test]
+    fn font_never_exceeds_the_cell() {
+        for zoom in 1..300 {
+            let cell = cell_size(14.0, 0.586) * (zoom as f32 / 100.0);
+            let s = Spec::new(cell, 0.586, 1.25, 10, 10, CursorLook::None);
+            if s.font > 4 {
+                assert!(f32::from(s.font) * 0.5 / 1.25 * 0.586 <= cell.x + 0.05);
+            }
+        }
+    }
+
+    #[test]
+    fn box_drawing_fills_edge_to_edge() {
+        let r = Rect::from_min_max(pos2(0.0, 0.0), pos2(8.0, 17.0));
+        for c in "─│┌┐└┘├┤┬┴┼━┃╭╮╯╰█▀▄▌▐░▖▟".chars() {
+            let mut m = Mesh::default();
+            assert!(box_glyph(&mut m, c, r, Color32::WHITE, 1.0, 1.0), "{c}");
+            let b = m.calc_bounds();
+            assert!(!m.is_empty() && r.expand(0.01).contains_rect(b), "{c} {b:?}");
+        }
+        let mut m = Mesh::default();
+        box_glyph(&mut m, '─', r, Color32::WHITE, 1.0, 1.0);
+        let b = m.calc_bounds();
+        assert_eq!((b.min.x, b.max.x), (0.0, 8.0));
+        assert!(!box_glyph(&mut m, 'a', r, Color32::WHITE, 1.0, 1.0));
+    }
+}
