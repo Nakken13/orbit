@@ -5,11 +5,15 @@ zoomable canvas. Orbit shows which session needs you and why.
 
 Written in Rust. No browser engine, network listener, telemetry or paid service.
 
+![Orbit with several terminals on its canvas](assets/screenshot.png)
+
 ## Build and run
 
 Requires Windows 10 1809 or later, Rust 1.95+ (MSVC) and the Windows SDK.
 
 ```
+git clone https://github.com/Nakken13/orbit.git
+cd orbit
 cargo build --release
 target\release\orbit.exe
 ```
@@ -80,3 +84,7 @@ cargo run --release --example bench -- idle 10 8
 
 Tests, benchmarks and screenshots use `orbit-fixture`, never the real Claude Code.
 See ARCHITECTURE.md, DECISIONS.md, PERFORMANCE.md, PROGRESS.md and TASKS.md.
+
+## License
+
+[MIT](LICENSE)

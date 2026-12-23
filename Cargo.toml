@@ -4,6 +4,8 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.95"
 description = "Native spatial terminal workspace for concurrent coding agents"
+license = "MIT"
+repository = "https://github.com/Nakken13/orbit"
 publish = false
 
 [lib]
