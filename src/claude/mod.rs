@@ -2,5 +2,6 @@
 
 pub mod bridge;
 pub mod hooks;
+pub mod policy;
 pub mod server;
 pub mod state;

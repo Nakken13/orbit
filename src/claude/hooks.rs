@@ -78,7 +78,8 @@ fn query_version(launch: &Resolved) -> Option<Version> {
     parse_version(&s)
 }
 
-/// Events Orbit subscribes to, with the version that introduced the newer ones.
+/// Events Orbit subscribes to, with the version that introduced the newer ones. `EVENTS.md` gives the
+/// decision for every documented event, including those that must never be added here.
 const EVENTS: &[(&str, Version)] = &[
     ("SessionStart", Version(0, 0, 0)),
     ("UserPromptSubmit", Version(0, 0, 0)),
@@ -97,7 +98,11 @@ const EVENTS: &[(&str, Version)] = &[
     ("StopFailure", Version(0, 0, 0)),
     ("SessionEnd", Version(0, 0, 0)),
     ("Interrupt", Version(2, 1, 335)),
+    ("ConfigChange", Version(0, 0, 0)),
 ];
+
+/// Settings files only: the event also reports edited skills, which say nothing about hooks.
+const CONFIG_SOURCES: &str = "user_settings|project_settings|local_settings|policy_settings";
 
 /// Settings passed through `--settings`. Hook lists merge with the user's own hooks, so nothing
 /// the user configured is replaced or disabled.
@@ -115,7 +120,13 @@ pub fn settings_json(bridge: &Path, version: Version) -> Value {
     let hooks: serde_json::Map<String, Value> = EVENTS
         .iter()
         .filter(|(_, since)| version >= *since)
-        .map(|(name, _)| ((*name).to_string(), json!([{ "hooks": [handler] }])))
+        .map(|(name, _)| {
+            let mut group = json!({ "hooks": [handler] });
+            if *name == "ConfigChange" {
+                group["matcher"] = json!(CONFIG_SOURCES);
+            }
+            ((*name).to_string(), json!([group]))
+        })
         .collect();
     json!({ "hooks": hooks })
 }
@@ -222,6 +233,24 @@ mod tests {
         let old = settings_json(Path::new("x"), Version(2, 1, 210));
         assert!(old["hooks"].get("Interrupt").is_none());
         assert!(old["hooks"]["Stop"][0]["hooks"][0].get("onFailure").is_none());
+    }
+
+    #[test]
+    fn hooks_that_change_what_claude_does_are_never_registered() {
+        // A silent hook makes worktree creation fail, keeps a removed worktree on disk, and blocks
+        // the model switch when it times out.
+        for name in ["WorktreeCreate", "WorktreeRemove", "PreModelSwitch"] {
+            assert!(!EVENTS.iter().any(|(n, _)| *n == name), "{name}");
+        }
+    }
+
+    #[test]
+    fn every_registered_event_is_documented_as_used() {
+        let table = include_str!("EVENTS.md").split("## Notifications").next().unwrap();
+        for (name, _) in EVENTS {
+            assert!(table.contains(&format!("| `{name}` | used |")), "{name}");
+        }
+        assert_eq!(table.matches("` | used |").count(), EVENTS.len());
     }
 
     #[test]

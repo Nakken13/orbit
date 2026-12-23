@@ -91,6 +91,21 @@ mod tests {
     }
 
     #[test]
+    fn unknown_events_and_extra_fields_are_harmless() {
+        let payload = br#"{"session_id":"s","hook_event_name":"EventOfTheFuture","prompt_id":"p",
+            "model":"claude-opus-5-6","effort":{"level":"high"},"context_window":{"context_window_size":1},
+            "source":{"kind":"new"},"tool_name":7,"file_path":"C:/secret/settings.json",
+            "from_the_future":[{"a":null}]}"#;
+        let event = reduce(payload).unwrap();
+        let expected =
+            HookEvent { event: "EventOfTheFuture".into(), session: "s".into(), ..Default::default() };
+        assert_eq!(event, expected);
+        // A newer bridge may send fields this Orbit does not know.
+        let wire = br#"{"event":"Stop","session":"s","from_the_future":{"a":1}}"#;
+        assert_eq!(serde_json::from_slice::<HookEvent>(wire).unwrap().event, "Stop");
+    }
+
+    #[test]
     fn malformed_payloads_are_ignored() {
         for bad in [&b""[..], b"{", b"[]", b"42", b"{\"session_id\":1}", b"\xff\xfe"] {
             assert_eq!(reduce(bad), None);

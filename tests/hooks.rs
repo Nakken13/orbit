@@ -1,11 +1,13 @@
 //! The complete hook path: a program inside a terminal runs `orbit-hook`, Orbit updates its state.
 
+use std::collections::BTreeMap;
 use std::io::Write;
 use std::process::{Command as Process, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
+use orbit::claude::policy::Locations;
 use orbit::claude::server::Hub;
 use orbit::claude::state::AgentState;
 use orbit::terminal::Waker;
@@ -77,6 +79,67 @@ fn concurrent_sessions_in_one_folder_stay_separate() {
     hook(&forged, &payload("Stop", "sb", ""));
     assert_eq!(state("tb"), AgentState::Working);
     assert_eq!(hub.rejected.load(Ordering::Relaxed), 1);
+}
+
+#[test]
+fn disabled_hooks_are_explained_at_launch_and_while_running() {
+    let dir = std::env::temp_dir().join(format!("orbit-hooks-off-{}", orbit::platform::uuid_v4()));
+    let project = dir.join("project");
+    let config = dir.join("config");
+    std::fs::create_dir_all(project.join(".claude")).unwrap();
+    std::fs::create_dir_all(&config).unwrap();
+    let env = BTreeMap::from([("CLAUDE_CONFIG_DIR".to_string(), Some(config.display().to_string()))]);
+    let at = || Locations::new(Some(&project), &env).map(Locations::without_policies);
+    let hub = Hub::start(Arc::new(Quiet), |_, _, _| {}).unwrap();
+    let shown = |id| {
+        let s = hub.view(id).unwrap().snapshot;
+        (s.state, s.reason)
+    };
+    // Settings are read in the background.
+    let becomes = |id, expected: &(AgentState, String)| {
+        let end = Instant::now() + Duration::from_secs(10);
+        while shown(id) != *expected {
+            assert!(Instant::now() < end, "{id}: {:?}", shown(id));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+
+    // Hooks on: nothing is claimed, the session is simply starting.
+    let on = hub.register("on", "On", Some("s".into()), true);
+    hub.check_settings("on", at());
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(shown("on").0, AgentState::Starting);
+    hook(&on, &payload("SessionStart", "s", r#","source":"startup""#));
+    assert_eq!(shown("on").0, AgentState::Ready);
+
+    // An unrelated change leaves the state alone. Turning hooks off replaces it, even when another
+    // hook still reports before the change applies.
+    let change = payload("ConfigChange", "s", r#","source":"user_settings","file_path":"C:/x""#);
+    hook(&on, &change);
+    std::thread::sleep(Duration::from_millis(2000));
+    assert_eq!(shown("on").0, AgentState::Ready);
+    std::fs::write(config.join("settings.json"), r#"{"disableAllHooks": true}"#).unwrap();
+    hook(&on, &change);
+    hook(&on, &payload("UserPromptSubmit", "s", ""));
+    assert_eq!(shown("on").0, AgentState::Working);
+    let off = (AgentState::Unknown, "Hooks are turned off in your Claude settings".to_string());
+    becomes("on", &off);
+
+    let env_off = hub.register("off", "Off", Some("t".into()), true);
+    hub.check_settings("off", at());
+    becomes("off", &off);
+    // An event proves this reading wrong; a later change with the same result is not believed.
+    hook(&env_off, &payload("SessionStart", "t", r#","source":"startup""#));
+    hook(&env_off, &payload("ConfigChange", "t", r#","source":"user_settings""#));
+    std::thread::sleep(Duration::from_millis(2000));
+    assert_eq!(shown("off").0, AgentState::Ready);
+
+    std::fs::write(project.join(r".claude\settings.json"), r#"{"disableAllHooks": false}"#).unwrap();
+    hub.register("project", "Project", Some("u".into()), true);
+    hub.check_settings("project", at());
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(shown("project").0, AgentState::Starting);
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]

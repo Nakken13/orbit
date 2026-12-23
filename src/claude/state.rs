@@ -87,6 +87,8 @@ pub struct Tracker {
     background: bool,
     session: Option<String>,
     retired: VecDeque<String>,
+    /// The other side of the last fork.
+    fork: Option<String>,
     pending: Vec<Pending>,
     in_flight: VecDeque<InFlight>,
     /// Completed calls, to discard requests that arrive after their own completion.
@@ -122,6 +124,7 @@ impl Tracker {
             background: false,
             session: expected,
             retired: VecDeque::new(),
+            fork: None,
             pending: Vec::new(),
             in_flight: VecDeque::new(),
             completed: VecDeque::new(),
@@ -178,20 +181,68 @@ impl Tracker {
         if self.session.as_ref() == Some(&e.session) {
             return true;
         }
+        let start = e.event == "SessionStart";
+        // `/clear` and `/resume` end one conversation, then start another, possibly an earlier one.
+        let foreign = matches!(e.source.as_deref(), Some("startup" | "fork"));
+        if start && !foreign && self.base == AgentState::Starting && self.base_at > 0 {
+            self.retired.retain(|id| *id != e.session);
+            self.follow(&e.session);
+            return true;
+        }
         if self.retired.contains(&e.session) || e.event == "SessionEnd" {
             return false;
         }
-        // `/clear`, `/resume` and `/branch` switch ids. Only a start event, or a later event when
-        // the start was missed, may replace a conversation that is known to be running.
-        if e.event != "SessionStart" && e.at < self.base_at {
+        if self.fork.as_ref() == Some(&e.session) {
+            return self.accept_fork(e);
+        }
+        match e.source.as_deref().filter(|_| start && self.base_at > 0) {
+            // Background sessions keep the settings of the one that started them. A terminal's own
+            // conversation starts up once, so a second start-up is one of those.
+            Some("startup") => {
+                push_bounded(&mut self.retired, e.session.clone());
+                return false;
+            }
+            // `/branch` moves this terminal to the fork, `/fork` leaves it where it was, and both
+            // report the same start. The first prompt tells them apart.
+            Some("fork") => {
+                if let Some(older) = self.fork.replace(e.session.clone()) {
+                    push_bounded(&mut self.retired, older);
+                }
+                return false;
+            }
+            _ => {}
+        }
+        // Only a start event, or a later event when the start was missed, may replace a
+        // conversation that is known to be running.
+        if !start && e.at < self.base_at {
             return false;
         }
-        if let Some(old) = self.session.replace(e.session.clone()) {
+        self.follow(&e.session);
+        true
+    }
+
+    /// The other side of a fork takes over only with a sign that it is in use, and never hides a
+    /// request. Late events and internal agents of the original must not end a branch. A wrong guess
+    /// is corrected the same way, so neither side is ever retired here.
+    fn accept_fork(&mut self, e: &HookEvent) -> bool {
+        let in_use =
+            e.agent.is_none() && matches!(e.event.as_str(), "UserPromptSubmit" | "PermissionRequest");
+        if !in_use || e.at < self.base_at || self.pending.iter().any(|p| p.answered_at.is_none()) {
+            return false;
+        }
+        std::mem::swap(&mut self.session, &mut self.fork);
+        self.reset_conversation();
+        true
+    }
+
+    fn follow(&mut self, session: &str) {
+        if self.fork.as_deref() == Some(session) {
+            self.fork = None;
+        }
+        if let Some(old) = self.session.replace(session.to_owned()) {
             push_bounded(&mut self.retired, old);
         }
-        self.reset_turn();
-        self.subagents.clear();
-        true
+        self.reset_conversation();
     }
 
     fn reset_turn(&mut self) {
@@ -199,9 +250,15 @@ impl Tracker {
         self.in_flight.clear();
     }
 
-    /// Ends everything that belongs to the main conversation's turn.
+    fn reset_conversation(&mut self) {
+        self.reset_turn();
+        self.subagents.clear();
+    }
+
+    /// Ends everything that belongs to the main conversation's turn. A background subagent may still
+    /// be waiting for an answer, but one already given must not keep the session looking busy.
     fn end_main_turn(&mut self, at: u64) {
-        self.pending.retain(|p| p.agent.is_some() || p.at > at);
+        self.pending.retain(|p| p.at > at || (p.agent.is_some() && p.answered_at.is_none()));
         self.in_flight.retain(|f| f.agent.is_some());
     }
 
@@ -298,8 +355,7 @@ impl Tracker {
                 self.set_base(Ready, e.at, now, "Interrupted");
             }
             "SessionEnd" if current => {
-                self.reset_turn();
-                self.subagents.clear();
+                self.reset_conversation();
                 let switching = matches!(e.reason.as_deref(), Some("clear" | "resume"));
                 self.set_base(if switching { Starting } else { Disconnected }, e.at, now, "");
             }
@@ -454,10 +510,22 @@ impl Tracker {
     pub fn startup_timeout(&mut self, now_ms: u64) -> bool {
         if self.base == AgentState::Starting && self.base_at == 0 && now_ms > self.base_since_ms + 12_000 {
             self.base = AgentState::Unknown;
-            self.base_reason = "No signal from Claude yet. It may be showing a startup screen".into();
+            self.base_reason = "No signal from Claude yet: startup screen, or hooks turned off".into();
             return true;
         }
         false
+    }
+
+    /// Settings say that no further event will come, so whatever was last reported is worthless.
+    /// `at` is 0 for a check made at launch, which any event that did arrive disproves.
+    pub fn hooks_off(&mut self, reason: &str, at: u64, now_ms: u64) -> bool {
+        if at < self.base_at || (at == 0 && self.base != AgentState::Starting) {
+            return false;
+        }
+        self.reset_conversation();
+        self.background = false;
+        self.set_base(AgentState::Unknown, at, now_ms, reason);
+        true
     }
 
     /// The user has seen the finished response.
@@ -833,6 +901,140 @@ mod tests {
         s.ev("Stop", |_| {});
         assert!(s.t.seen(0));
         assert_eq!(s.state(), Idle);
+    }
+
+    #[test]
+    fn an_answered_subagent_request_ends_with_the_main_turn() {
+        let ask = |e: &mut HookEvent| {
+            e.agent = Some("a".into());
+            e.tool = Some("Bash".into());
+        };
+        for end in ["Interrupt", "Stop"] {
+            let mut s = Sim::new();
+            s.ev("PermissionRequest", ask);
+            s.answer();
+            let expected = if end == "Stop" { ResponseFinished } else { Ready };
+            assert_eq!(s.ev(end, |_| {}), expected);
+        }
+        // Nobody answered: a background subagent may still be waiting.
+        let mut s = Sim::new();
+        s.ev("PermissionRequest", ask);
+        assert_eq!(s.ev("Interrupt", |_| {}), AwaitingPermission);
+    }
+
+    fn from(session: &str, source: &str) -> impl FnOnce(&mut HookEvent) {
+        let (session, source) = (session.to_owned(), source.to_owned());
+        move |e| {
+            e.session = session;
+            e.source = Some(source).filter(|s| !s.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_branch_is_followed_and_survives_late_events_of_the_original() {
+        let mut s = Sim::new();
+        s.ev("Stop", |_| {});
+        assert_eq!(s.ev("SessionStart", from("branch", "fork")), ResponseFinished);
+        s.ev("UserPromptSubmit", from("branch", ""));
+        // Internal agents of the original may still finish.
+        s.ev("SubagentStop", |e| e.agent = Some("a".into()));
+        s.ev("Notification", |e| e.notification = Some("idle_prompt".into()));
+        assert_eq!((s.state(), s.t.session()), (Working, Some("branch")));
+        let ask = |e: &mut HookEvent| {
+            e.session = "branch".into();
+            e.tool = Some("Bash".into());
+        };
+        assert_eq!(s.ev("PermissionRequest", ask), AwaitingPermission);
+    }
+
+    #[test]
+    fn a_background_fork_gives_way_to_the_original() {
+        // With a prompt of its own it looks like a branch, until the original gets one too.
+        let mut s = Sim::new();
+        s.ev("Stop", |_| {});
+        s.ev("SessionStart", from("copy", "fork"));
+        s.ev("UserPromptSubmit", from("copy", ""));
+        assert_eq!(s.t.session(), Some("copy"));
+        assert_eq!(s.ev("UserPromptSubmit", |_| {}), Working);
+        assert_eq!(s.t.session(), Some("s1"));
+        s.ev("Stop", from("copy", ""));
+        assert_eq!((s.state(), s.t.session()), (Working, Some("s1")));
+
+        // It never hides a request.
+        let mut s = Sim::new();
+        s.tool("PermissionRequest", "Bash", "");
+        assert_eq!(s.ev("SessionStart", from("copy", "fork")), AwaitingPermission);
+        assert_eq!(s.ev("UserPromptSubmit", from("copy", "")), AwaitingPermission);
+        assert_eq!(s.t.session(), Some("s1"));
+
+        // Even when the copy took over, a request of the original is shown.
+        let mut s = Sim::new();
+        s.ev("SessionStart", from("copy", "fork"));
+        s.ev("UserPromptSubmit", from("copy", ""));
+        assert_eq!(s.tool("PermissionRequest", "Bash", ""), AwaitingPermission);
+        assert_eq!(s.t.session(), Some("s1"));
+    }
+
+    #[test]
+    fn resuming_a_conversation_already_left_is_followed() {
+        let mut s = Sim::new();
+        s.ev("SessionEnd", |e| e.reason = Some("clear".into()));
+        s.ev("SessionStart", from("s2", "clear"));
+        s.ev("SessionEnd", |e| {
+            e.session = "s2".into();
+            e.reason = Some("resume".into());
+        });
+        // A background session starting at that moment is not the one being resumed.
+        s.ev("SessionStart", from("other", "startup"));
+        assert_eq!(s.ev("SessionStart", from("s1", "resume")), Ready);
+        assert_eq!(s.ev("UserPromptSubmit", |_| {}), Working);
+        s.ev("Stop", from("s2", ""));
+        assert_eq!((s.state(), s.t.session()), (Working, Some("s1")));
+    }
+
+    #[test]
+    fn a_background_session_never_replaces_the_running_conversation() {
+        let mut s = Sim::new();
+        s.ev("SessionStart", |e| {
+            e.session = "other".into();
+            e.source = Some("startup".into());
+        });
+        assert_eq!((s.state(), s.t.session()), (Working, Some("s1")));
+        s.ev("Stop", |e| e.session = "other".into());
+        assert_eq!((s.state(), s.t.session()), (Working, Some("s1")));
+    }
+
+    #[test]
+    fn disabled_hooks_are_unknown_with_the_reason() {
+        let mut t = Tracker::new(Some("s1".into()), true, 0);
+        assert!(t.hooks_off("Hooks are off", 0, 5));
+        assert_eq!((t.snapshot().state, t.snapshot().reason.as_str()), (Unknown, "Hooks are off"));
+        t.startup_timeout(60_000);
+        assert_eq!(t.snapshot().reason, "Hooks are off");
+
+        // An event proves the check at launch wrong, before or after it.
+        let mut s = Sim::new();
+        assert!(!s.t.hooks_off("Hooks are off", 0, 5));
+        assert_eq!(s.state(), Working);
+
+        // Turned off while running: the last state must not stay on screen.
+        s.tool("PermissionRequest", "Bash", "");
+        let epoch = s.t.snapshot().epoch;
+        assert!(s.t.hooks_off("Hooks are off", s.at + 1, 5));
+        assert_eq!((s.state(), s.t.snapshot().epoch), (Unknown, epoch), "not an alert");
+        assert_eq!(s.ev("UserPromptSubmit", |_| {}), Working, "turned on again");
+
+        let mut old = Tracker::new(None, false, 0);
+        assert!(!old.hooks_off("Hooks are off", 0, 5), "the version explains more");
+    }
+
+    #[test]
+    fn unknown_events_and_notifications_change_nothing() {
+        let mut s = Sim::new();
+        let before = s.t.snapshot();
+        s.ev("EventOfTheFuture", |e| e.tool = Some("Bash".into()));
+        s.note("notification_of_the_future");
+        assert_eq!(s.t.snapshot(), before);
     }
 
     #[test]

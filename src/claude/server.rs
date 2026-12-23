@@ -25,6 +25,7 @@ use windows_sys::Win32::System::Pipes::*;
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
 use super::bridge::{ENV_PIPE, ENV_TERMINAL, ENV_TOKEN, HookEvent, MAX_MESSAGE};
+use super::policy::{self, Locations};
 use super::state::{AgentState, Snapshot, Tracker};
 use crate::platform::{Handle, filetime_now, random_hex, wide};
 use crate::pty::OwnerCheck;
@@ -33,11 +34,18 @@ use crate::terminal::Waker;
 const WORKERS: usize = 3;
 /// Requests answered within this time (by a rule or another hook) never produce a toast.
 const TOAST_DELAY_MS: u64 = 1500;
+/// Time left to Claude Code to apply a settings change after announcing it.
+const RELOAD_DELAY: Duration = Duration::from_millis(1500);
 
 struct Entry {
     token: String,
     name: String,
     owner: Option<OwnerCheck>,
+    settings: Option<Locations>,
+    /// Result of the last reading of the settings.
+    verdict: Option<&'static str>,
+    /// A reading is already scheduled.
+    checking: bool,
     tracker: Tracker,
     acknowledged: u64,
     snoozed_until_ms: u64,
@@ -126,6 +134,9 @@ impl Hub {
                 token,
                 name: name.to_owned(),
                 owner: None,
+                settings: None,
+                verdict: None,
+                checking: false,
                 tracker: Tracker::new(session, integrated, self.now_ms()),
                 acknowledged: 0,
                 snoozed_until_ms: 0,
@@ -139,6 +150,41 @@ impl Hub {
         if let Some(e) = self.entries.lock().get_mut(terminal) {
             e.owner = Some(owner);
         }
+    }
+
+    /// Explains a session whose settings keep Orbit's hooks from running, instead of waiting for events
+    /// that will never come. Returns at once.
+    pub fn check_settings(self: &Arc<Self>, terminal: &str, at: Option<Locations>) {
+        if let Some(e) = self.entries.lock().get_mut(terminal) {
+            e.settings = at;
+        }
+        self.read_settings(terminal, false);
+    }
+
+    /// Reads the files on a thread of its own: a slow network folder must delay neither the window nor
+    /// the hooks of other sessions.
+    fn read_settings(self: &Arc<Self>, terminal: &str, changed: bool) {
+        let (hub, terminal) = (self.clone(), terminal.to_owned());
+        let _ = std::thread::Builder::new().name("orbit-settings".into()).spawn(move || {
+            if changed {
+                std::thread::sleep(RELOAD_DELAY);
+            }
+            let settings = hub.entries.lock().get_mut(&terminal).and_then(|e| {
+                e.checking = false;
+                e.settings.clone()
+            });
+            let Some(settings) = settings else { return };
+            let verdict = policy::hooks_off(&settings);
+            let (at, now) = (if changed { filetime_now() } else { 0 }, hub.now_ms());
+            let shown = hub.entries.lock().get_mut(&terminal).is_some_and(|e| {
+                // The event behind this check proves an unchanged verdict wrong.
+                let known = std::mem::replace(&mut e.verdict, verdict) == verdict;
+                verdict.is_some_and(|reason| !known && e.tracker.hooks_off(reason, at, now))
+            });
+            if shown {
+                hub.waker.wake(Duration::ZERO);
+            }
+        });
     }
 
     pub fn rename(&self, terminal: &str, name: &str) {
@@ -194,7 +240,7 @@ impl Hub {
     }
 
     /// Validates and applies one event. `pid` is the sender as reported by the kernel.
-    pub fn accept(&self, event: &HookEvent, pid: Option<u32>) -> bool {
+    pub fn accept(self: &Arc<Self>, event: &HookEvent, pid: Option<u32>) -> bool {
         let now = self.now_ms();
         let mut entries = self.entries.lock();
         let valid = entries.get_mut(&event.terminal).filter(|e| {
@@ -210,6 +256,15 @@ impl Hub {
             return false;
         };
         self.accepted.fetch_add(1, Ordering::Relaxed);
+        if event.event == "ConfigChange" {
+            // Sent before the change applies, so other hooks may still report for a moment.
+            let scheduled = std::mem::replace(&mut e.checking, true);
+            drop(entries);
+            if !scheduled {
+                self.read_settings(&event.terminal, true);
+            }
+            return true;
+        }
         if !e.tracker.apply(event, now) {
             return true;
         }
@@ -266,7 +321,7 @@ impl Hub {
         }
     }
 
-    fn serve(&self, pipe: &Handle) {
+    fn serve(self: &Arc<Self>, pipe: &Handle) {
         let mut buf = vec![0u8; MAX_MESSAGE];
         loop {
             // SAFETY: the pipe handle is owned by this thread; buffers are valid for their length.
