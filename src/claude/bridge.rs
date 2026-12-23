@@ -3,6 +3,9 @@
 //! The bridge reduces a hook payload to the few fields that describe *lifecycle*. Prompts, tool
 //! input, tool output, file paths and assistant messages never leave the hook process.
 
+use std::io::{Read, Write};
+use std::time::{Duration, Instant};
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -10,6 +13,8 @@ pub const ENV_PIPE: &str = "ORBIT_HOOK_PIPE";
 pub const ENV_TERMINAL: &str = "ORBIT_TERMINAL_ID";
 pub const ENV_TOKEN: &str = "ORBIT_HOOK_TOKEN";
 
+/// `orbit-hook` ends after this time, delivered or not, rather than delay Claude Code.
+pub const LIFETIME: Duration = Duration::from_millis(700);
 pub const MAX_MESSAGE: usize = 4096;
 const MAX_FIELD: usize = 96;
 
@@ -38,6 +43,45 @@ pub struct HookEvent {
     pub reason: Option<String>,
     /// Background subagents or workflows that will wake the session again.
     pub background_agents: u32,
+}
+
+/// Where Orbit listens, as given to the programs of one terminal.
+pub struct Destination {
+    pipe: String,
+    terminal: String,
+    token: String,
+}
+
+impl Destination {
+    /// `None` outside Orbit.
+    pub fn from_env() -> Option<Self> {
+        let env = |k| std::env::var(k).ok().filter(|v: &String| !v.is_empty());
+        let to = Self { pipe: env(ENV_PIPE)?, terminal: env(ENV_TERMINAL)?, token: env(ENV_TOKEN)? };
+        to.pipe.starts_with(r"\\.\pipe\orbit-").then_some(to)
+    }
+
+    /// Hands one event over and waits until Orbit has applied it. That wait has no limit of its own:
+    /// `orbit-hook` bounds it with its lifetime.
+    pub fn send(&self, event: HookEvent) -> Option<()> {
+        let event = HookEvent { terminal: self.terminal.clone(), token: self.token.clone(), ..event };
+        let message = serde_json::to_vec(&event).ok()?;
+        let deadline = Instant::now() + Duration::from_millis(400);
+        let mut file = loop {
+            match std::fs::OpenOptions::new().read(true).write(true).open(&self.pipe) {
+                Ok(f) => break f,
+                // ERROR_PIPE_BUSY: every server instance is serving another hook.
+                Err(e) if e.raw_os_error() == Some(231) && Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Err(_) => return None,
+            }
+        };
+        file.write_all(&message).ok()?;
+        // One acknowledgement byte keeps this process alive until Orbit has identified it, and keeps
+        // sequential hooks in order.
+        let _ = file.read(&mut [0u8; 1]);
+        Some(())
+    }
 }
 
 /// Extracts the lifecycle fields. `None` when the payload is not a usable hook event.

@@ -1,10 +1,51 @@
 //! Deterministic terminal program for tests, benchmarks and screenshots. Never contacts Claude.
 //!
 //! `orbit-fixture <mode> [args]`
+//!
+//! With `--session-id` or `--resume` it stands in for the Claude CLI and runs the hooks of
+//! `--settings`, so the whole attention pipeline is exercised without any model. Three variables:
+//!
+//! - `ORBIT_FIXTURE_SCENE`: shows one still screen and sends its hooks once.
+//! - `ORBIT_FIXTURE_SCRIPT`: plays a story instead. Name of a script in [`built_in`], or a file.
+//! - `ORBIT_FIXTURE_HOME`: folder that remembers conversations. With it, `--resume` refuses an
+//!   unknown identifier and lists the known ones when it has none, and `--session-id` refuses a used
+//!   one. As in the real program, a conversation exists from its first prompt. Without it, every
+//!   identifier is accepted and `--resume` needs one.
+//!
+//! Set them in the environment of the session, as `examples/gallery.rs` does: Orbit removes the
+//! `ORBIT_*` variables it inherited itself.
+//!
+//! # Scripts
+//!
+//! One JSON object per line. Empty lines and lines starting with `#` are skipped. The whole script is
+//! checked before it starts: a mistake prints its line and exits with code 2.
+//!
+//! | Line | Effect |
+//! |---|---|
+//! | `{"print": "text"}` | Writes the text. Escape sequences use `\u001b`, new lines `\r\n` |
+//! | `{"wait": 200}` | Waits this many milliseconds |
+//! | `{"hook": "Stop", ...}` | Runs the hook of this event and waits for it. Other fields go to the payload. `session_id` is added, and `source` for `SessionStart`, unless given. An event absent from the settings runs nothing, so check its spelling |
+//! | `{"hold": "a", "hook": "Stop", ...}` | The event happens now but is not delivered yet |
+//! | `{"send": "a"}` | Delivers a held event with its original time. Twice makes a duplicate |
+//! | `{"key": {"1": "yes", "\u001b": "no"}}` | Waits for one of these keys, then goes to its label. One character or escape sequence each; Ctrl+C is `\u0003`. `any` takes every other key; without it they are ignored. Keys typed ahead are kept |
+//! | `{"label": "yes"}` | A place to go to. A resumed conversation starts at `resumed` when it exists |
+//! | `{"goto": "yes"}` | Goes to a label |
+//! | `{"exit": 1}` | Ends the program with this code, without any hook |
+//!
+//! `orbit-hook` gives up after 0.7 s, so a stalled computer loses events. The script then prints that the
+//! event "may be lost": a test that sees it should play again instead of trusting the states.
+//!
+//! After its last line the program stays open and idle, like a session at its prompt. Held events go
+//! straight to Orbit's pipe, because `orbit-hook` reads the clock itself; all others go through it.
 
+use std::collections::HashMap;
 use std::io::{BufRead, Read, Write};
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use orbit::claude::bridge::{Destination, HookEvent, LIFETIME, reduce};
+use orbit::platform::{filetime_now, is_uuid};
+use serde_json::{Map, Value, json};
 use windows_sys::Win32::System::Console::*;
 
 fn main() {
@@ -61,10 +102,7 @@ fn main() {
         }
         // Prints raw input bytes in hex, as a VT application such as Claude Code receives them.
         "raw" => {
-            // SAFETY: console mode change on our own input handle.
-            unsafe {
-                SetConsoleMode(GetStdHandle(STD_INPUT_HANDLE), ENABLE_VIRTUAL_TERMINAL_INPUT);
-            }
+            raw_input();
             write!(out, "raw ready\r\n").unwrap();
             out.flush().unwrap();
             let mut buf = [0u8; 64];
@@ -152,49 +190,479 @@ fn main() {
     }
 }
 
-/// Stands in for the Claude CLI: shows a scripted screen and runs the hooks from `--settings` the
-/// way the real program does, so the whole attention pipeline is exercised without any model.
-/// `ORBIT_FIXTURE_SCENE` names the screen.
+fn fail(code: i32, message: &str) -> ! {
+    eprintln!("{message}");
+    std::process::exit(code)
+}
+
+/// Stands in for the Claude CLI. See the top of this file.
 fn fake_claude(args: &[String]) {
-    let value = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1));
+    let script = std::env::var("ORBIT_FIXTURE_SCRIPT")
+        .ok()
+        .map(|name| Script::load(&name).unwrap_or_else(|e| fail(2, &format!("script {name}: {e}"))));
+    if script.is_some() {
+        raw_input();
+    }
+    let mut keys = Keys::default();
+    let session = Session::open(args, &mut keys);
+    match script {
+        Some(script) => script.play(&session, &mut keys),
+        None => show_scene(&session),
+    }
+    std::thread::sleep(Duration::from_secs(36_000));
+}
+
+fn show_scene(session: &Session) {
     let name = std::env::var("ORBIT_FIXTURE_SCENE").unwrap_or_default();
-    let session = value("--session-id").or(value("--resume")).cloned().unwrap_or_default();
-    let mut out = std::io::stdout().lock();
-    write!(out, "{}", scene(&name)).unwrap();
-    out.flush().unwrap();
-    let settings: serde_json::Value = value("--settings")
-        .and_then(|p| std::fs::read_to_string(p).ok())
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or_default();
-    let fire = |event: &str, extra: serde_json::Value| {
-        let mut payload = serde_json::json!({ "session_id": session, "hook_event_name": event });
-        if let (Some(p), Some(e)) = (payload.as_object_mut(), extra.as_object()) {
-            p.extend(e.clone());
-        }
-        let Some(command) = settings["hooks"][event][0]["hooks"][0]["command"].as_str() else { return };
-        let child = std::process::Command::new(command).stdin(std::process::Stdio::piped()).spawn();
-        if let Ok(mut c) = child {
-            let _ = c.stdin.take().map(|mut i| i.write_all(payload.to_string().as_bytes()));
-            let _ = c.wait();
-        }
+    print(&scene(&name));
+    let fire = |event: &str, fields: Value| {
+        session.hook(event, fields.as_object().unwrap_or(&Map::new()));
     };
-    let none = || serde_json::json!({});
-    fire("SessionStart", serde_json::json!({ "source": "startup" }));
+    fire("SessionStart", json!({}));
     if name != "ready" {
-        fire("UserPromptSubmit", none());
+        fire("UserPromptSubmit", json!({}));
     }
     match name.as_str() {
-        "permission" => fire("PermissionRequest", serde_json::json!({ "tool_name": "Bash" })),
-        "question" => {
-            fire("PreToolUse", serde_json::json!({ "tool_name": "AskUserQuestion", "tool_use_id": "q1" }))
-        }
-        "done" => fire("Stop", none()),
-        "limit" => fire("StopFailure", serde_json::json!({ "error": "rate_limit" })),
-        "error" => fire("StopFailure", serde_json::json!({ "error": "authentication_failed" })),
+        "permission" => fire("PermissionRequest", json!({ "tool_name": "Bash" })),
+        "question" => fire("PreToolUse", json!({ "tool_name": "AskUserQuestion", "tool_use_id": "q1" })),
+        "done" => fire("Stop", json!({})),
+        "limit" => fire("StopFailure", json!({ "error": "rate_limit" })),
+        "error" => fire("StopFailure", json!({ "error": "authentication_failed" })),
         _ => {}
     }
-    drop(out);
-    std::thread::sleep(Duration::from_secs(36_000));
+}
+
+fn print(text: &str) {
+    let mut out = std::io::stdout().lock();
+    let _ = out.write_all(text.as_bytes()).and_then(|()| out.flush());
+}
+
+/// The conversation this process stands for.
+struct Session {
+    id: String,
+    source: &'static str,
+    settings: Value,
+    home: Option<PathBuf>,
+}
+
+impl Session {
+    /// Ends the program with the message of the real one when the identifier cannot be used.
+    fn open(args: &[String], keys: &mut Keys) -> Self {
+        let position = |flag: &str| args.iter().position(|a| a == flag);
+        let value = |flag: &str| {
+            position(flag).and_then(|i| args.get(i + 1)).filter(|v| !v.starts_with("--")).cloned()
+        };
+        let home = std::env::var_os("ORBIT_FIXTURE_HOME").map(PathBuf::from);
+        let known = |id: &str| home.as_ref().map(|h| h.join(id).exists());
+        let (id, source) = if position("--resume").is_some() {
+            let id = value("--resume").unwrap_or_else(|| pick(home.as_ref(), keys));
+            if known(&id) == Some(false) {
+                fail(1, &format!("No conversation found with session ID: {id}"));
+            }
+            (id, "resume")
+        } else {
+            let id = value("--session-id").unwrap_or_default();
+            if !is_uuid(&id) {
+                fail(1, "Error: Invalid session ID. Must be a valid UUID.");
+            }
+            if known(&id) == Some(true) {
+                // Neither the refusal nor its text is documented.
+                fail(1, &format!("Error: Session ID {id} is already in use."));
+            }
+            (id, "startup")
+        };
+        let settings = value("--settings")
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_default();
+        Self { id, source, settings, home }
+    }
+
+    /// The payload of an event that happens now. A first prompt makes its conversation exist.
+    fn payload(&self, event: &str, fields: &Map<String, Value>) -> String {
+        let mut payload = Map::new();
+        payload.insert("session_id".into(), json!(self.id));
+        payload.insert("hook_event_name".into(), json!(event));
+        if event == "SessionStart" {
+            payload.insert("source".into(), json!(self.source));
+        }
+        payload.extend(fields.clone());
+        if event == "UserPromptSubmit"
+            && let Some(home) = &self.home
+            && let Some(id) = payload["session_id"].as_str().filter(|id| is_uuid(id))
+        {
+            let _ = std::fs::create_dir_all(home).and_then(|()| std::fs::write(home.join(id), ""));
+        }
+        Value::Object(payload).to_string()
+    }
+
+    /// Runs the hook the way the real program does, waits for it and returns how long it took.
+    fn hook(&self, event: &str, fields: &Map<String, Value>) -> Duration {
+        let start = Instant::now();
+        let payload = self.payload(event, fields);
+        let Some(command) = self.settings["hooks"][event][0]["hooks"][0]["command"].as_str() else {
+            return Duration::ZERO;
+        };
+        let child = std::process::Command::new(command).stdin(std::process::Stdio::piped()).spawn();
+        if let Ok(mut c) = child {
+            let _ = c.stdin.take().map(|mut i| i.write_all(payload.as_bytes()));
+            let _ = c.wait();
+        }
+        start.elapsed()
+    }
+
+    /// The event as `orbit-hook` would report it now.
+    fn event(&self, event: &str, fields: &Map<String, Value>) -> HookEvent {
+        let reduced = reduce(self.payload(event, fields).as_bytes()).unwrap_or_default();
+        HookEvent { at: filetime_now(), ..reduced }
+    }
+}
+
+/// The conversation picker: a digit chooses.
+fn pick(home: Option<&PathBuf>, keys: &mut Keys) -> String {
+    let Some(home) = home else { fail(2, "--resume without an identifier needs ORBIT_FIXTURE_HOME") };
+    raw_input();
+    let files = std::fs::read_dir(home).into_iter().flatten().flatten();
+    let mut ids: Vec<String> =
+        files.filter_map(|f| f.file_name().into_string().ok()).filter(|n| is_uuid(n)).collect();
+    ids.sort();
+    print("Resume a conversation\r\n");
+    for (i, id) in ids.iter().enumerate() {
+        print(&format!("  {}. {id}\r\n", i + 1));
+    }
+    loop {
+        let choice = keys.next().parse::<usize>().ok().and_then(|n| ids.get(n.checked_sub(1)?));
+        if let Some(id) = choice {
+            return id.clone();
+        }
+    }
+}
+
+/// Keys as a VT application receives them. Waiting blocks and costs nothing.
+#[derive(Default)]
+struct Keys {
+    typed: Vec<u8>,
+}
+
+impl Keys {
+    /// Ends the program when its input is closed.
+    fn next(&mut self) -> String {
+        loop {
+            if let Some(length) = key_length(&self.typed) {
+                let key: Vec<u8> = self.typed.drain(..length).collect();
+                return String::from_utf8_lossy(&key).into_owned();
+            }
+            // Large, because an escape sequence cut in two would start with a false Escape.
+            let mut chunk = [0u8; 8192];
+            match std::io::stdin().lock().read(&mut chunk) {
+                Ok(n @ 1..) => self.typed.extend(&chunk[..n]),
+                _ => fail(1, "input closed"),
+            }
+        }
+    }
+}
+
+/// Length of the first key: one character, or a whole escape sequence such as an arrow. `None` when
+/// more bytes are needed.
+fn key_length(typed: &[u8]) -> Option<usize> {
+    let length = match typed {
+        [] => return None,
+        [0x1b, b'[' | b'O', rest @ ..] => 3 + rest.iter().position(|b| (0x40..=0x7e).contains(b))?,
+        [first, ..] => (first.leading_ones() as usize).max(1),
+    };
+    (typed.len() >= length).then_some(length)
+}
+
+enum Step {
+    Label(String),
+    Print(String),
+    Wait(Duration),
+    Hook { event: String, fields: Map<String, Value>, hold: Option<String> },
+    Send(String),
+    Key(HashMap<String, String>),
+    Goto(String),
+    Exit(i32),
+}
+
+struct Script {
+    steps: Vec<Step>,
+    labels: HashMap<String, usize>,
+}
+
+impl Script {
+    fn load(name: &str) -> Result<Self, String> {
+        match built_in(name) {
+            Some(text) => Self::parse(text),
+            None => Self::parse(&std::fs::read_to_string(name).map_err(|e| e.to_string())?),
+        }
+    }
+
+    fn parse(text: &str) -> Result<Self, String> {
+        let mut script = Self { steps: Vec::new(), labels: HashMap::new() };
+        let mut held = Vec::new();
+        // Labels may be defined after their use.
+        let mut wanted = Vec::new();
+        for (number, line) in (1..).zip(text.lines().map(str::trim)) {
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let step = parse_line(line).map_err(|e| format!("line {number}: {e}"))?;
+            match &step {
+                Step::Label(name) => {
+                    if script.labels.insert(name.clone(), script.steps.len()).is_some() {
+                        return Err(format!("line {number}: label {name:?} exists already"));
+                    }
+                }
+                Step::Goto(label) => wanted.push((number, label.clone())),
+                Step::Key(targets) => wanted.extend(targets.values().map(|t| (number, t.clone()))),
+                Step::Hook { hold: Some(name), .. } => held.push(name.clone()),
+                Step::Send(name) if !held.contains(name) => {
+                    return Err(format!("line {number}: nothing held as {name:?}"));
+                }
+                _ => {}
+            }
+            script.steps.push(step);
+        }
+        match wanted.iter().find(|(_, label)| !script.labels.contains_key(label)) {
+            Some((number, label)) => Err(format!("line {number}: no label {label:?}")),
+            None => Ok(script),
+        }
+    }
+
+    fn play(&self, session: &Session, keys: &mut Keys) {
+        let orbit = Destination::from_env();
+        let mut held: HashMap<&str, HookEvent> = HashMap::new();
+        let resumed = self.labels.get("resumed").filter(|_| session.source == "resume");
+        let mut next = resumed.copied().unwrap_or(0);
+        while let Some(step) = self.steps.get(next) {
+            next += 1;
+            match step {
+                Step::Label(_) => {}
+                Step::Print(text) => print(text),
+                Step::Wait(time) => std::thread::sleep(*time),
+                Step::Hook { event, fields, hold: None } => {
+                    let time = session.hook(event, fields);
+                    if time >= LIFETIME {
+                        report_lost(event, time);
+                    }
+                }
+                Step::Hook { event, fields, hold: Some(name) } => {
+                    held.insert(name, session.event(event, fields));
+                }
+                Step::Send(name) => {
+                    if let (Some(orbit), Some(event)) = (&orbit, held.get(name.as_str())) {
+                        let start = Instant::now();
+                        if orbit.send(event.clone()).is_none() {
+                            report_lost(&event.event, start.elapsed());
+                        }
+                    }
+                }
+                Step::Key(targets) => {
+                    let label = loop {
+                        let key = keys.next();
+                        if let Some(label) = targets.get(&key).or_else(|| targets.get("any")) {
+                            break label;
+                        }
+                    };
+                    next = self.labels[label];
+                }
+                Step::Goto(label) => next = self.labels[label],
+                Step::Exit(code) => std::process::exit(*code),
+            }
+        }
+    }
+}
+
+fn report_lost(event: &str, time: Duration) {
+    print(&format!("\r\nhook {event} took {} ms: its event may be lost\r\n", time.as_millis()));
+}
+
+fn parse_line(line: &str) -> Result<Step, String> {
+    let mut fields: Map<String, Value> = serde_json::from_str(line).map_err(|e| e.to_string())?;
+    let text = |v: Value| v.as_str().map(str::to_owned).ok_or("expected a text");
+    if let Some(event) = fields.remove("hook") {
+        let hold = fields.remove("hold").map(text).transpose()?;
+        return Ok(Step::Hook { event: text(event)?, fields, hold });
+    }
+    let mut entries = fields.into_iter();
+    let (Some((verb, value)), None) = (entries.next(), entries.next()) else {
+        return Err("expected one instruction".into());
+    };
+    Ok(match verb.as_str() {
+        "label" => Step::Label(text(value)?),
+        "print" => Step::Print(text(value)?),
+        "wait" => Step::Wait(Duration::from_millis(value.as_u64().ok_or("expected milliseconds")?)),
+        "send" => Step::Send(text(value)?),
+        "goto" => Step::Goto(text(value)?),
+        "key" => {
+            let targets: HashMap<String, String> =
+                serde_json::from_value(value).map_err(|e| e.to_string())?;
+            let single = |k: &str| k == "any" || key_length(k.as_bytes()) == Some(k.len());
+            if let Some(key) = targets.keys().find(|k| !single(k)) {
+                return Err(format!("{key:?} is not one key"));
+            }
+            Step::Key(targets)
+        }
+        "exit" => {
+            Step::Exit(value.as_i64().and_then(|c| i32::try_from(c).ok()).ok_or("expected an exit code")?)
+        }
+        other => return Err(format!("unknown instruction {other:?}")),
+    })
+}
+
+/// Stories shared by tests. Those with a dialog take the digits, Enter and Escape of the real one.
+fn built_in(name: &str) -> Option<&'static str> {
+    Some(match name {
+        // 1 or 2 approve, 3 refuses with a comment and the turn goes on, Escape refuses and stops it.
+        "permission" => {
+            r#"
+            {"hook": "SessionStart"}
+            {"hook": "UserPromptSubmit"}
+            {"hook": "PreToolUse", "tool_name": "Bash", "tool_use_id": "1"}
+            {"print": "Bash command\r\n  npm test\r\n1. Yes  2. Yes, and don't ask again  3. No\r\n"}
+            {"hook": "PermissionRequest", "tool_name": "Bash"}
+            {"key": {"1": "yes", "2": "yes", "\r": "yes", "3": "no", "\u001b": "stop"}}
+            {"label": "yes"}
+            {"hook": "PostToolUse", "tool_name": "Bash", "tool_use_id": "1"}
+            {"label": "no"}
+            {"hook": "PostToolBatch"}
+            {"hook": "Stop"}
+            {"goto": "end"}
+            {"label": "stop"}
+            {"hook": "Interrupt", "reason": "permission_denied"}
+            {"label": "end"}
+            {"print": "\r\n❯ \r\n? for shortcuts"}
+            "#
+        }
+        "question" => {
+            r#"
+            {"hook": "SessionStart"}
+            {"hook": "UserPromptSubmit"}
+            {"print": "Which cache strategy?\r\n1. Fast reads  2. Always fresh\r\n"}
+            {"hook": "PreToolUse", "tool_name": "AskUserQuestion", "tool_use_id": "1"}
+            {"hook": "PermissionRequest", "tool_name": "AskUserQuestion"}
+            {"key": {"1": "answered", "2": "answered", "\r": "answered", "\u001b": "stop"}}
+            {"label": "answered"}
+            {"hook": "PostToolUse", "tool_name": "AskUserQuestion", "tool_use_id": "1"}
+            {"hook": "PostToolBatch"}
+            {"hook": "Stop"}
+            {"goto": "end"}
+            {"label": "stop"}
+            {"hook": "Interrupt", "reason": "permission_denied"}
+            {"label": "end"}
+            {"print": "\r\n❯ \r\n? for shortcuts"}
+            "#
+        }
+        // Two requests open at once, approved one after the other.
+        "parallel" => {
+            r#"
+            {"hook": "SessionStart"}
+            {"hook": "UserPromptSubmit"}
+            {"hook": "PreToolUse", "tool_name": "Bash", "tool_use_id": "1"}
+            {"hook": "PermissionRequest", "tool_name": "Bash"}
+            {"hook": "PreToolUse", "tool_name": "Edit", "tool_use_id": "2"}
+            {"hook": "PermissionRequest", "tool_name": "Edit"}
+            {"print": "Bash command\r\n1. Yes\r\n"}
+            {"key": {"1": "first", "\r": "first"}}
+            {"label": "first"}
+            {"hook": "PostToolUse", "tool_name": "Bash", "tool_use_id": "1"}
+            {"print": "Edit file\r\n1. Yes\r\n"}
+            {"key": {"1": "second", "\r": "second"}}
+            {"label": "second"}
+            {"hook": "PostToolUse", "tool_name": "Edit", "tool_use_id": "2"}
+            {"hook": "PostToolBatch"}
+            {"hook": "Stop"}
+            {"print": "\r\n❯ \r\n? for shortcuts"}
+            "#
+        }
+        // One subagent asks for a permission. The other outlives the main turn, then wakes the session.
+        "subagents" => {
+            r#"
+            {"hook": "SessionStart"}
+            {"hook": "UserPromptSubmit"}
+            {"hook": "SubagentStart", "agent_id": "a"}
+            {"hook": "SubagentStart", "agent_id": "b"}
+            {"hook": "PreToolUse", "agent_id": "a", "tool_name": "Bash", "tool_use_id": "1"}
+            {"hook": "PermissionRequest", "agent_id": "a", "tool_name": "Bash"}
+            {"print": "Bash command, from a subagent\r\n1. Yes\r\n"}
+            {"key": {"1": "yes", "\r": "yes"}}
+            {"label": "yes"}
+            {"hook": "PostToolUse", "agent_id": "a", "tool_name": "Bash", "tool_use_id": "1"}
+            {"hook": "SubagentStop", "agent_id": "a"}
+            {"hook": "Stop", "background_tasks": [{"type": "subagent"}]}
+            {"hook": "SubagentStop", "agent_id": "b"}
+            {"hook": "UserPromptSubmit"}
+            {"hook": "Stop"}
+            {"print": "\r\n❯ \r\n? for shortcuts"}
+            "#
+        }
+        "limit" => {
+            r#"
+            {"hook": "SessionStart"}
+            {"hook": "UserPromptSubmit"}
+            {"hook": "StopFailure", "error": "rate_limit"}
+            {"print": "Usage limit reached\r\n❯ \r\n? for shortcuts"}
+            "#
+        }
+        "error" => {
+            r#"
+            {"hook": "SessionStart"}
+            {"hook": "UserPromptSubmit"}
+            {"hook": "StopFailure", "error": "authentication_failed"}
+            {"print": "Sign-in failed\r\n❯ \r\n? for shortcuts"}
+            "#
+        }
+        // Gone in the middle of a turn, without any event. Resuming it works.
+        "killed" => {
+            r#"
+            {"hook": "SessionStart"}
+            {"hook": "UserPromptSubmit"}
+            {"hook": "PreToolUse", "tool_name": "Bash", "tool_use_id": "1"}
+            {"exit": 1}
+            {"label": "resumed"}
+            {"hook": "SessionStart"}
+            {"print": "\r\n❯ \r\n? for shortcuts"}
+            "#
+        }
+        // The end of the turn is only known from the reminder sent a minute later.
+        "missing-stop" => {
+            r#"
+            {"hook": "SessionStart"}
+            {"hook": "UserPromptSubmit"}
+            {"hook": "PreToolUse", "tool_name": "Read", "tool_use_id": "1"}
+            {"hook": "PostToolUse", "tool_name": "Read", "tool_use_id": "1"}
+            {"hook": "Notification", "notification_type": "idle_prompt"}
+            {"print": "\r\n❯ \r\n? for shortcuts"}
+            "#
+        }
+        // A request overtaken by its own result, a call overtaken by the end of the turn, and that end
+        // sent twice.
+        "disorder" => {
+            r#"
+            {"hook": "SessionStart"}
+            {"hook": "UserPromptSubmit"}
+            {"hook": "PreToolUse", "tool_name": "Bash", "tool_use_id": "1"}
+            {"hold": "request", "hook": "PermissionRequest", "tool_name": "Bash"}
+            {"hook": "PostToolUse", "tool_name": "Bash", "tool_use_id": "1"}
+            {"send": "request"}
+            {"hold": "call", "hook": "PreToolUse", "tool_name": "Read", "tool_use_id": "2"}
+            {"hold": "stop", "hook": "Stop"}
+            {"send": "stop"}
+            {"send": "call"}
+            {"send": "stop"}
+            {"print": "\r\n❯ \r\n? for shortcuts"}
+            "#
+        }
+        _ => return None,
+    })
+}
+
+/// Input as bytes, with arrows as escape sequences and Ctrl+C as a character.
+fn raw_input() {
+    // SAFETY: console mode change on our own input handle.
+    unsafe {
+        SetConsoleMode(GetStdHandle(STD_INPUT_HANDLE), ENABLE_VIRTUAL_TERMINAL_INPUT);
+    }
 }
 
 fn wait_line() {
