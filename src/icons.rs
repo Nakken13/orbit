@@ -115,10 +115,10 @@ pub fn draw(p: &Painter, icon: Icon, rect: Rect, color: Color32) {
             line(&[(10.2, 10.2), (13.4, 13.4)]);
         }
         Icon::Settings => {
-            for (y, x) in [(4.2, 10.4), (8.0, 5.6), (11.8, 9.2)] {
-                line(&[(2.6, y), (x - 1.7, y)]);
-                line(&[(x + 1.7, y), (13.4, y)]);
-                ring(x, y, 1.6);
+            for (y, x) in [(5.0, 10.2), (11.0, 5.8)] {
+                line(&[(2.4, y), (x - 2.0, y)]);
+                line(&[(x + 2.0, y), (13.6, y)]);
+                ring(x, y, 2.0);
             }
         }
         Icon::Fit => {

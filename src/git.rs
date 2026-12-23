@@ -113,48 +113,75 @@ fn git_dirs(root: &Path) -> Option<(PathBuf, PathBuf)> {
     Some((dir, common))
 }
 
-/// Whether the repository's own configuration is readable, complete and free of every section
-/// that can name a program or pull in another file. Anything unexpected counts as unsafe.
-fn config_is_inert(dir: &Path, common: &Path) -> bool {
-    let inert = |path: &Path| {
-        std::fs::read_to_string(path).is_ok_and(|text| {
-            let text = text.to_ascii_lowercase();
-            !["filter", "include", "fsmonitor", "diff", "worktree", "command", "alias", "hookspath"]
-                .iter()
-                .any(|k| text.contains(k))
-        })
+/// Settings that neither start programs nor make `git status` or a checkout read other places.
+fn is_inert_key(section: &str, key: &str) -> bool {
+    let keys: &[&str] = match section {
+        "core" => &[
+            "repositoryformatversion", "filemode", "bare", "logallrefupdates", "symlinks", "ignorecase",
+            "precomposeunicode", "autocrlf", "safecrlf", "eol", "longpaths", "quotepath",
+        ],
+        "remote" => &["url", "pushurl", "fetch", "tagopt", "prune", "gh-resolved"],
+        "branch" => &["remote", "merge", "rebase", "pushremote", "description", "vscode-merge-base", "gh-merge-base"],
+        "user" => &["name", "email"],
+        "pull" => &["rebase", "ff"],
+        "push" => &["default", "autosetupremote", "followtags"],
+        "init" => &["defaultbranch"],
+        _ => return false,
     };
-    inert(&common.join("config")) && !dir.join("config.worktree").exists() && !common.join("config.worktree").exists()
+    keys.contains(&key)
+}
+
+/// Whether the repository's own configuration consists only of known harmless settings. Anything
+/// unreadable, unknown or unusual counts as unsafe.
+pub fn is_inert(root: &Path) -> bool {
+    let Some((dir, common)) = git_dirs(root) else { return false };
+    let elsewhere = [
+        dir.join("config.worktree"),
+        common.join("config.worktree"),
+        common.join("objects/info/alternates"),
+    ];
+    if elsewhere.iter().any(|p| p.exists()) {
+        return false;
+    }
+    std::fs::read_to_string(common.join("config")).is_ok_and(|t| config_is_inert(&t))
+}
+
+fn config_is_inert(text: &str) -> bool {
+    let mut section = String::new();
+    text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with(['#', ';'])).all(|line| {
+        // Continuation lines could hide a second setting from this reader.
+        if line.ends_with('\\') {
+            return false;
+        }
+        if let Some(head) = line.strip_prefix('[') {
+            // Git also allows a setting on the section line itself; that form is refused.
+            let Some(head) = head.strip_suffix(']') else { return false };
+            section = head.split([' ', '\t', '"']).next().unwrap_or_default().to_ascii_lowercase();
+            return true;
+        }
+        let key = line.split('=').next().unwrap_or_default().trim().to_ascii_lowercase();
+        is_inert_key(&section, &key)
+    })
 }
 
 /// Uncommitted changes to tracked files, or `None` when that cannot be determined safely.
 fn is_dirty(root: &Path) -> Option<bool> {
-    let (dir, common) = git_dirs(root)?;
-    if !config_is_inert(&dir, &common) {
+    if !is_inert(root) {
         return None;
     }
-    let mut git_dir = std::ffi::OsString::from("--git-dir=");
-    git_dir.push(&dir);
-    let mut work_tree = std::ffi::OsString::from("--work-tree=");
-    work_tree.push(root);
-    let out = std::process::Command::new("git")
-        .args(["-c", "core.fsmonitor=false", "-c", "core.hooksPath=NUL"])
-        .args(["-c", "safe.bareRepository=explicit"])
-        .args([git_dir, work_tree])
-        .args(["status", "--porcelain", "-uno", "--ignore-submodules=all"])
-        .current_dir(root)
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .stdin(std::process::Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-        .ok()?;
-    out.status.success().then(|| !out.stdout.is_empty())
+    git(root, &["status", "--porcelain", "-uno", "--ignore-submodules=all"])
+        .ok()
+        .map(|s| !s.trim().is_empty())
 }
 
 fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
     let out = std::process::Command::new("git")
         .args(["-c", "core.fsmonitor=false", "-c", "core.hooksPath=NUL"])
+        .args(["-c", "safe.bareRepository=explicit", "-c", "credential.helper="])
+        .args(["-c", "protocol.allow=never"])
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
         .arg("-C")
         .arg(dir)
         .args(args)
@@ -313,7 +340,7 @@ mod tests {
         assert_eq!(is_dirty(&base), Some(false));
         let config = base.join(".git/config");
         let clean = std::fs::read_to_string(&config).unwrap();
-        for bad in ["[filter \"x\"]\n\tclean = calc.exe\n", "[include]\n\tpath = x\n", "[core]\n\tfsmonitor = calc.exe\n"] {
+        for bad in ["[filter \"x\"]\n\tclean = calc.exe\n", "[include]\n\tpath = x\n", "[core]\n\tfsmonitor = calc.exe\n", "[remote \"o\"]\n\tpromisor = true\n", "[remote \"o\"] uploadpack = calc.exe\n", "[core]\n\tworktree = //host/x\n", "[user]\n\tname = a\\\nb\n"] {
             std::fs::write(&config, format!("{clean}{bad}")).unwrap();
             assert_eq!(is_dirty(&base), None, "{bad}");
         }

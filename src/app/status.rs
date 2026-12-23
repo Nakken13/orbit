@@ -149,7 +149,10 @@ impl Status {
     /// Sentence for tooltips and assistive text.
     pub fn describe(&self) -> String {
         let mut s = self.kind.label().to_owned();
-        if !self.reason.is_empty() && self.reason != s {
+        let first = s.split(' ').next().unwrap_or_default().to_lowercase();
+        if self.reason.to_lowercase().contains(&first) {
+            s.clone_from(&self.reason);
+        } else if !self.reason.is_empty() {
             s = format!("{s}: {}", self.reason);
         }
         if self.inferred {

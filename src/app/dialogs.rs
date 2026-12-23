@@ -70,6 +70,9 @@ pub struct Trees {
     list: Option<Result<Vec<Worktree>, String>>,
     branch: String,
     creating: bool,
+    /// The repository configures programs that a checkout may start.
+    runs_programs: bool,
+    trusted: bool,
     error: Option<String>,
 }
 
@@ -359,7 +362,7 @@ impl App {
                     ui.selectable_value(&mut n.begin, Begin::Pick, "Choose existing");
                 });
                 if let Some(count) = self.agents_in(Path::new(n.folder.trim())) {
-                    ui.label(RichText::new(format!("{count} running agent{} already use this working tree. A Git worktree avoids colliding edits.", if count == 1 { "" } else { "s" })).color(theme::WAITING).size(12.0));
+                    ui.label(RichText::new(format!("{count} running {} this working tree. A Git worktree avoids colliding edits.", if count == 1 { "agent already uses" } else { "agents already use" })).color(theme::WAITING).size(12.0));
                 }
             }
             if ui.add(egui::Button::new(RichText::new(if n.more { "Fewer options" } else { "More options" }).color(theme::SECONDARY)).frame(false)).clicked() {
@@ -639,9 +642,15 @@ impl App {
             title(ui, &format!("Paste {lines} lines?"));
             ui.label("This shell runs each line as soon as it arrives.");
             egui::Frame::new().fill(theme::CANVAS).corner_radius(6).inner_margin(8).show(ui, |ui| {
-                ScrollArea::vertical().max_height(180.0).show(ui, |ui| {
-                    let shown: String = content.chars().take(4000).collect();
-                    ui.add(egui::Label::new(RichText::new(shown).monospace().color(theme::TEXT)).wrap());
+                // Everything is shown, with control characters visible: this is what will run.
+                let rows = paste_rows(content);
+                ui.spacing_mut().item_spacing.y = 0.0;
+                ScrollArea::vertical().max_height(180.0).show_rows(ui, 17.0, rows.len(), |ui, range| {
+                    ui.set_width(ui.available_width());
+                    for r in &rows[range] {
+                        let shown: String = r.chars().map(visible_char).collect();
+                        ui.add(egui::Label::new(RichText::new(shown).monospace().color(theme::TEXT)).extend());
+                    }
                 });
             });
             let mut r = (false, false);
@@ -820,7 +829,7 @@ impl App {
             let _ = tx.send(Msg::Worktrees(crate::git::worktrees(&at)));
             ctx.request_repaint();
         });
-        self.dialog = Some(Dialog::Worktrees(Box::new(Trees { dir: dir.to_owned(), kind, list: None, branch: String::new(), creating: false, error: None })));
+        self.dialog = Some(Dialog::Worktrees(Box::new(Trees { dir: dir.to_owned(), kind, list: None, branch: String::new(), creating: false, runs_programs: self.git.get(dir).is_none_or(|g| !crate::git::is_inert(&g.worktree)), trusted: false, error: None })));
     }
 
     fn worktree_dialog(&mut self, ctx: &Context, t: &mut Trees) -> Outcome {
@@ -854,7 +863,7 @@ impl App {
             let target = crate::git::valid_branch(t.branch.trim()).then(|| crate::git::worktree_path(&root, t.branch.trim())).flatten();
             ui.horizontal(|ui| {
                 ui.add(input(&mut t.branch).hint_text("New branch name").desired_width(280.0));
-                let ready = target.is_some() && !t.creating;
+                let ready = target.is_some() && !t.creating && (t.trusted || !t.runs_programs);
                 if ui.add_enabled(ready, egui::Button::new(if t.creating { "Creating" } else { "Create" })).clicked() {
                     t.creating = true;
                     t.error = None;
@@ -865,6 +874,10 @@ impl App {
                     });
                 }
             });
+            if t.runs_programs {
+                ui.label(RichText::new("This repository has its own Git settings, which can start programs when files are checked out.").color(theme::WAITING).size(12.0));
+                ui.checkbox(&mut t.trusted, "I trust this repository");
+            }
             match &target {
                 Some(p) => hint(ui, format!("Creates a branch and a folder at {}", p.display())),
                 None => hint(ui, "Orbit never deletes worktrees or branches."),
@@ -1130,6 +1143,32 @@ impl App {
     }
 }
 
+const PASTE_COLUMNS: usize = 56;
+
+/// Lines of a paste, long ones folded, borrowing from the text.
+fn paste_rows(text: &str) -> Vec<&str> {
+    let mut rows = Vec::new();
+    for mut line in text.split(['\n', '\r']) {
+        while let Some((cut, _)) = line.char_indices().nth(PASTE_COLUMNS) {
+            rows.push(&line[..cut]);
+            line = &line[cut..];
+        }
+        rows.push(line);
+    }
+    rows
+}
+
+fn visible_char(c: char) -> char {
+    match c {
+        '\t' => ' ',
+        '\0'..='\x1f' => char::from_u32(0x2400 + c as u32).unwrap_or('?'),
+        c if c.is_control() => '\u{fffd}',
+        // Direction overrides could make text read differently from what runs.
+        '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{200b}'..='\u{200f}' => '\u{fffd}',
+        c => c,
+    }
+}
+
 /// Fuzzy rank, lower is better: prefix, word start, substring, then scattered letters.
 fn score(query: &str, text: &str) -> Option<i32> {
     let (q, t) = (query.trim().to_lowercase(), text.to_lowercase());
@@ -1150,6 +1189,16 @@ fn score(query: &str, text: &str) -> Option<i32> {
 #[cfg(test)]
 mod tests {
     use super::score;
+
+    #[test]
+    fn paste_preview_hides_nothing() {
+        let long = "x".repeat(200);
+        let text = format!("a\n{long}\nrm\x1b\u{202e}z");
+        let rows = super::paste_rows(&text);
+        assert_eq!(rows.concat(), text.replace('\n', ""));
+        assert!(rows.iter().all(|r| r.chars().count() <= super::PASTE_COLUMNS));
+        assert_eq!("\x1b\u{202e}z".chars().map(super::visible_char).collect::<String>(), "␛\u{fffd}z");
+    }
 
     #[test]
     fn palette_ranking() {

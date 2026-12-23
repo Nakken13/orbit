@@ -160,6 +160,9 @@ pub struct App {
     notice: Option<(Notice, Instant)>,
     allow_close: bool,
     clipboard: Option<arboard::Clipboard>,
+    /// Stands in for the system clipboard in tests, which must not touch the user's own.
+    #[doc(hidden)]
+    pub test_clipboard: Option<String>,
     frame_times: Vec<f32>,
     pub frames: u64,
 }
@@ -257,6 +260,7 @@ impl App {
             notice: notices.pop().map(|n| (Notice::Error(n), Instant::now())),
             allow_close: false,
             clipboard: None,
+            test_clipboard: None,
             frame_times: Vec::new(),
             frames: 0,
         };
@@ -278,6 +282,16 @@ impl App {
     #[doc(hidden)]
     pub fn terminal(&self, id: &str) -> Option<&Terminal> {
         self.live.get(id)?.term.as_ref()
+    }
+
+    #[doc(hidden)]
+    pub fn discard(&mut self, id: &str) {
+        self.remove_session(id);
+    }
+
+    #[doc(hidden)]
+    pub fn dialog_open(&self) -> bool {
+        self.dialog.is_some()
     }
 
     #[doc(hidden)]
@@ -940,6 +954,10 @@ impl App {
     }
 
     fn set_clipboard(&mut self, text: String) {
+        if self.test_clipboard.is_some() {
+            self.test_clipboard = Some(text);
+            return;
+        }
         if self.clipboard.is_none() {
             self.clipboard = arboard::Clipboard::new().ok();
         }
@@ -950,6 +968,9 @@ impl App {
     }
 
     fn clipboard_text(&mut self) -> Option<String> {
+        if self.test_clipboard.is_some() {
+            return self.test_clipboard.clone();
+        }
         if self.clipboard.is_none() {
             self.clipboard = arboard::Clipboard::new().ok();
         }
@@ -961,10 +982,14 @@ impl App {
         let Some(id) = self.active.clone() else { return };
         let Some(text) = self.clipboard_text() else { return };
         let Some(t) = self.terminal(&id) else { return };
-        if crate::terminal::input::paste_needs_confirmation(&text, t.mode()) {
+        let mode = t.mode();
+        if crate::terminal::input::paste_needs_confirmation(&text, mode) {
             self.dialog = Some(Dialog::Paste { id, text });
-        } else {
+        } else if mode.contains(alacritty_terminal::term::TermMode::BRACKETED_PASTE) {
             self.paste_now(&id, &text);
+        } else {
+            // A trailing line break would run the command before the user has seen it.
+            self.paste_now(&id, text.trim_end_matches(['\r', '\n']));
         }
     }
 
@@ -1045,6 +1070,24 @@ impl App {
         }
     }
 
+    /// Applies clipboard writes of the terminal in use and discards everyone else's. Runs before
+    /// input, so clicking a terminal cannot release a write it made earlier.
+    fn collect_clipboard(&mut self, focused: bool) {
+        let mut accepted = None;
+        for (id, l) in &self.live {
+            if let Some(text) = l.term.as_ref().and_then(Terminal::take_clipboard)
+                && focused
+                && self.active.as_ref() == Some(id)
+            {
+                accepted = Some(text);
+            }
+        }
+        if let Some(text) = accepted.filter(|_| self.settings.terminal_clipboard) {
+            self.set_clipboard(text);
+            self.info("Copied from the terminal");
+        }
+    }
+
     fn measure_font(&mut self) {
         if self.ratio == 0.0 {
             self.ratio = advance_ratio(&self.ctx);
@@ -1076,6 +1119,7 @@ impl eframe::App for App {
         }
         self.receive();
         self.track_sessions(focused);
+        self.collect_clipboard(focused);
         for a in std::mem::take(&mut self.actions) {
             self.run(a);
         }

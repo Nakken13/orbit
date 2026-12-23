@@ -681,7 +681,9 @@ impl App {
                 let c = pos2(rect.right() - 14.0, rect.center().y);
                 let dir = Vec2::angled(angle);
                 let side = dir.rot90();
-                p.add(egui::Shape::convex_polygon(vec![c + dir * 6.0, c - dir * 4.0 + side * 4.5, c - dir * 4.0 - side * 4.5], color, Stroke::NONE));
+                let line = Stroke::new(1.6, color);
+                p.line_segment([c - dir * 6.0, c + dir * 5.0], line);
+                p.add(egui::Shape::line(vec![c + dir + side * 4.0, c + dir * 5.0, c + dir - side * 4.0], line));
                 if r.on_hover_text(format!("{}: {}", a.name, a.status.describe())).clicked() {
                     go = Some(a.id.clone());
                 }

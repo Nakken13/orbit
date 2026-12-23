@@ -126,7 +126,11 @@ impl App {
 
     fn group_title_rect(&self, g: &model::Group) -> Rect {
         let r = self.screen_rect(g.shown());
-        let h = if g.collapsed { r.height() } else { (GROUP_TITLE as f32 * self.zoom()).max(22.0) };
+        let h = if g.collapsed { r.height() } else { GROUP_TITLE as f32 * self.zoom() };
+        if h < 22.0 {
+            // Too small to hold text: the title sits on top of the frame instead.
+            return Rect::from_min_max(pos2(r.left(), r.top() - 22.0), pos2(r.right(), r.top()));
+        }
         Rect::from_min_size(r.min, vec2(r.width(), h))
     }
 
@@ -784,7 +788,7 @@ impl App {
 
     fn paint_group(&self, p: &Painter, area: Rect, g: &model::Group, now: u64) {
         let r = self.screen_rect(g.shown());
-        if !r.intersects(area) {
+        if !r.expand(24.0).intersects(area) {
             return;
         }
         let z = self.zoom();
@@ -1106,13 +1110,6 @@ impl App {
         if offset > 0 {
             scroll_mark(&clip, body, offset, history, grid.rows.into());
         }
-        let clipboard = term.take_clipboard();
-        let bell = term.take_bell();
-        if let Some(text) = clipboard.filter(|_| active && self.settings.terminal_clipboard) {
-            self.set_clipboard(text);
-            self.info("Copied from the terminal");
-        }
-        let _ = bell;
         if keyboard {
             self.place_ime(ui, s, body);
         }
