@@ -1,0 +1,12 @@
+//! Orbit: a spatial workspace for many concurrent terminal sessions.
+
+#[cfg(not(windows))]
+compile_error!("Orbit currently targets Windows only.");
+
+pub mod claude;
+pub mod geometry;
+pub mod git;
+pub mod persist;
+pub mod platform;
+pub mod pty;
+pub mod terminal;

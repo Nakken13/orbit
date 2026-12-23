@@ -1,0 +1,196 @@
+//! Executable discovery and user-initiated "open with" actions.
+
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+
+use super::wide;
+
+/// A program resolved to something `CreateProcessW` can start directly.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Resolved {
+    pub program: PathBuf,
+    /// Arguments that must precede the caller's (used for `.cmd`/`.bat` shims).
+    pub prefix: Vec<OsString>,
+    pub is_batch: bool,
+}
+
+/// Finds `name` on PATH (or validates an explicit path), honouring Windows command shims.
+pub fn resolve(name: &str) -> Option<Resolved> {
+    resolve_in(name, &std::env::var_os("PATH").unwrap_or_default())
+}
+
+pub fn resolve_in(name: &str, path_var: &std::ffi::OsStr) -> Option<Resolved> {
+    let given = Path::new(name);
+    let explicit = given.components().count() > 1;
+    let dirs: Vec<PathBuf> = if explicit {
+        vec![PathBuf::new()]
+    } else {
+        std::env::split_paths(path_var)
+            .filter(|p| p.is_absolute())
+            .collect()
+    };
+    let has_ext = given
+        .extension()
+        .is_some_and(|e| ["exe", "com", "cmd", "bat"].iter().any(|x| e.eq_ignore_ascii_case(x)));
+    let exts: &[&str] = if has_ext { &[""] } else { &[".exe", ".com", ".cmd", ".bat"] };
+    for dir in dirs {
+        for ext in exts {
+            let mut file = dir.join(given).into_os_string();
+            file.push(ext);
+            let file = PathBuf::from(file);
+            if file.is_file() {
+                return Some(launchable(file));
+            }
+        }
+    }
+    None
+}
+
+fn launchable(file: PathBuf) -> Resolved {
+    let is_batch = file
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"));
+    if is_batch {
+        let comspec = std::env::var_os("ComSpec")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"C:\Windows\System32\cmd.exe"));
+        Resolved {
+            program: comspec,
+            prefix: vec!["/d".into(), "/c".into(), file.into_os_string()],
+            is_batch,
+        }
+    } else {
+        Resolved {
+            program: file,
+            prefix: Vec::new(),
+            is_batch,
+        }
+    }
+}
+
+/// Quotes one argument following the MSVCRT / `CommandLineToArgvW` rules.
+pub fn quote_arg(arg: &str, out: &mut String) {
+    if !arg.is_empty() && !arg.contains([' ', '\t', '\n', '"']) {
+        out.push_str(arg);
+        return;
+    }
+    out.push('"');
+    let mut backslashes = 0;
+    for c in arg.chars() {
+        match c {
+            '\\' => backslashes += 1,
+            '"' => {
+                out.extend(std::iter::repeat_n('\\', backslashes * 2 + 1));
+                backslashes = 0;
+                out.push('"');
+                continue;
+            }
+            _ => {
+                out.extend(std::iter::repeat_n('\\', backslashes));
+                backslashes = 0;
+            }
+        }
+        if c != '\\' {
+            out.push(c);
+        }
+    }
+    out.extend(std::iter::repeat_n('\\', backslashes * 2));
+    out.push('"');
+}
+
+fn shell_open(file: &std::ffi::OsStr, params: Option<&str>) -> bool {
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let (verb, file) = (wide("open"), wide(file));
+    let params = params.map(wide);
+    // SAFETY: all strings are null-terminated and outlive the call.
+    let r = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            verb.as_ptr(),
+            file.as_ptr(),
+            params.as_ref().map_or(std::ptr::null(), |p| p.as_ptr()),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    r as isize > 32
+}
+
+/// Opens a directory in Explorer. Refuses anything that is not an existing directory.
+pub fn open_directory(dir: &Path) -> bool {
+    dir.is_dir() && shell_open(dir.as_os_str(), None)
+}
+
+/// Opens a web link. Only http(s) is accepted so terminal output cannot launch programs.
+pub fn open_url(url: &str) -> bool {
+    is_safe_url(url) && shell_open(std::ffi::OsStr::new(url), None)
+}
+
+pub fn is_safe_url(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    (lower.starts_with("https://") || lower.starts_with("http://"))
+        && url.len() < 2048
+        && !url.chars().any(|c| c.is_control() || c.is_whitespace() || c == '"')
+}
+
+pub fn vscode() -> Option<PathBuf> {
+    // `code` on PATH is a .cmd shim in `<install>/bin`; the real executable sits next to `bin`.
+    let shim = resolve("code")?;
+    let file = shim.prefix.last().map(PathBuf::from).unwrap_or(shim.program);
+    let exe = file.parent()?.parent()?.join("Code.exe");
+    exe.is_file().then_some(exe)
+}
+
+pub fn open_in_vscode(dir: &Path) -> bool {
+    let Some(exe) = vscode() else { return false };
+    dir.is_dir()
+        && std::process::Command::new(exe)
+            .arg(dir)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn q(s: &str) -> String {
+        let mut o = String::new();
+        quote_arg(s, &mut o);
+        o
+    }
+
+    #[test]
+    fn quoting_follows_windows_rules() {
+        assert_eq!(q("simple"), "simple");
+        assert_eq!(q(""), "\"\"");
+        assert_eq!(q(r"C:\a b\"), r#""C:\a b\\""#);
+        assert_eq!(q(r#"say "hi""#), r#""say \"hi\"""#);
+        assert_eq!(q(r#"a\"b c"#), r#""a\\\"b c""#);
+    }
+
+    #[test]
+    fn resolves_shims_through_cmd() {
+        let dir = std::env::temp_dir().join(format!("orbit-shim-{}", super::super::uuid_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("tool.cmd"), "@echo off").unwrap();
+        let r = resolve_in("tool", dir.as_os_str()).unwrap();
+        assert!(r.is_batch && r.prefix.len() == 3);
+        std::fs::write(dir.join("tool.exe"), "").unwrap();
+        assert!(!resolve_in("tool", dir.as_os_str()).unwrap().is_batch);
+        assert!(resolve_in("absent", dir.as_os_str()).is_none());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn only_web_urls_open() {
+        assert!(is_safe_url("https://example.com/a?b=c"));
+        for bad in ["file:///c:/x.exe", "calc.exe", "https://a b", "javascript:1", "HTTP:"] {
+            assert!(!is_safe_url(bad), "{bad}");
+        }
+    }
+}

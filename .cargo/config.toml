@@ -1,0 +1,3 @@
+[build]
+# Keep builds from exhausting a developer machine that also runs many agents.
+jobs = 6
