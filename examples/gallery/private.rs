@@ -10,17 +10,20 @@ use std::ptr::null_mut;
 
 use windows_sys::Win32::Foundation::LocalFree;
 use windows_sys::Win32::Security::Authorization::{
+    ConvertSecurityDescriptorToStringSecurityDescriptorW,
     ConvertStringSecurityDescriptorToSecurityDescriptorW, GetNamedSecurityInfoW, SDDL_REVISION_1,
     SE_FILE_OBJECT,
 };
-use windows_sys::Win32::Security::{CheckTokenMembership, OWNER_SECURITY_INFORMATION, SECURITY_ATTRIBUTES};
+use windows_sys::Win32::Security::{
+    CheckTokenMembership, DACL_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION, SECURITY_ATTRIBUTES,
+};
 use windows_sys::Win32::Storage::FileSystem::CreateDirectoryW;
 
 /// Full access for the owner of each file, and nothing inherited from the folder around it.
 const OWNER_ONLY: &str = "D:P(A;OICI;FA;;;OW)";
 
-/// Creates the folder, or accepts the one that this user created before. The error for the folder
-/// of somebody else is `AlreadyExists`.
+/// Creates the folder, or accepts the one that an earlier call created. The error for any other
+/// folder is `AlreadyExists`.
 pub fn create(dir: &Path) -> io::Result<()> {
     let path: Vec<u16> = dir.as_os_str().encode_wide().chain([0]).collect();
     let rights: Vec<u16> = OWNER_ONLY.encode_utf16().chain([0]).collect();
@@ -56,17 +59,20 @@ pub fn create(dir: &Path) -> io::Result<()> {
     if std::fs::symlink_metadata(dir)?.is_dir() && is_own(&path)? {
         return Ok(());
     }
-    Err(io::Error::new(io::ErrorKind::AlreadyExists, "this folder belongs to another account, or is a link"))
+    Err(io::Error::new(io::ErrorKind::AlreadyExists, "this folder is a link, or other accounts may use it"))
 }
 
+/// Whether the folder has the owner and the rights that `create` gives.
 fn is_own(path: &[u16]) -> io::Result<bool> {
-    let (mut owner, mut descriptor, mut own) = (null_mut(), null_mut(), 0);
-    // SAFETY: the path ends with zero, `owner` points into the descriptor, which is freed last.
+    let (mut owner, mut descriptor, mut text) = (null_mut(), null_mut(), null_mut());
+    let (mut length, mut own) = (0, 0);
+    // SAFETY: the path ends with zero, `owner` points into the descriptor, `text` holds `length`
+    // characters, and both allocations are freed once, last.
     unsafe {
         let result = GetNamedSecurityInfoW(
             path.as_ptr(),
             SE_FILE_OBJECT,
-            OWNER_SECURITY_INFORMATION,
+            OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
             &mut owner,
             null_mut(),
             null_mut(),
@@ -77,10 +83,26 @@ fn is_own(path: &[u16]) -> io::Result<bool> {
             return Err(io::Error::from_raw_os_error(result as i32));
         }
         // The account itself, or the administrators when running as one.
-        let asked = CheckTokenMembership(null_mut(), owner, &mut own);
+        let known = CheckTokenMembership(null_mut(), owner, &mut own) != 0
+            && ConvertSecurityDescriptorToStringSecurityDescriptorW(
+                descriptor,
+                SDDL_REVISION_1,
+                DACL_SECURITY_INFORMATION,
+                &mut text,
+                &mut length,
+            ) != 0;
         let error = io::Error::last_os_error();
+        let rights = if known {
+            String::from_utf16_lossy(std::slice::from_raw_parts(text, length as usize))
+        } else {
+            String::new()
+        };
+        LocalFree(text.cast());
         LocalFree(descriptor);
-        if asked == 0 { Err(error) } else { Ok(own != 0) }
+        if !known {
+            return Err(error);
+        }
+        Ok(own != 0 && rights.trim_end_matches('\0') == OWNER_ONLY)
     }
 }
 
@@ -103,6 +125,10 @@ mod tests {
             assert_eq!(rights.matches(":(").count(), 1, "{rights}");
         }
         std::fs::remove_dir_all(&dir).unwrap();
+        // One that anybody may have filled, although it belongs to this user.
+        std::fs::create_dir(&dir).unwrap();
+        assert_eq!(create(&dir).unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        std::fs::remove_dir(&dir).unwrap();
         let system = std::env::var_os("SystemRoot").unwrap();
         assert_eq!(create(Path::new(&system)).unwrap_err().kind(), io::ErrorKind::AlreadyExists);
     }
