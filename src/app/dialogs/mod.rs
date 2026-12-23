@@ -107,7 +107,6 @@ impl App {
         let Some(mut d) = self.dialog.take() else {
             ctx.data_mut(|m| m.remove::<bool>(Id::unique("autofocus")));
             self.diagnostics = None;
-            self.choice = None;
             return;
         };
         let outcome = match &mut d {

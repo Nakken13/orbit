@@ -33,6 +33,10 @@ fn fixture() -> String {
     env!("CARGO_BIN_EXE_orbit-fixture").to_owned()
 }
 
+fn press(key: Key, pressed: bool, modifiers: Modifiers) -> Event {
+    Event::Key { key, physical_key: Some(key), pressed, repeat: false, modifiers }
+}
+
 /// Asks Windows for a live process. An ended one can still be opened while a handle to it exists.
 fn fixture_runs(pid: u32) -> bool {
     let out = std::process::Command::new("tasklist")
@@ -146,8 +150,6 @@ impl Ui {
 
     fn key(&mut self, key: Key, modifiers: Modifiers) {
         self.modifiers = modifiers;
-        let press =
-            |key, pressed| Event::Key { key, physical_key: Some(key), pressed, repeat: false, modifiers };
         // The window system reports the modifiers as keys of their own.
         let held = [
             (modifiers.ctrl, Key::ControlLeft),
@@ -156,21 +158,19 @@ impl Ui {
         ];
         let held: Vec<Key> = held.into_iter().filter_map(|(on, k)| on.then_some(k)).collect();
         for k in &held {
-            self.frame(vec![press(*k, true)]);
+            self.frame(vec![press(*k, true, modifiers)]);
         }
-        self.frame(vec![press(key, true)]);
-        self.frame(vec![press(key, false)]);
-        self.frame(held.iter().map(|k| press(*k, false)).collect());
+        self.frame(vec![press(key, true, modifiers)]);
+        self.frame(vec![press(key, false, modifiers)]);
+        self.frame(held.iter().map(|k| press(*k, false, modifiers)).collect());
         self.modifiers = Modifiers::NONE;
         self.frame(vec![]);
     }
 
     /// A key that writes a character, both in one frame as the window system delivers them.
     fn letter(&mut self, key: Key, text: &str) {
-        let modifiers = Modifiers::NONE;
-        let press = |pressed| Event::Key { key, physical_key: Some(key), pressed, repeat: false, modifiers };
-        self.frame(vec![press(true), Event::Text(text.into())]);
-        self.frame(vec![press(false)]);
+        self.frame(vec![press(key, true, Modifiers::NONE), Event::Text(text.into())]);
+        self.frame(vec![press(key, false, Modifiers::NONE)]);
     }
 
     fn text(&mut self, t: &str) {

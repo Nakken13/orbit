@@ -11,7 +11,8 @@
 | `src/persist.rs` | Versioned JSON, atomic replacement, upgrades, backups |
 | `src/git.rs` | Repository metadata read from files; Git runs only for the opt-in dirty check and worktree creation |
 | `src/geometry/` | World rectangles and camera (`mod`), level of `detail`, `arrange`, `snap` |
-| `src/settings.rs` | Preferences, the list of actions with their context and default shortcut, reserved defaults |
+| `src/settings.rs` | Preferences |
+| `src/settings/shortcuts.rs` | Actions with their context and default shortcut, reserved defaults, conflicts |
 | `src/app/mod.rs` | Window state, lifecycle and the frame loop |
 | `src/app/{sessions,camera,edit,clipboard,restore}.rs` | Starting and ending sessions; camera movement; layout edits; copy and paste; damaged files and reopening |
 | `src/app/{keyboard,status,widgets}.rs` | Keyboard owner; session states shown to the user; shared controls |
@@ -26,10 +27,9 @@ interactive, 250 ms preview, none in overview, off-screen or minimized. An idle 
 only the load bar, every 2 s; without that bar it draws nothing.
 
 Input: `raw_input_hook` sends keys either to the UI or to the single active terminal, never both. What has
-the keyboard (`Owner`) decides which shortcuts may act: canvas-only ones need a canvas without an active
-terminal, an open menu or a focused text field.
+the keyboard (`Owner`) decides which shortcuts may act; the rule is in `docs/orbit-2/PRODUCT_SPEC.md` § Keyboard.
 
-A feature adds an action with one line in `actions!` (`src/settings.rs`) and one arm in `App::run`. It adds
+A feature adds an action with one line in `actions!` (`src/settings/shortcuts.rs`) and one arm in `App::run`. It adds
 preferences with a struct in its own module, one line in `settings::Blocks`, and one line in `BLOCKS`
 (`src/app/dialogs/settings.rs`) for the function that shows them; `src/app/chrome/monitor.rs` is an example.
 

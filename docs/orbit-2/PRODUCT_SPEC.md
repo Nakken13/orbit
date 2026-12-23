@@ -62,7 +62,7 @@ First Claude session in three clicks for a new user; plain terminals complete wi
 
 Rules: plain keys, Ctrl+letter and Alt+letter belong to the terminal. While a terminal is active, Orbit may take Ctrl+Shift and Ctrl+0. Ctrl+Alt with a character is AltGr on AZERTY and other layouts, so it is never a default. Single keys work only on the canvas.
 
-Each action has a context in `src/settings.rs`:
+Each action has a context in `src/settings/shortcuts.rs`:
 
 | Context | Acts |
 |---|---|
@@ -75,7 +75,7 @@ Taken in 0.1 with Ctrl+Shift: A B C D F G H J K M N U V W, comma, Enter, Up, Dow
 
 ### Keys used by programs
 
-Checked on 2026-12-23. A test in `src/settings.rs` holds the full lists and fails when a default takes one of these keys from an active terminal.
+Checked on 2026-12-23. A test in `src/settings/shortcuts.rs` holds the full lists and fails when a default takes one of these keys from an active terminal.
 
 | Program | Source | With Ctrl+Shift | Others |
 |---|---|---|---|
@@ -87,7 +87,7 @@ Two defaults of 0.1 are on these lists and stay: Ctrl+Shift+C copies on both sid
 
 ### Defaults for 2.0
 
-Reserved in `src/settings.rs`. A feature moves its line to the list of actions when it exists.
+Reserved in `src/settings/shortcuts.rs`. A feature moves its line to the list of actions when it exists.
 
 | Action | Default |
 |---|---|

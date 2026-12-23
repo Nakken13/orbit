@@ -83,7 +83,6 @@ impl App {
         }
         if done || dismissed {
             self.diagnostics = None;
-            self.choice = None;
             return Outcome::Close;
         }
         Outcome::Keep
@@ -241,7 +240,7 @@ impl App {
                 let limited = |s: Option<Shortcut>| s.is_some_and(|s| !s.works_in_terminal());
                 if a.context() == Context::Canvas {
                     ui.label(RichText::new("Canvas only").color(theme::MUTED).size(12.0))
-                        .on_hover_text("Acts when no terminal is active and no text field is in use.");
+                        .on_hover_text("Acts when you are not typing in a terminal or a field.");
                 } else if limited(shortcut) && !limited(default) {
                     ui.label(RichText::new("Not while typing").color(theme::WAITING).size(12.0))
                         .on_hover_text("Terminals keep plain Ctrl and Alt combinations. Use Ctrl+Shift.");

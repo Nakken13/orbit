@@ -26,9 +26,7 @@ impl App {
     fn keyboard_owner(&self, ctx: &egui::Context, target: Option<&String>) -> Owner {
         // The user may be typing ahead of the camera, or into a terminal that has just ended.
         let expects_text = self.active.as_ref().is_some_and(|id| {
-            self.flight.is_some()
-                || self.zoom_goal.is_some()
-                || self.live.get(id).is_some_and(|l| l.detail == Some(Detail::Interactive))
+            self.camera_flying() || self.live.get(id).is_some_and(|l| l.detail == Some(Detail::Interactive))
         });
         if target.is_some() || self.dialog.is_some() || ctx.text_edit_focused() {
             Owner::Typing
