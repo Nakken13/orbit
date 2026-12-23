@@ -1,6 +1,6 @@
 # Design system
 
-Direction for 2.0. Values marked *to choose* are fixed by `e02-shell-prototypes` from native renders and the owner's decision, then used by `e02-design-tokens`.
+Direction for 2.0. The owner chose the shell, densities, signs and colors on 2026-12-23 from native renders (last section). `e02-design-tokens` puts the values in the code.
 
 ## Direction
 
@@ -12,36 +12,46 @@ Kept from 0.1: palette, dot grid, screen-space overview text, state shown by ico
 
 ## Color
 
-Current values in `src/theme.rs`. Contrast is measured on canvas, terminal, header, raised and hover surfaces.
+Contrast measured with `design_lab contrast` on each surface. A dash means the pair is not allowed.
 
-| Role | Value | Contrast | Note |
-|---|---|---|---|
-| Canvas / grid | `#0B0B0C` / `#242426` | grid 1.3 | decoration only |
-| Terminal / header | `#111113` / `#18181B` | - | |
-| Surface / raised / hover | `#151517` / `#1D1D20` / `#27272B` | - | |
-| Border / hover border | `#2A2A2E` / `#414147` | 1.2-1.9 | never the only sign of a control |
-| Text | `#EDEDEF` | 12.7-16.8 | |
-| Secondary | `#9A9AA2` | 5.3-7.0 | the brief's `#898990` gives 4.3 on hover |
-| Muted | `#7F7F87` | 3.7-5.0 | only on canvas, terminal and header, or lighten |
-| Working | `#72B58B` | 6.2-8.1 | |
-| Waiting | `#EAB76A` | 8.1-10.8 | |
-| Permission | `#F87171` | 5.4-7.1 | too close to Error (1.08) |
-| Error | `#FF5F5F` | 5.0-6.6 | change hue or add a shape: *to choose* |
-| Response ready | `#769FF5` | 5.7-7.5 | |
-| Rate limited | `#AB91DB` | 5.5-7.3 | |
-| Keyboard owner | *to choose* | 3:1 at least | must differ from selection `#8A8A94` and from states |
+| Role | Value | Canvas `#0B0B0C` | Terminal `#111113` | Surface `#151517` | Header `#18181B` | Raised `#1D1D20` | Hover `#27272B` |
+|---|---|---|---|---|---|---|---|
+| Text | `#EDEDEF` | 16.8 | 16.1 | 15.6 | 15.2 | 14.4 | 12.7 |
+| Secondary | `#9A9AA2` | 7.0 | 6.8 | 6.5 | 6.3 | 6.0 | 5.3 |
+| Muted | `#7F7F87` | 5.0 | 4.7 | 4.6 | - | - | - |
+| Working | `#72B58B` | 8.1 | 7.8 | 7.6 | 7.3 | 7.0 | 6.2 |
+| Waiting | `#EAB76A` | 10.8 | 10.3 | 10.0 | 9.7 | 9.2 | 8.1 |
+| Permission | `#F6A5D8` | 10.6 | 10.1 | 9.8 | 9.5 | 9.0 | 8.0 |
+| Error | `#FF5F5F` | 6.6 | 6.3 | 6.1 | 6.0 | 5.6 | 5.0 |
+| Response ready | `#769FF5` | 7.5 | 7.2 | 7.0 | 6.8 | 6.4 | 5.7 |
+| Rate limited | `#AB91DB` | 7.3 | 7.0 | 6.8 | 6.6 | 6.2 | 5.5 |
+| Keyboard owner | `#FFFFFF` | 19.7 | 18.9 | 18.2 | 17.7 | 16.8 | 14.9 |
+| Selection | `#8A8A94` | 5.8 | 5.5 | 5.3 | 5.2 | 4.9 | 4.4 |
 
-Text needs 4.5:1, controls and state marks 3:1. Color is never the only sign.
+Muted gives 4.46 on header, 4.2 on raised and 3.7 on hover: use Secondary there.
 
-## Scales (starting point for the prototypes)
+| Tint of an overview card, 14% over terminal | Result | State color | Text | Secondary |
+|---|---|---|---|---|
+| Error | `#321C1E` | 5.3 | 13.6 | 5.7 |
+| Permission | `#31262F` | 7.8 | 12.4 | 5.2 |
+| Waiting | `#2F281F` | 7.9 | 12.4 | 5.2 |
+
+Other pairs: Typing tag, `#0B0B0C` on `#FFFFFF`, 19.7; keyboard owner against selection, 3.4. Decoration without a contrast target: grid `#242426`, border `#2A2A2E`, hover border `#414147`; a border is never the only sign of a control.
+
+Text needs 4.5:1, controls and state marks 3:1. Color is never the only sign. White rail and tag mean typing, `#8A8A94` means selected, state colors mean state only. The keyboard focus of ordinary controls is still open (`e02-control-states`): none of these three.
+
+## Scales
+
+All sizes in this document are logical pixels.
 
 | Token | Values |
 |---|---|
-| Type | 11 caption, 12 small, 13 body, 14 strong, 16 dialog title. Minimum on screen: 11 logical px |
+| Type | 11 caption, 12 small, 13 body, 14 strong, 16 title of a dialog or a roomy card. Minimum on screen: 11 logical px |
 | Fonts | Segoe UI Variable for the interface; the user's font for terminals and code |
-| Space | 4, 8, 12, 16, 24 |
-| Radius | 4 control, 6 terminal and panel, 8 dialog |
-| Border | 1 normal, 2 state or keyboard owner; whole physical pixels |
+| Space | 4, 8, 12, 16, 24. The density tables below have their own values: they are tokens of the card |
+| Radius | 4 control and tag, 6 terminal, bar and panel, 8 dialog |
+| Border | 1 normal, 2 state and selection, 4 keyboard owner rail; whole physical pixels |
+| Bar | 36 high, 12 from the window edge, inner space 4 |
 | Icon | 14 in text, 16 in bars; hit area 28 at least |
 | Motion | 0 for state, 120 ms for panels, 250 ms at most for the camera; 0 when motion is reduced |
 
@@ -53,11 +63,62 @@ Each interactive component has: rest, hover, pressed, keyboard focus, selected, 
 
 Rules: one main button per dialog; the safe answer has the focus in a destructive confirmation; Escape closes the topmost surface; a tooltip appears after 400 ms with the shortcut; menus use the same words as the palette.
 
+## Shell
+
+Two corners. A bar shows only what exists; planned features get no control.
+
+| Place | Content |
+|---|---|
+| Top left | Workspace menu, then Back |
+| Top center | Error, Permission, Waiting, Limited, Response, then Working, total, queue. Zero counts are hidden |
+| Top right | Search, Settings |
+| Bottom center | New terminal; the selection toolbar replaces it |
+| Bottom right | One panel 200 wide: minimap 188x112 (188x92 when the window is narrower than 1600), zoom out, value, zoom in, fit, then the load line in 11 px |
+
+- Selection toolbar, one terminal: Focus, Group, Folder, Duplicate, More, then Close. Several: count, Arrange, row, column, Group, Duplicate, then Close with the count. Close is last and neutral.
+- With `show_minimap` or `show_load` off, the panel loses that part and keeps the zoom row.
+- The workspace name takes up to 140 px, 120 in a compact window and 64 under 960 wide, then an ellipsis.
+- Fit and Focus use the free rectangle: 12 left, 56 top, 56 bottom, 220 right, or 12 right in a compact window.
+- Compact window, under 1100 wide or 700 high: counts lose their words; the panel becomes one bar with Map, zoom and CPU; the toolbar has icons only, moves Duplicate to More, and with several terminals keeps the number and Close with the number. More does not exist yet for several terminals. Map opens the minimap above the bar.
+- The panel also becomes that bar when it would touch the active terminal.
+- Sessions out of view: a 22x22 mark on the window edge, with a hit area of 28, for Error, Permission and Waiting only. Merging of near marks, the count and the name on hover stay as today. Marks keep clear of the top and bottom bars.
+
+## Density
+
+Sizes do not shrink with zoom. Headers use Regular. An overview card uses the largest density whose five lines fit.
+
+| Header | Compact | Regular (used) | Roomy |
+|---|---|---|---|
+| Height, side space | 28, 8 | 34, 10 | 40, 12 |
+| Name, other text, icon | 12, 11, 12 | 13, 12, 14 | 14, 12, 16 |
+
+| Overview card | Compact | Regular | Roomy |
+|---|---|---|---|
+| Used when the card is at least | - | 115 high | 136 high |
+| Inner space, line gap | 8, 2 | 10, 4 | 12, 6 |
+| Name, state, other text | 12, 11, 11 | 13, 12, 11 | 16, 13, 12 |
+| Line heights | 16, 14, 14 | 18, 16, 15 | 22, 18, 16 |
+
+- Header at rest: kind, name, Typing tag, project and branch; at the right, state sign, state word, duration. Hover replaces the duration with More and Close. The owner chose this over the rule of `PRODUCT_SPEC.md` § E04, which hides project, branch and duration at rest.
+- When width is short, fields go in this order: branch, project, duration, Typing tag, state word. A field without room also removes those before it in this list. The state sign and up to 120 px of the name always stay.
+- The header must not cover terminal rows. Today 40 px times the zoom are free above the text: from 85% zoom the header fills its strip, 34 at least; from 75 to 85% use the Compact header; in a preview, rows start under the header. Not rendered, to confirm in `e04-card-header`.
+- The header of the keyboard owner is `#1D1D20` instead of `#18181B`.
+- Card order: name, state with duration, project, activity, branch. When height is short, lines go from the last. Activity is absent until an event gives it (`e06-activity-events`).
+- Error, Permission and Waiting: border 2 and tint. Limited and Response ready: border 1, no tint. Others: normal border. Error also has a filled corner of 11 px at top right.
+
+## Selection and keyboard owner
+
+- Keyboard owner: white rail, 4 wide, on the whole left edge inside the card, over any alert border, and a white Typing tag after the name (18 high, 11 semibold). The tag goes when there is no room, the rail stays. In an overview card the tag needs 146 px of inner width.
+- Selected: four corner brackets `#8A8A94`, 2 thick, 14 long, 5 outside the card. When cards are less than 12 apart on screen, which is below 50% zoom with the 24 of the product, they go 4 inside.
+- Both can show together, and with an alert border.
+- A terminal that is selected only because it has the keyboard shows no corners.
+- The rail takes 4 of the 8 px beside the terminal text at 100% zoom. Below 50% it would touch the text: move the rail outside the card there, or make it thinner (`e04-card-header`).
+
 ## Session states
 
 | State | Word | Sign | Strength in overview |
 |---|---|---|---|
-| Error | Error: cause | triangle | strong |
+| Error | Error: cause | triangle, and a filled corner at top right of the card | strong |
 | Permission | Permission | lock | strong |
 | Question | Waiting for you | question mark | strong |
 | Rate limited | Rate limited | clock | medium |
@@ -69,6 +130,32 @@ Rules: one main button per dialog; the safe answer has the focus in a destructiv
 
 Inferred states add the word inferred on hover and in lists.
 
+Minimap blocks from 8x6: Error has a dark diagonal, Permission a dark 4x4 center, Limited is an outline. Smaller blocks have color only. Working is filled at 45%, Ready and Running with `#414147`.
+
 ## Decisions of `e02-shell-prototypes`
 
-None yet.
+Chosen by the owner on 2026-12-23 from native renders. Make them again with `cargo run --release --example design_lab -- all out/`. "150" is a window of 1280x720 pixels at 150%, so 853x480 logical: a stress case below the 960x600 minimum.
+
+| Question | Choice | Reason | Not chosen |
+|---|---|---|---|
+| Shell | [B, two corners](screenshots/lab-shell-b-1366.png), [typing](screenshots/lab-shell-b-active-1366.png), [at 150%](screenshots/lab-shell-b-active-150.png) | One place per job, for nearly the same free area as today | [A, current refined](screenshots/lab-shell-a-1366.png): navigation stays in three corners. [C, minimal](screenshots/lab-shell-c-1366.png): most space, but controls are hard to find |
+| Density | [Headers Regular](screenshots/lab-headers-1366.png); cards adapt: [Roomy](screenshots/lab-density-roomy-1366.png) to [Compact](screenshots/lab-density-compact-150.png) | One fixed size leaves large cards half empty or drops lines from small ones | One density everywhere |
+| Typing and selected | [S1, rail and corners](screenshots/lab-focus-1366.png), [in overview](screenshots/lab-shell-b-several-1366.png), [at 150%](screenshots/lab-shell-b-several-150.png) | Two different shapes; the typing sign stays inside the card and an alert keeps three sides | S2, rings: heavy with an alert, needs wider gaps. S3, tab: can cover a group title |
+| Header at rest | Everything, as in the images | Waiting time is seen without the mouse | Name, state and one action only (`PRODUCT_SPEC.md` § E04) |
+| Permission and Error | [P2, pink and shapes](screenshots/lab-alerts-1366.png) | Readable in normal and simulated color-blind vision | P1, shapes only: small blocks stay identical. P3, orange: too near Waiting |
+
+Color difference of Permission from its neighbours (CIEDE2000 in normal, protan and deutan vision, simulated with the matrices of Machado 2009; computed twice with separate scripts, not kept). Our judgement: under about 10 is hard to see in small marks.
+
+| Permission | Error | Waiting | Rate limited | Response ready |
+|---|---|---|---|---|
+| Before, `#F87171` | 4, 5, 3 | 32, 19, 10 | 31, 35, 41 | 41, 38, 47 |
+| Pink, `#F6A5D8` | 26, 34, 33 | 43, 39, 33 | 17, 10, 16 | 31, 11, 20 |
+| Orange, `#FF8A3D` | 20, 15, 8 | 17, 10, 6 | 44, 49, 51 | 48, 53, 56 |
+
+Known limits, for later tasks:
+
+- In protan vision pink is near Rate limited and Response ready: keep the minimap shapes.
+- The panel can cover part of a neighbour card, also just after Focus; marks out of view can cover text of neighbour cards (`e02-shell-layout`, `e02-compact-scaling`).
+- The corners inside a card are grey on the alert border: check them with real sessions.
+
+Not rendered or not tested: the minimap opened from Map, the panel that becomes a bar near the active terminal at normal size, minimap or load turned off, a long workspace name, the tooltip and hover of any control, keyboard focus of controls, movement, real terminals under the new header. Regular overview cards were drawn only as a fixed choice, since the three sizes give Roomy and Compact. No color-blind person has tried the colors. The images of this section have a reduced palette: do not sample colors from them.
