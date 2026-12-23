@@ -14,7 +14,7 @@ Follow `DESIGN_SYSTEM.md`. No control for a missing feature. Every bar can be hi
 All objects share selection, movement, snapping and undo. User input always interrupts an animation. Nothing rearranges itself without a request. The temporary preview never changes camera, selection, keyboard owner or read state, and sends nothing to a program.
 
 ## E04 Terminals
-Three levels of detail: at rest (kind, name, state, one action), hover or selection (project, branch, activity, duration, actions), inspector (the rest). Unknown values are called unknown. Ending a process always asks, except for one that has already ended.
+Three levels of detail: at rest (kind, name, state, duration, project and branch when there is room, see `DESIGN_SYSTEM.md` § Density), hover or selection (activity, actions), inspector (the rest). Unknown values are called unknown. Ending a process always asks, except for one that has already ended.
 
 ## E05 Semantic zoom
 Overview: identity, project, state, duration, activity from events. Preview: useful rows, one action. Interactive: the real terminal. The level comes from readable size, with a margin against flicker. Hidden terminals keep running and are not drawn.

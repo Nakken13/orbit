@@ -99,7 +99,7 @@ Sizes do not shrink with zoom. Headers use Regular. An overview card uses the la
 | Name, state, other text | 12, 11, 11 | 13, 12, 11 | 16, 13, 12 |
 | Line heights | 16, 14, 14 | 18, 16, 15 | 22, 18, 16 |
 
-- Header at rest: kind, name, Typing tag, project and branch; at the right, state sign, state word, duration. Hover replaces the duration with More and Close. The owner chose this over the rule of `PRODUCT_SPEC.md` § E04, which hides project, branch and duration at rest.
+- Header at rest: kind, name, Typing tag, project and branch; at the right, state sign, state word, duration. Hover replaces the duration with More and Close. The owner chose this over hiding project, branch and duration at rest.
 - When width is short, fields go in this order: branch, project, duration, Typing tag, state word. A field without room also removes those before it in this list. The state sign and up to 120 px of the name always stay.
 - The header must not cover terminal rows. Today 40 px times the zoom are free above the text: from 85% zoom the header fills its strip, 34 at least; from 75 to 85% use the Compact header; in a preview, rows start under the header. Not rendered, to confirm in `e04-card-header`.
 - The header of the keyboard owner is `#1D1D20` instead of `#18181B`.
@@ -141,7 +141,7 @@ Chosen by the owner on 2026-12-23 from native renders. Make them again with `car
 | Shell | [B, two corners](screenshots/lab-shell-b-1366.png), [typing](screenshots/lab-shell-b-active-1366.png), [at 150%](screenshots/lab-shell-b-active-150.png) | One place per job, for nearly the same free area as today | [A, current refined](screenshots/lab-shell-a-1366.png): navigation stays in three corners. [C, minimal](screenshots/lab-shell-c-1366.png): most space, but controls are hard to find |
 | Density | [Headers Regular](screenshots/lab-headers-1366.png); cards adapt: [Roomy](screenshots/lab-density-roomy-1366.png) to [Compact](screenshots/lab-density-compact-150.png) | One fixed size leaves large cards half empty or drops lines from small ones | One density everywhere |
 | Typing and selected | [S1, rail and corners](screenshots/lab-focus-1366.png), [in overview](screenshots/lab-shell-b-several-1366.png), [at 150%](screenshots/lab-shell-b-several-150.png) | Two different shapes; the typing sign stays inside the card and an alert keeps three sides | S2, rings: heavy with an alert, needs wider gaps. S3, tab: can cover a group title |
-| Header at rest | Everything, as in the images | Waiting time is seen without the mouse | Name, state and one action only (`PRODUCT_SPEC.md` § E04) |
+| Header at rest | Everything, as in the images | Waiting time is seen without the mouse | Name, state and one action only (first version of the specification) |
 | Permission and Error | [P2, pink and shapes](screenshots/lab-alerts-1366.png) | Readable in normal and simulated color-blind vision | P1, shapes only: small blocks stay identical. P3, orange: too near Waiting |
 
 Color difference of Permission from its neighbours (CIEDE2000 in normal, protan and deutan vision, simulated with the matrices of Machado 2009; computed twice with separate scripts, not kept). Our judgement: under about 10 is hard to see in small marks.
