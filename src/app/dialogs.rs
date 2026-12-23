@@ -1148,6 +1148,7 @@ impl App {
         ui.checkbox(&mut s.snapping, "Snap to neighbours while moving (hold Alt to override)");
         ui.checkbox(&mut s.show_grid, "Show the dot grid");
         ui.checkbox(&mut s.show_minimap, "Show the minimap");
+        ui.checkbox(&mut s.show_load, "Show CPU, memory and GPU load");
         ui.checkbox(&mut s.reopen_sessions, "Start every terminal when Orbit opens");
         if s.reopen_sessions {
             hint(ui, "Each Claude session is a separate process. Many at once can slow this computer.");

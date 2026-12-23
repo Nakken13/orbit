@@ -133,6 +133,8 @@ pub struct Settings {
     pub snapping: bool,
     pub show_grid: bool,
     pub show_minimap: bool,
+    /// Processor, memory and graphics load of the computer.
+    pub show_load: bool,
     pub notify_actions: bool,
     pub notify_finished: bool,
     pub terminal_clipboard: bool,
@@ -155,6 +157,7 @@ impl Default for Settings {
             snapping: true,
             show_grid: true,
             show_minimap: true,
+            show_load: true,
             notify_actions: true,
             notify_finished: true,
             terminal_clipboard: true,

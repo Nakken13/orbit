@@ -14,7 +14,8 @@
 ## Flow
 
 Output: reader thread, emulator, `Waker`. The wake delay depends on visibility: 4 ms active, 33 ms
-interactive, 250 ms preview, none in overview, off-screen or minimized. An idle window draws nothing.
+interactive, 250 ms preview, none in overview, off-screen or minimized. An idle window draws
+only the load bar, every 2 s; without that bar it draws nothing.
 
 Input: `raw_input_hook` sends keys either to the UI or to the single active terminal, never both.
 

@@ -26,6 +26,7 @@ without `orbit-hook.exe`, Claude sessions run but report no state.
   arrange them. Zooming never resizes a program; only resizing its frame does.
 - **Attention**: the top bar counts sessions by state. `Ctrl+Shift+J` goes to the most urgent one.
   Acknowledging silences an alert; it does not answer it.
+- **Computer load**: the bottom right bar shows CPU, memory and GPU use. Hide it in Settings.
 - **Closing** a running terminal asks first, then lets the program exit before ending it.
 - **Reopening** Orbit restores the layout. Nothing starts until you click Start or Resume, unless
   you enable starting every terminal in Settings.

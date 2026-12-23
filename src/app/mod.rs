@@ -24,6 +24,7 @@ use crate::geometry::{self as geo, Camera, Detail, bounds, free_slot, point};
 use crate::git::GitCache;
 use crate::model::{self, Document, History, Kind, Session};
 use crate::persist::{self, Loaded};
+use crate::platform::load::Monitor;
 use crate::platform::shell::resolve;
 use crate::pty;
 use crate::settings::{self, Action, Settings};
@@ -136,6 +137,8 @@ pub struct App {
     runs: u64,
     hub: Option<Arc<Hub>>,
     git: GitCache,
+    /// Started the first time the load bar is shown.
+    load: Option<Monitor>,
     cli: CliState,
     waiting_for_cli: Vec<(String, Start)>,
     tx: Sender<Msg>,
@@ -227,6 +230,7 @@ impl App {
         let (saver, save_thread) = start_saver(dir.clone(), tx.clone(), ctx.clone());
         let mut app = Self {
             git: GitCache::new(waker.clone()),
+            load: None,
             ctx: ctx.clone(),
             waker,
             doc,

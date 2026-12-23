@@ -15,6 +15,7 @@ use super::{App, Notice, Start};
 use crate::geometry::{self as geo, Arrange, Camera, bounds, point};
 use crate::icons::{self, Icon};
 use crate::model::{Group, Kind, Workspace};
+use crate::platform::load::Monitor;
 use crate::settings::Action;
 use crate::theme;
 
@@ -34,6 +35,11 @@ impl App {
         self.navigation(ctx);
         if self.settings.show_minimap && !self.doc.current().sessions.is_empty() {
             self.minimap(ctx);
+        }
+        // The selection toolbar needs the room in a narrow window.
+        let crowded = self.view.w < 780.0 && (!self.selection.is_empty() || self.selected_group.is_some());
+        if self.settings.show_load && !crowded {
+            self.load_bar(ctx);
         }
         self.toolbar(ctx);
         if self.queue_open {
@@ -656,11 +662,55 @@ impl App {
         self.fit_all();
     }
 
+    // ---- Computer load --------------------------------------------------------------------------
+
+    fn load_bar(&mut self, ctx: &Context) {
+        let monitor = self.load.get_or_insert_with(|| {
+            let ctx = ctx.clone();
+            Monitor::start(move || ctx.request_repaint())
+        });
+        let (load, next) = monitor.read();
+        ctx.request_repaint_after(next);
+        let gb = |bytes: u64| bytes as f64 / f64::from(1 << 30);
+        let memory = format!("Memory in use: {:.1} of {:.1} GB", gb(load.memory_used), gb(load.memory_total));
+        floating("load", Align2::RIGHT_BOTTOM, vec2(-EDGE, -EDGE)).show(ctx, |ui| {
+            panel().show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    for (name, value, tip) in [
+                        ("CPU", load.cpu, "Processor load of this computer"),
+                        ("RAM", load.memory, memory.as_str()),
+                        ("GPU", load.gpu, "Graphics load of this computer"),
+                    ] {
+                        // Fixed width: the bar must not move when a number gains a digit.
+                        let (rect, r) = ui.allocate_exact_size(vec2(72.0, 28.0), Sense::hover());
+                        let value = value.map_or("–".to_owned(), |v| format!("{v}%"));
+                        let (left, right) = (rect.left_center(), rect.right_center());
+                        let p = ui.painter();
+                        text(p, left + vec2(6.0, 0.0), name, theme::ui_font(12.0), theme::MUTED, 30.0);
+                        p.text(
+                            right - vec2(6.0, 0.0),
+                            Align2::RIGHT_CENTER,
+                            &value,
+                            theme::ui_font(12.0),
+                            theme::TEXT,
+                        );
+                        r.widget_info(|| {
+                            egui::WidgetInfo::labeled(egui::Role::Label, true, format!("{name} {value}"))
+                        });
+                        r.on_hover_text(tip);
+                    }
+                });
+            });
+        });
+    }
+
     // ---- Minimap and off-screen marks -----------------------------------------------------------
 
     fn minimap(&mut self, ctx: &Context) {
         let size = vec2(188.0, 118.0);
-        floating("minimap", Align2::RIGHT_BOTTOM, vec2(-EDGE, -EDGE)).show(ctx, |ui| {
+        let above = if self.settings.show_load { 46.0 } else { 0.0 };
+        floating("minimap", Align2::RIGHT_BOTTOM, vec2(-EDGE, -EDGE - above)).show(ctx, |ui| {
             panel().inner_margin(6).show(ui, |ui| {
                 let (rect, r) = ui.allocate_exact_size(size, Sense::click_and_drag());
                 let w: &Workspace = self.doc.current();

@@ -1,5 +1,6 @@
 //! Thin, safe wrappers around the Win32 facilities Orbit needs.
 
+pub mod load;
 pub mod notify;
 pub mod process;
 pub mod shell;
