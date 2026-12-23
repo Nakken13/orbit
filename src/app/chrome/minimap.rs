@@ -13,7 +13,7 @@ use crate::theme;
 impl App {
     pub(super) fn minimap(&mut self, ctx: &Context) {
         let size = vec2(188.0, 118.0);
-        let above = if self.settings.show_load { 46.0 } else { 0.0 };
+        let above = if self.settings.blocks.load.show_load { 46.0 } else { 0.0 };
         floating("minimap", Align2::RIGHT_BOTTOM, vec2(-EDGE, -EDGE - above)).show(ctx, |ui| {
             panel().inner_margin(6).show(ui, |ui| {
                 let (rect, r) = ui.allocate_exact_size(size, Sense::click_and_drag());

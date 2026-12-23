@@ -1,6 +1,7 @@
 //! Load of the computer.
 
-use eframe::egui::{self, Align2, Context, Sense, vec2};
+use eframe::egui::{self, Align2, Context, Sense, Ui, vec2};
+use serde::{Deserialize, Serialize};
 
 use super::{EDGE, floating};
 use crate::app::App;
@@ -8,7 +9,23 @@ use crate::app::widgets::{panel, text};
 use crate::platform::load::Monitor;
 use crate::theme;
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LoadBar {
+    pub show_load: bool,
+}
+
+impl Default for LoadBar {
+    fn default() -> Self {
+        Self { show_load: true }
+    }
+}
+
 impl App {
+    pub(in crate::app) fn load_block(&mut self, ui: &mut Ui) {
+        ui.checkbox(&mut self.settings.blocks.load.show_load, "Show CPU, memory and GPU load");
+    }
+
     pub(super) fn load_bar(&mut self, ctx: &Context) {
         let monitor = self.load.get_or_insert_with(|| {
             let ctx = ctx.clone();

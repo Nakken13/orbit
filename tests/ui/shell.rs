@@ -1,6 +1,6 @@
 //! Attention queue and minimap.
 
-use eframe::egui::{Event, Key, PointerButton, pos2};
+use eframe::egui::{Event, Key, Modifiers, PointerButton, pos2};
 use orbit::app::Start;
 use orbit::app::status::Kind as Status;
 use orbit::geometry::Rect;
@@ -79,4 +79,16 @@ fn minimap_follows_the_pointer_at_a_constant_scale() {
     ui.app.trigger(Action::Back);
     ui.frame(vec![]);
     assert_eq!(ui.app.doc.current().camera, start, "back returns to the view before the press");
+}
+
+#[test]
+fn the_load_bar_can_be_hidden_in_settings() {
+    let mut ui = Ui::new();
+    ui.settle();
+    assert_eq!(ui.texts("CPU").len(), 1);
+    ui.app.trigger(Action::Settings);
+    ui.click_text("Show CPU, memory and GPU load");
+    ui.key(Key::Escape, Modifiers::NONE);
+    ui.settle();
+    assert!(!ui.app.dialog_open() && ui.texts("CPU").is_empty());
 }

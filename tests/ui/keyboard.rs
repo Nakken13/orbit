@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use eframe::egui::{Key, Modifiers, PointerButton, pos2};
 use orbit::app::{HEADER, PAD};
+use orbit::settings::{Action, Shortcut};
 
 use super::{CTRL, CTRL_SHIFT, Ui};
 
@@ -94,4 +95,148 @@ fn risky_paste_asks_first() {
     ui.key(Key::Escape, Modifiers::NONE);
     std::thread::sleep(Duration::from_millis(200));
     assert!(!ui.app.dialog_open() && !ui.screen(&id).contains("first"));
+}
+
+#[test]
+fn a_canvas_key_reaches_the_program_of_an_active_terminal() {
+    let mut ui = Ui::new();
+    let id = ui.add("raw", &["raw"], 100.0);
+    ui.wait(&id, "raw ready");
+    ui.app.settings.shortcuts.insert(Action::Rename, "R".into());
+    ui.click(ui.at(&id, 0.5, 0.6));
+    ui.letter(Key::R, "r");
+    ui.wait(&id, "<72>");
+    assert!(!ui.app.dialog_open());
+
+    ui.click(pos2(1300.0, 800.0));
+    ui.app.select(vec![id.clone()]);
+    ui.letter(Key::R, "r");
+    assert!(ui.app.dialog_open(), "the canvas has the keyboard");
+    ui.text(" two");
+    ui.key(Key::Enter, Modifiers::NONE);
+    assert!(!ui.app.dialog_open());
+    assert_eq!(ui.app.doc.current().session(&id).unwrap().name, "raw two");
+    assert!(!ui.screen(&id).contains("<72><"), "the program got the key once");
+}
+
+#[test]
+fn a_canvas_key_does_nothing_in_a_text_field_or_an_ended_terminal() {
+    let mut ui = Ui::new();
+    let id = ui.add("ended", &["exit", "0"], 100.0);
+    ui.until("the end", |a| a.terminal(&id).is_some_and(|t| !t.pty().is_running()));
+    ui.app.settings.shortcuts.insert(Action::Rename, "R".into());
+    ui.click(ui.at(&id, 0.5, 0.3));
+    ui.letter(Key::R, "r");
+    assert!(!ui.app.dialog_open(), "someone may still be typing into the terminal that just ended");
+
+    // Too small to type in, an active terminal leaves the keyboard to the canvas.
+    ui.app.doc.current_mut().camera.zoom = 0.2;
+    ui.frame(vec![]);
+    ui.letter(Key::R, "r");
+    assert!(ui.app.dialog_open());
+    ui.letter(Key::R, "r");
+    ui.key(Key::Enter, Modifiers::NONE);
+    assert_eq!(ui.app.doc.current().session(&id).unwrap().name, "endedr", "a text field keeps its letters");
+}
+
+#[test]
+fn a_canvas_key_does_nothing_while_the_camera_goes_to_the_active_terminal() {
+    let mut ui = Ui::new();
+    let id = ui.add("raw", &["raw"], 100.0);
+    ui.wait(&id, "raw ready");
+    ui.app.settings.shortcuts.insert(Action::Rename, "R".into());
+    ui.app.settings.reduced_motion = false;
+    ui.app.activate(None);
+    ui.app.doc.current_mut().camera.zoom = 0.2;
+    ui.frame(vec![]);
+    ui.app.focus_session(&id);
+    ui.letter(Key::R, "r");
+    assert!(ui.app.camera_flying() && !ui.app.dialog_open());
+}
+
+#[test]
+fn a_canvas_key_does_nothing_while_a_menu_is_open() {
+    let mut ui = Ui::new();
+    let at = pos2(1300.0, 800.0);
+    ui.button(at, PointerButton::Secondary, true);
+    ui.button(at, PointerButton::Secondary, false);
+    ui.settle();
+    assert_eq!(ui.texts("Arrange all").len(), 1);
+    ui.key(Key::F2, Modifiers::NONE);
+    assert!(ui.app.notices().is_empty());
+}
+
+#[test]
+fn renaming_asks_for_one_target() {
+    let mut ui = Ui::new();
+    let a = ui.add("a", &["echo", "A"], 100.0);
+    let b = ui.add("b", &["echo", "B"], 600.0);
+    ui.click(pos2(1300.0, 800.0));
+    ui.key(Key::F2, Modifiers::NONE);
+    assert!(!ui.app.dialog_open());
+    assert_eq!(ui.app.notices(), ["Select one terminal or group to rename"]);
+    ui.app.select(vec![a, b]);
+    ui.key(Key::F2, Modifiers::NONE);
+    assert!(!ui.app.dialog_open());
+    ui.app.trigger(Action::Group);
+    ui.frame(vec![]);
+    ui.key(Key::F2, Modifiers::NONE);
+    assert!(ui.app.dialog_open());
+    ui.text("s of today");
+    ui.key(Key::Enter, Modifiers::NONE);
+    assert!(ui.app.doc.current().groups[0].name.ends_with("s of today"));
+}
+
+#[test]
+fn settings_name_the_action_that_has_a_key_and_restore_one_default() {
+    let mut ui = Ui::new();
+    let custom = |ui: &Ui, a| ui.app.settings.shortcuts.get(&a).cloned();
+    ui.app.settings.shortcuts.insert(Action::NewTerminal, "Ctrl+Shift+T".into());
+    ui.app.settings.shortcuts.insert(Action::Palette, "F2".into());
+    ui.app.trigger(Action::Settings);
+    ui.frame(vec![]);
+    ui.click_text("Shortcuts");
+    assert_eq!(ui.texts("Restore").len(), 2, "one for each changed action");
+    let list = ui.texts("Command palette")[0];
+    ui.wheel(list, -30.0, Modifiers::NONE);
+    ui.settle();
+    assert_eq!(ui.texts("F2 belongs to Command palette").len(), 1);
+
+    ui.wheel(list, 60.0, Modifiers::NONE);
+    ui.settle();
+    let palette = ui.texts("Command palette")[0];
+    let restore = ui.texts("Restore").into_iter().find(|p| (p.y - palette.y).abs() < 6.0).unwrap();
+    ui.click(restore);
+    assert_eq!(custom(&ui, Action::Palette), None);
+    assert_eq!(custom(&ui, Action::NewTerminal).as_deref(), Some("Ctrl+Shift+T"));
+    assert_eq!(ui.app.settings.shortcut(Action::Rename), Shortcut::parse("F2"));
+    assert!(ui.texts("belongs to").is_empty());
+}
+
+#[test]
+fn choosing_a_shortcut_refuses_one_in_use_and_escape_only_cancels() {
+    let mut ui = Ui::new();
+    ui.app.trigger(Action::Settings);
+    ui.frame(vec![]);
+    ui.click_text("Shortcuts");
+    ui.click_text("Ctrl+Shift+K");
+    ui.key(Key::N, CTRL_SHIFT);
+    assert!(ui.app.settings.shortcuts.is_empty());
+    assert_eq!(ui.texts("Ctrl+Shift+N belongs to New terminal").len(), 1);
+    ui.key(Key::Escape, Modifiers::NONE);
+    assert!(!ui.app.dialog_open());
+    ui.app.trigger(Action::Settings);
+    ui.click_text("Shortcuts");
+    assert!(ui.texts("belongs to").is_empty(), "the refusal is over");
+    ui.click_text("Ctrl+Shift+K");
+    assert_eq!(ui.texts("Press keys").len(), 1);
+    ui.key(Key::Escape, Modifiers::NONE);
+    assert!(ui.app.dialog_open() && ui.texts("Press keys").is_empty());
+    ui.click_text("Ctrl+Shift+K");
+    ui.key(Key::F6, Modifiers::NONE);
+    assert_eq!(ui.app.settings.shortcuts.get(&Action::Palette).map(String::as_str), Some("F6"));
+    // Its own default is not a customisation.
+    ui.click_text("F6");
+    ui.key(Key::K, CTRL_SHIFT);
+    assert!(ui.app.settings.shortcuts.is_empty());
 }

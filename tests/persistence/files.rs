@@ -3,7 +3,7 @@ use std::time::{Duration, Instant, SystemTime};
 use orbit::geometry::Rect;
 use orbit::model::{Document, Kind, Session, Workspace};
 use orbit::persist::{self, Loaded, Saved, Step, Writer};
-use orbit::settings::{Action, Settings};
+use orbit::settings::{Action, Settings, Shortcut};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -50,6 +50,8 @@ fn version_1_files_open_with_everything_they_hold() {
     assert_eq!(doc.templates[0].sessions[1].startup.as_deref(), Some("npm run dev"));
     assert_eq!(settings.favorites.len(), 2);
     assert_eq!(settings.shortcut(Action::Minimap), None);
+    assert_eq!(settings.shortcut(Action::Palette), Shortcut::parse("Ctrl+Shift+P"));
+    assert!(!settings.blocks.load.show_load, "a value that its feature now declares");
 
     // Every field of the old file is still there with the same value; new ones may be added.
     let kept = |old: &str, new: Vec<u8>| {

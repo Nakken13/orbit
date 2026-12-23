@@ -5,7 +5,7 @@ use eframe::egui::{self, Event, ImeEvent, Key, Modifiers};
 use super::App;
 use super::status::Kind;
 use crate::geometry::Detail;
-use crate::settings::Action;
+use crate::settings::{Action, Owner};
 use crate::terminal::input::{Peer, encode_key};
 
 impl App {
@@ -22,6 +22,21 @@ impl App {
         free.then(|| id.clone())
     }
 
+    /// Decides the shortcuts that may act, given the terminal that receives the keys.
+    fn keyboard_owner(&self, ctx: &egui::Context, target: Option<&String>) -> Owner {
+        // The user may be typing ahead of the camera, or into a terminal that has just ended.
+        let expects_text = self.active.as_ref().is_some_and(|id| {
+            self.flight.is_some() || self.live.get(id).is_some_and(|l| l.detail == Some(Detail::Interactive))
+        });
+        if target.is_some() || self.dialog.is_some() || ctx.text_edit_focused() {
+            Owner::Typing
+        } else if expects_text || egui::Popup::is_any_open(ctx) {
+            Owner::Window
+        } else {
+            Owner::Canvas
+        }
+    }
+
     pub(super) fn route_keyboard(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
         let has_keys = input
             .events
@@ -31,12 +46,12 @@ impl App {
             return;
         }
         let target = self.keyboard_target(ctx);
-        let editing = ctx.text_edit_focused() || self.dialog.is_some();
+        let owner = self.keyboard_owner(ctx, target.as_ref());
         let mut swallow_text = false;
         let mut kept = Vec::with_capacity(input.events.len());
         for e in std::mem::take(&mut input.events) {
             if let Event::Key { key, pressed: true, modifiers, repeat, .. } = &e {
-                let action = self.settings.action_for(*key, *modifiers, target.is_some() || editing);
+                let action = self.settings.action_for(*key, *modifiers, owner);
                 if let Some(a) = action.filter(|_| self.dialog.is_none()) {
                     if !repeat || matches!(a, Action::ZoomIn | Action::ZoomOut | Action::Paste) {
                         self.actions.push(a);

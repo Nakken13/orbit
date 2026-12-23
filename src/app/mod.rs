@@ -2,7 +2,7 @@
 
 mod camera;
 mod canvas;
-mod chrome;
+pub(crate) mod chrome;
 mod clipboard;
 mod dialogs;
 mod edit;
@@ -412,6 +412,7 @@ impl App {
             Action::Group => self.group_selection(),
             Action::Arrange => self.arrange(geo::Arrange::Balanced),
             Action::Duplicate => self.duplicate(&self.selection.clone()),
+            Action::Rename => self.rename_selected(),
             Action::CloseTerminal => self.request_close(self.selection.clone()),
             Action::Copy => self.copy(),
             Action::Paste => self.paste(),

@@ -1,6 +1,6 @@
 //! Settings.
 
-use eframe::egui::{self, Align, Context, Id, Key, Layout, RichText, ScrollArea, Sense, Ui, vec2};
+use eframe::egui::{self, Align, Event, Id, Key, Layout, RichText, ScrollArea, Sense, Ui, vec2};
 
 use super::{Outcome, actions, field, input, modal, title};
 use crate::app::status::Kind as StatusKind;
@@ -8,7 +8,7 @@ use crate::app::widgets::{hint, primary};
 use crate::app::{App, CliState};
 use crate::icons;
 use crate::model::Kind;
-use crate::settings::{Action, Settings, Shortcut};
+use crate::settings::{Action, Context, Shortcut};
 use crate::theme;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -20,8 +20,33 @@ pub enum Tab {
     Diagnostics,
 }
 
+type Block = fn(&mut App, &mut Ui);
+
+/// What each tab shows, from top to bottom. A feature adds one line; its function is in its module.
+const BLOCKS: &[(Tab, Block)] = &[
+    (Tab::General, App::canvas_block),
+    (Tab::General, App::load_block),
+    (Tab::General, App::general_block),
+    (Tab::Terminal, App::terminal_tab),
+    (Tab::Attention, App::attention_tab),
+    (Tab::Shortcuts, App::shortcuts_tab),
+    (Tab::Diagnostics, App::diagnostics_tab),
+];
+
+/// Where the user is in changing a shortcut.
+#[derive(Clone, Copy)]
+enum Choice {
+    /// The next key pressed is for this action.
+    Press(Action),
+    /// The combination pressed for the first action belongs to the second.
+    Refused(Action, Shortcut, Action),
+}
+
+/// Where the current [`Choice`] is kept while Settings is open.
+const CHOICE: &str = "shortcut-choice";
+
 impl App {
-    pub(super) fn settings_dialog(&mut self, ctx: &Context, tab: &mut Tab) -> Outcome {
+    pub(super) fn settings_dialog(&mut self, ctx: &egui::Context, tab: &mut Tab) -> Outcome {
         let before = self.settings.clone();
         let (done, dismissed) = modal(ctx, 560.0, |ui| {
             title(ui, "Settings");
@@ -40,12 +65,8 @@ impl App {
             ScrollArea::vertical().max_height(400.0).min_scrolled_height(300.0).show(ui, |ui| {
                 ui.set_min_height(300.0);
                 ui.set_width(ui.available_width());
-                match tab {
-                    Tab::General => self.general_tab(ui),
-                    Tab::Terminal => self.terminal_tab(ui),
-                    Tab::Attention => self.attention_tab(ui),
-                    Tab::Shortcuts => self.shortcuts_tab(ui),
-                    Tab::Diagnostics => self.diagnostics_tab(ui),
+                for (_, block) in BLOCKS.iter().filter(|(t, _)| t == tab) {
+                    block(self, ui);
                 }
             });
             let mut done = false;
@@ -63,18 +84,22 @@ impl App {
         }
         if done || dismissed {
             self.diagnostics = None;
+            ctx.data_mut(|d| d.remove::<Choice>(Id::unique(CHOICE)));
             return Outcome::Close;
         }
         Outcome::Keep
     }
 
-    fn general_tab(&mut self, ui: &mut Ui) {
+    fn canvas_block(&mut self, ui: &mut Ui) {
         let s = &mut self.settings;
         ui.checkbox(&mut s.reduced_motion, "Reduce motion");
         ui.checkbox(&mut s.snapping, "Snap to neighbours while moving (hold Alt to override)");
         ui.checkbox(&mut s.show_grid, "Show the dot grid");
         ui.checkbox(&mut s.show_minimap, "Show the minimap");
-        ui.checkbox(&mut s.show_load, "Show CPU, memory and GPU load");
+    }
+
+    fn general_block(&mut self, ui: &mut Ui) {
+        let s = &mut self.settings;
         ui.checkbox(&mut s.reopen_sessions, "Start every terminal when Orbit opens");
         if s.reopen_sessions {
             hint(ui, "Each Claude session is a separate process. Many at once can slow this computer.");
@@ -183,64 +208,98 @@ impl App {
 
     fn shortcuts_tab(&mut self, ui: &mut Ui) {
         hint(ui, "Click a shortcut, then press the new combination. Backspace removes it, Escape cancels.");
-        let editing = Id::unique("shortcut-edit");
-        let current: Option<Action> = ui.data(|d| d.get_temp(editing));
-        if let Some(a) = current {
-            let pressed = ui.input(|i| {
-                i.events.iter().find_map(|e| match e {
-                    egui::Event::Key { key, pressed: true, modifiers, .. } => Some((*key, *modifiers)),
-                    _ => None,
-                })
-            });
-            if let Some((key, m)) = pressed {
-                let shortcut =
-                    Shortcut { modifiers: egui::Modifiers { command: false, mac_cmd: false, ..m }, key };
-                match key {
-                    Key::Escape => {}
-                    Key::Backspace => {
-                        self.settings.shortcuts.insert(a, String::new());
-                    }
-                    _ => {
-                        let stored = shortcut.stored();
-                        let taken = Action::ALL
-                            .iter()
-                            .find(|o| **o != a && self.settings.shortcut(**o) == Some(shortcut));
-                        if let Some(o) = taken {
-                            let words = format!("{shortcut} already belongs to {}", o.label());
-                            self.error(words);
-                        } else {
-                            self.settings.shortcuts.insert(a, stored);
-                        }
-                    }
-                }
-                ui.data_mut(|d| d.remove::<Action>(editing));
-            }
+        let state = Id::unique(CHOICE);
+        let mut choice: Option<Choice> = ui.data(|d| d.get_temp(state));
+        if let Some(Choice::Press(a)) = choice
+            && let Some((key, m)) = take_key(ui)
+        {
+            choice = self.choose_shortcut(a, key, m);
         }
-        for a in Action::ALL {
+        for a in Action::ALL.iter().copied() {
+            let shortcut = self.settings.shortcut(a);
+            let default = Shortcut::parse(a.default_shortcut());
             ui.horizontal(|ui| {
-                ui.allocate_ui_with_layout(vec2(280.0, 26.0), Layout::left_to_right(Align::Center), |ui| {
-                    ui.set_min_width(280.0);
+                ui.allocate_ui_with_layout(vec2(210.0, 26.0), Layout::left_to_right(Align::Center), |ui| {
+                    ui.set_min_width(210.0);
                     ui.label(RichText::new(a.label()).color(theme::TEXT));
                 });
-                let label = if current == Some(*a) {
+                let label = if matches!(choice, Some(Choice::Press(b)) if b == a) {
                     "Press keys".into()
                 } else {
-                    self.settings.shortcut(*a).map_or("None".into(), |s| s.to_string())
+                    shortcut.map_or("None".into(), |s| s.to_string())
                 };
                 if ui.add_sized(vec2(150.0, 26.0), egui::Button::new(label)).clicked() {
-                    ui.data_mut(|d| d.insert_temp(editing, *a));
+                    choice = Some(Choice::Press(a));
                 }
-                let limited = self.settings.shortcut(*a).is_some_and(|s| !s.works_in_terminal());
-                if limited && !matches!(a, Action::Undo | Action::Redo) {
+                if self.settings.shortcuts.contains_key(&a) {
+                    let tip = default.map_or("No shortcut".into(), |s| format!("Back to {s}"));
+                    if ui.button("Restore").on_hover_text(tip).clicked() {
+                        self.settings.shortcuts.remove(&a);
+                        choice = None;
+                    }
+                }
+                let limited = |s: Option<Shortcut>| s.is_some_and(|s| !s.works_in_terminal());
+                if a.context() == Context::Canvas {
+                    ui.label(RichText::new("Canvas only").color(theme::MUTED).size(12.0))
+                        .on_hover_text("Acts when no terminal is active and no text field is in use.");
+                } else if limited(shortcut) && !limited(default) {
                     ui.label(RichText::new("Not while typing").color(theme::WAITING).size(12.0))
-                        .on_hover_text(
-                            "Terminals keep plain Ctrl and Alt combinations. Use Ctrl+Shift or Ctrl+Alt.",
-                        );
+                        .on_hover_text("Terminals keep plain Ctrl and Alt combinations. Use Ctrl+Shift.");
                 }
             });
+            let conflict = match choice {
+                Some(Choice::Refused(b, s, owner)) if b == a => Some((s, owner)),
+                _ => self.settings.wanted(a).zip(self.settings.taken_by(a)),
+            };
+            if let Some((s, owner)) = conflict {
+                let words = format!("{s} belongs to {}", owner.label());
+                ui.label(RichText::new(words).color(theme::WAITING).size(12.0));
+            }
         }
         if ui.button("Restore defaults").clicked() {
-            self.settings.shortcuts = Settings::default().shortcuts;
+            self.settings.shortcuts.clear();
+            choice = None;
         }
+        ui.data_mut(|d| match choice {
+            Some(c) => {
+                d.insert_temp(state, c);
+            }
+            None => d.remove::<Choice>(state),
+        });
     }
+
+    /// Applies the keys pressed for `a`, unless another action has them.
+    fn choose_shortcut(&mut self, a: Action, key: Key, m: egui::Modifiers) -> Option<Choice> {
+        let chosen = Shortcut { modifiers: egui::Modifiers { command: false, mac_cmd: false, ..m }, key };
+        let mut others = Action::ALL.iter().copied().filter(|o| *o != a);
+        match key {
+            Key::Escape => {}
+            Key::Backspace => {
+                self.settings.shortcuts.insert(a, String::new());
+            }
+            _ => {
+                if let Some(o) = others.find(|o| self.settings.shortcut(*o) == Some(chosen)) {
+                    return Some(Choice::Refused(a, chosen, o));
+                }
+                if Shortcut::parse(a.default_shortcut()) == Some(chosen) {
+                    self.settings.shortcuts.remove(&a);
+                } else {
+                    self.settings.shortcuts.insert(a, chosen.stored());
+                }
+            }
+        }
+        None
+    }
+}
+
+/// Takes the key pressed in this frame, so that Escape does not close the dialog as well.
+fn take_key(ui: &Ui) -> Option<(Key, egui::Modifiers)> {
+    ui.input_mut(|i| {
+        let press = |e: &Event| matches!(e, Event::Key { pressed: true, .. });
+        let at = i.events.iter().position(press)?;
+        match i.events.remove(at) {
+            Event::Key { key, modifiers, .. } => Some((key, modifiers)),
+            _ => None,
+        }
+    })
 }

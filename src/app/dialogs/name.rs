@@ -2,7 +2,7 @@
 
 use eframe::egui::{Context, Key};
 
-use super::{Outcome, actions, autofocus, modal, title};
+use super::{Dialog, Outcome, actions, autofocus, modal, title};
 use crate::app::App;
 use crate::app::widgets::{primary, secondary};
 use crate::model::{Template, Workspace};
@@ -16,6 +16,20 @@ pub enum Naming {
 }
 
 impl App {
+    pub(in crate::app) fn rename_selected(&mut self) {
+        let w = self.doc.current();
+        let group = self.selected_group.as_ref().and_then(|id| w.group(id));
+        let session = match self.selection.as_slice() {
+            [id] => w.session(id),
+            _ => None,
+        };
+        self.dialog = match (group, session) {
+            (Some(g), _) => Some(Dialog::name("Rename group", &g.name, Naming::Group(g.id.clone()))),
+            (_, Some(s)) => Some(Dialog::name("Rename terminal", &s.name, Naming::Session(s.id.clone()))),
+            _ => return self.info("Select one terminal or group to rename"),
+        };
+    }
+
     pub(super) fn name_dialog(
         &mut self,
         ctx: &Context,

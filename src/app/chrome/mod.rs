@@ -6,7 +6,7 @@ mod identity;
 mod marks;
 mod menus;
 mod minimap;
-mod monitor;
+pub(crate) mod monitor;
 mod notices;
 mod toolbar;
 
@@ -33,7 +33,7 @@ impl App {
         }
         // The selection toolbar needs the room in a narrow window.
         let crowded = self.view.w < 780.0 && (!self.selection.is_empty() || self.selected_group.is_some());
-        if self.settings.show_load && !crowded {
+        if self.settings.blocks.load.show_load && !crowded {
             self.load_bar(ctx);
         }
         self.toolbar(ctx);

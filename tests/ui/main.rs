@@ -10,6 +10,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use eframe::App as _;
+use eframe::egui::epaint::{ClippedShape, Shape};
 use eframe::egui::{self, Event, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2, pos2, vec2};
 use orbit::app::{App, HEADER, PAD, Start};
 use orbit::geometry::{Camera, Rect, point};
@@ -25,6 +26,7 @@ struct Ui {
     dir: PathBuf,
     clock: Instant,
     modifiers: Modifiers,
+    shapes: Vec<ClippedShape>,
 }
 
 fn fixture() -> String {
@@ -58,7 +60,8 @@ impl Ui {
         let mut app = App::with_dir(&ctx, dir.clone());
         app.test_clipboard = Some(String::new());
         let frame = eframe::Frame::_new_kittest();
-        let mut ui = Self { ctx, app, frame, dir, clock: Instant::now(), modifiers: Modifiers::NONE };
+        let modifiers = Modifiers::NONE;
+        let mut ui = Self { ctx, app, frame, dir, clock: Instant::now(), modifiers, shapes: Vec::new() };
         ui.frame(vec![]);
         ui
     }
@@ -75,6 +78,43 @@ impl Ui {
         let (app, frame) = (&mut self.app, &mut self.frame);
         let mut output = self.ctx.run_ui(input, |ui| app.ui(ui, frame));
         output.textures_delta.clear();
+        self.shapes = output.shapes;
+    }
+
+    /// Middle of each visible text that contains `what`, from top to bottom.
+    fn texts(&self, what: &str) -> Vec<Pos2> {
+        fn visit(s: &Shape, what: &str, found: &mut Vec<Pos2>) {
+            match s {
+                Shape::Vec(v) => v.iter().for_each(|s| visit(s, what, found)),
+                Shape::Text(t) if t.galley.text().contains(what) => {
+                    found.push(s.visual_bounding_rect().center())
+                }
+                _ => {}
+            }
+        }
+        let mut all = Vec::new();
+        for c in &self.shapes {
+            let mut found = Vec::new();
+            visit(&c.shape, what, &mut found);
+            all.extend(found.into_iter().filter(|p| c.clip_rect.contains(*p)));
+        }
+        all.sort_by(|a, b| a.y.total_cmp(&b.y));
+        all
+    }
+
+    fn click_text(&mut self, what: &str) {
+        self.settle();
+        let at = self.texts(what);
+        assert_eq!(at.len(), 1, "{what}");
+        self.click(at[0]);
+        self.settle();
+    }
+
+    /// Lets a dialog find its size and a list finish scrolling.
+    fn settle(&mut self) {
+        for _ in 0..20 {
+            self.frame(vec![]);
+        }
     }
 
     fn until(&mut self, what: &str, mut f: impl FnMut(&App) -> bool) {
@@ -111,6 +151,14 @@ impl Ui {
         self.frame(vec![press(false)]);
         self.modifiers = Modifiers::NONE;
         self.frame(vec![]);
+    }
+
+    /// A key that writes a character, both in one frame as the window system delivers them.
+    fn letter(&mut self, key: Key, text: &str) {
+        let modifiers = Modifiers::NONE;
+        let press = |pressed| Event::Key { key, physical_key: Some(key), pressed, repeat: false, modifiers };
+        self.frame(vec![press(true), Event::Text(text.into())]);
+        self.frame(vec![press(false)]);
     }
 
     fn text(&mut self, t: &str) {
