@@ -1,0 +1,12 @@
+# Decisions
+
+1. **egui/eframe with OpenGL (`glow`)**. An empty wgpu window used 170-190 MB private on every backend
+   and GPU tried here; `glow` used 48-116 MB. The memory target matters more than wgpu.
+2. **`alacritty_terminal` for emulation**. Mature VT handling; Orbit owns rendering and input.
+3. **Hooks, not screen scraping**. States come only from Claude Code lifecycle events.
+4. **Session-scoped `--settings`**. Merges with user hooks and never edits their files.
+5. **Separate bridge executable**. Each hook costs a tiny process start, not a GUI binary.
+6. **Camera and PTY size are independent**. Zoom scales meshes; only frame size changes the grid.
+7. **Restored sessions wait for a click**. Reopening must not start ten agents.
+8. **Git metadata read from files**. Avoids processes and repository-configured programs.
+9. **SECONDARY and MUTED are lighter than in the brief**, for text contrast.

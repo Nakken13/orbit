@@ -1,0 +1,78 @@
+# Orbit
+
+A native Windows workspace for running many terminals, in particular Claude Code sessions, on one
+zoomable canvas. Orbit shows which session needs you and why.
+
+Written in Rust. No browser engine, network listener, telemetry or paid service.
+
+## Build and run
+
+Requires Windows 10 1809 or later, Rust 1.95+ (MSVC) and the Windows SDK.
+
+```
+cargo build --release
+target\release\orbit.exe
+```
+
+`package.ps1` creates `dist\` with `orbit.exe` and `orbit-hook.exe`. Keep the two files together:
+without `orbit-hook.exe`, Claude sessions run but report no state.
+
+## Use
+
+- **New terminal**: `+ New`. Choose Claude Code, PowerShell, Command Prompt or a custom program.
+- **Move around**: wheel or middle-drag pans, `Ctrl`+wheel zooms at the cursor. Over the active
+  terminal, the wheel scrolls its history.
+- **Arrange**: drag a header to move, an edge to resize. Select several terminals to group, align or
+  arrange them. Zooming never resizes a program; only resizing its frame does.
+- **Attention**: the top bar counts sessions by state. `Ctrl+Shift+J` goes to the most urgent one.
+  Acknowledging silences an alert; it does not answer it.
+- **Closing** a running terminal asks first, then lets the program exit before ending it.
+- **Reopening** Orbit restores the layout. Nothing starts until you click Start or Resume, unless
+  you enable starting every terminal in Settings.
+
+### Shortcuts (all configurable in Settings)
+
+| Action | Default |
+|---|---|
+| New terminal | Ctrl+Shift+N |
+| Command palette | Ctrl+Shift+K |
+| Next session needing attention / queue | Ctrl+Shift+J / Ctrl+Shift+U |
+| Search sessions / find in terminal | Ctrl+Shift+F / Ctrl+Shift+H |
+| Return to previous view / fit all | Ctrl+Shift+B / Ctrl+0 |
+| Focus terminal | Ctrl+Shift+Enter |
+| Zoom in / out | Ctrl+Shift+Up / Ctrl+Shift+Down |
+| Group / arrange / duplicate | Ctrl+Shift+G / A / D |
+| Close terminal | Ctrl+Shift+W |
+| Copy / paste | Ctrl+Shift+C / Ctrl+Shift+V |
+| Minimap / settings | Ctrl+Shift+M / Ctrl+Shift+, |
+| Undo / redo layout | Ctrl+Z / Ctrl+Y (go to the program while a terminal is active) |
+
+`Ctrl+C` copies when text is selected and interrupts otherwise.
+
+## Claude Code integration
+
+Orbit starts `claude` with `--settings <file in Orbit's data folder>`. That file adds lifecycle hooks
+for this session only. They merge with your own hooks; your Claude settings files are not touched.
+
+Each hook runs `orbit-hook.exe`, which sends the event name, identifiers and tool name to Orbit over
+a named pipe restricted to your Windows account, with a per-terminal token. Prompts, tool input and
+output stay in the hook process. The bridge never answers a permission, prints nothing, and gives up
+after 0.7 s if Orbit is unavailable. States it deduces rather than receives are marked "inferred".
+
+Versions older than 2.1.200 run as plain terminals, without states.
+
+## Data
+
+`%APPDATA%\Orbit` (or `ORBIT_DATA_DIR`) holds workspaces and settings. Terminal content, typed input
+and environment overrides are not saved. The commands and arguments you configure for a terminal are.
+
+## Tests
+
+```
+cargo test
+cargo run --release --example gallery -- four 1920 1080 1 out.png
+cargo run --release --example bench -- idle 10 8
+```
+
+Tests, benchmarks and screenshots use `orbit-fixture`, never the real Claude Code.
+See ARCHITECTURE.md, DECISIONS.md, PERFORMANCE.md, PROGRESS.md and TASKS.md.
