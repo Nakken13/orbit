@@ -1,0 +1,55 @@
+//! Floating interface around the canvas.
+
+mod attention;
+mod empty;
+mod identity;
+mod marks;
+mod menus;
+mod minimap;
+mod monitor;
+mod notices;
+mod toolbar;
+
+use eframe::egui::{Align2, Area, Context, Id, Order, Vec2};
+
+use super::App;
+use crate::settings::Action;
+
+const EDGE: f32 = 14.0;
+fn floating(id: &str, align: Align2, offset: Vec2) -> Area {
+    Area::new(Id::unique(id)).anchor(align, offset).order(Order::Middle).fade_in(false)
+}
+
+impl App {
+    pub(super) fn draw_chrome(&mut self, ctx: &Context) {
+        let queue = self.queue();
+        self.offscreen_marks(ctx, &queue);
+        self.identity(ctx);
+        self.attention_bar(ctx, &queue);
+        self.top_right(ctx);
+        self.navigation(ctx);
+        if self.settings.show_minimap && !self.doc.current().sessions.is_empty() {
+            self.minimap(ctx);
+        }
+        // The selection toolbar needs the room in a narrow window.
+        let crowded = self.view.w < 780.0 && (!self.selection.is_empty() || self.selected_group.is_some());
+        if self.settings.show_load && !crowded {
+            self.load_bar(ctx);
+        }
+        self.toolbar(ctx);
+        if self.queue_open {
+            self.queue_panel(ctx, &queue);
+        }
+        if self.doc.current().sessions.is_empty() && self.dialog.is_none() {
+            self.empty_state(ctx);
+        }
+        self.notice_bar(ctx);
+    }
+
+    fn tip(&self, a: Action) -> String {
+        match self.settings.shortcut(a) {
+            Some(s) => format!("{} ({s})", a.label()),
+            None => a.label().to_owned(),
+        }
+    }
+}

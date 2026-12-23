@@ -1,0 +1,182 @@
+//! Drives the real application with synthetic window input and real pseudoconsoles, without a
+//! window. Uses its own data directory and clipboard, and never starts Claude Code.
+
+mod canvas;
+mod keyboard;
+mod session;
+mod shell;
+
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use eframe::App as _;
+use eframe::egui::{self, Event, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2, pos2, vec2};
+use orbit::app::{App, HEADER, PAD, Start};
+use orbit::geometry::{Camera, Rect, point};
+use orbit::model::{Kind, Session};
+
+const CTRL: Modifiers = Modifiers { ctrl: true, command: true, ..Modifiers::NONE };
+const CTRL_SHIFT: Modifiers = Modifiers { ctrl: true, command: true, shift: true, ..Modifiers::NONE };
+
+struct Ui {
+    ctx: egui::Context,
+    app: App,
+    frame: eframe::Frame,
+    dir: PathBuf,
+    clock: Instant,
+    modifiers: Modifiers,
+}
+
+fn fixture() -> String {
+    env!("CARGO_BIN_EXE_orbit-fixture").to_owned()
+}
+
+/// Asks Windows for a live process. An ended one can still be opened while a handle to it exists.
+fn fixture_runs(pid: u32) -> bool {
+    let out = std::process::Command::new("tasklist")
+        .args(["/FI", &format!("PID eq {pid}"), "/FI", "IMAGENAME eq orbit-fixture.exe", "/NH"])
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&out.stdout).contains("orbit-fixture")
+}
+
+impl Ui {
+    fn new() -> Self {
+        let dir = std::env::temp_dir().join(format!("orbit-ui-{}", orbit::platform::uuid_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // Reduced motion makes camera changes immediate and the tests deterministic.
+        let settings = serde_json::json!({ "version": 1, "data": {
+            "claude_path": fixture(), "reduced_motion": true, "snapping": false,
+            "notify_actions": false, "notify_finished": false
+        }});
+        std::fs::write(dir.join("settings.json"), settings.to_string()).unwrap();
+        Self::open(dir)
+    }
+
+    fn open(dir: PathBuf) -> Self {
+        let ctx = egui::Context::default();
+        let mut app = App::with_dir(&ctx, dir.clone());
+        app.test_clipboard = Some(String::new());
+        let frame = eframe::Frame::_new_kittest();
+        let mut ui = Self { ctx, app, frame, dir, clock: Instant::now(), modifiers: Modifiers::NONE };
+        ui.frame(vec![]);
+        ui
+    }
+
+    fn frame(&mut self, events: Vec<Event>) {
+        let mut input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 1000.0))),
+            time: Some(self.clock.elapsed().as_secs_f64()),
+            focused: true,
+            events,
+            ..Default::default()
+        };
+        self.app.raw_input_hook(&self.ctx, &mut input);
+        let (app, frame) = (&mut self.app, &mut self.frame);
+        let mut output = self.ctx.run_ui(input, |ui| app.ui(ui, frame));
+        output.textures_delta.clear();
+    }
+
+    fn until(&mut self, what: &str, mut f: impl FnMut(&App) -> bool) {
+        let end = Instant::now() + Duration::from_secs(25);
+        while !f(&self.app) {
+            assert!(Instant::now() < end, "timed out waiting for {what}");
+            self.frame(vec![]);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn add(&mut self, name: &str, args: &[&str], x: f64) -> String {
+        let kind = Kind::Custom { program: fixture(), args: args.iter().map(|a| (*a).to_owned()).collect() };
+        // 40 x 12 cells at the default 8 x 17 cell.
+        let rect = Rect::new(x, 100.0, 40.0 * 8.0 + 2.0 * PAD, 12.0 * 17.0 + 2.0 * PAD + HEADER);
+        let id = self.app.add_session(Session::new(name, kind, None, rect), Start::Fresh);
+        self.app.doc.current_mut().camera = Camera::default();
+        id
+    }
+
+    fn wait(&mut self, id: &str, text: &str) {
+        self.until(text, |a| a.terminal(id).is_some_and(|t| t.screen_text().contains(text)));
+        self.frame(vec![]);
+    }
+
+    fn screen(&self, id: &str) -> String {
+        self.app.terminal(id).unwrap().screen_text()
+    }
+
+    fn key(&mut self, key: Key, modifiers: Modifiers) {
+        self.modifiers = modifiers;
+        let press = |pressed| Event::Key { key, physical_key: Some(key), pressed, repeat: false, modifiers };
+        self.frame(vec![press(true)]);
+        self.frame(vec![press(false)]);
+        self.modifiers = Modifiers::NONE;
+        self.frame(vec![]);
+    }
+
+    fn text(&mut self, t: &str) {
+        self.frame(vec![Event::Text(t.into())]);
+    }
+
+    fn button(&mut self, pos: Pos2, button: PointerButton, pressed: bool) {
+        let modifiers = self.modifiers;
+        self.frame(vec![Event::PointerMoved(pos), Event::PointerButton { pos, button, pressed, modifiers }]);
+    }
+
+    fn click(&mut self, p: Pos2) {
+        // Far enough apart in time never to become a double click.
+        std::thread::sleep(Duration::from_millis(420));
+        self.frame(vec![Event::PointerMoved(p)]);
+        self.button(p, PointerButton::Primary, true);
+        self.button(p, PointerButton::Primary, false);
+    }
+
+    fn drag(&mut self, from: Pos2, to: Pos2, button: PointerButton) {
+        std::thread::sleep(Duration::from_millis(420));
+        self.frame(vec![Event::PointerMoved(from)]);
+        self.button(from, button, true);
+        for i in 1..=6 {
+            self.frame(vec![Event::PointerMoved(from + (to - from) * (i as f32 / 6.0))]);
+        }
+        self.button(to, button, false);
+    }
+
+    fn wheel(&mut self, p: Pos2, lines: f32, modifiers: Modifiers) {
+        self.modifiers = modifiers;
+        self.frame(vec![
+            Event::PointerMoved(p),
+            Event::MouseWheel {
+                unit: MouseWheelUnit::Line,
+                delta: vec2(0.0, lines),
+                modifiers,
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
+            },
+        ]);
+        self.modifiers = Modifiers::NONE;
+        // Text is redrawn sharply once the camera has settled.
+        std::thread::sleep(Duration::from_millis(100));
+        self.frame(vec![]);
+    }
+
+    fn rect(&self, id: &str) -> Rect {
+        self.app.doc.current().session(id).unwrap().rect
+    }
+
+    /// Screen position inside a session, as fractions of its frame.
+    fn at(&self, id: &str, fx: f64, fy: f64) -> Pos2 {
+        let r = self.rect(id);
+        let p = self.app.doc.current().camera.to_screen(point(r.x + r.w * fx, r.y + r.h * fy));
+        pos2(p.x as f32, p.y as f32)
+    }
+
+    fn header(&self, id: &str) -> Pos2 {
+        self.at(id, 0.4, 0.06)
+    }
+}
+
+impl Drop for Ui {
+    fn drop(&mut self) {
+        self.app.on_exit(None);
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}

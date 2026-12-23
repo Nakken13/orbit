@@ -127,7 +127,8 @@ pub fn status_pill(p: &Painter, right: Pos2, s: &Status, now_ms: u64, scale: f32
     let color = s.kind.color();
     let font = theme::ui_font(quantize(12.0 * scale));
     let mut label = s.kind.label().to_owned();
-    if let Some(since) = s.since_ms.filter(|_| s.needs_attention() || s.kind == super::StatusKind::Working) {
+    if let Some(since) = s.since_ms.filter(|_| s.needs_attention() || s.kind == super::status::Kind::Working)
+    {
         label = format!("{label}  {}", elapsed(now_ms.saturating_sub(since)));
     }
     let icon = 13.0 * scale;

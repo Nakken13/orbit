@@ -1,18 +1,24 @@
 //! World-space geometry, camera and arrangement algorithms. World units are logical pixels at
 //! 100 % zoom, in `f64` so far-away terminals do not lose precision.
 
+mod arrange;
+mod detail;
+mod snap;
+
 use serde::{Deserialize, Serialize};
+
+pub use arrange::{Arrange, GAP, arrange, free_slot};
+pub use detail::{Detail, detail};
+pub use snap::{Guide, snap};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Point {
     pub x: f64,
     pub y: f64,
 }
-
 pub const fn point(x: f64, y: f64) -> Point {
     Point { x, y }
 }
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Rect {
     pub x: f64,
@@ -20,7 +26,6 @@ pub struct Rect {
     pub w: f64,
     pub h: f64,
 }
-
 impl Rect {
     pub const fn new(x: f64, y: f64, w: f64, h: f64) -> Self {
         Self { x, y, w, h }
@@ -55,30 +60,25 @@ impl Rect {
             && self.h > 0.0
     }
 }
-
 pub fn bounds(rects: impl IntoIterator<Item = Rect>) -> Option<Rect> {
     rects.into_iter().reduce(|a, b| {
         let (x, y) = (a.x.min(b.x), a.y.min(b.y));
         Rect::new(x, y, a.right().max(b.right()) - x, a.bottom().max(b.bottom()) - y)
     })
 }
-
 pub const MIN_ZOOM: f64 = 0.05;
 pub const MAX_ZOOM: f64 = 3.0;
-
 /// Maps world to screen: `screen = (world - origin) * zoom`, relative to the canvas corner.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Camera {
     pub origin: Point,
     pub zoom: f64,
 }
-
 impl Default for Camera {
     fn default() -> Self {
         Self { origin: point(0.0, 0.0), zoom: 1.0 }
     }
 }
-
 impl Camera {
     pub fn to_screen(&self, p: Point) -> Point {
         point((p.x - self.origin.x) * self.zoom, (p.y - self.origin.y) * self.zoom)
@@ -141,141 +141,6 @@ impl Camera {
     }
 }
 
-/// How much of a terminal is worth drawing at its current on-screen size.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Detail {
-    Overview,
-    Preview,
-    Interactive,
-}
-
-/// Picks the presentation mode. `previous` widens the band around each threshold so small camera
-/// movements cannot make a terminal flicker between modes.
-pub fn detail(zoom: f64, screen_w: f64, screen_h: f64, previous: Option<Detail>) -> Detail {
-    use Detail::*;
-    const BAND: f64 = 0.03;
-    let shift = |mode_above: bool| if mode_above { -BAND } else { BAND };
-    let interactive = 0.75 + previous.map_or(0.0, |p| shift(p == Interactive));
-    let preview = 0.35 + previous.map_or(0.0, |p| shift(p != Overview));
-    if zoom >= interactive {
-        Interactive
-    } else if zoom >= preview && screen_w >= 170.0 && screen_h >= 80.0 {
-        Preview
-    } else {
-        Overview
-    }
-}
-
-pub const GAP: f64 = 24.0;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Arrange {
-    Grid,
-    Horizontal,
-    Vertical,
-    /// Chooses the column count that best matches the window's aspect ratio.
-    Balanced,
-}
-
-/// New positions for `rects`, keeping their order, sizes and overall top-left corner.
-pub fn arrange(rects: &[Rect], how: Arrange, aspect: f64) -> Vec<Rect> {
-    let Some(area) = bounds(rects.iter().copied()) else { return Vec::new() };
-    let n = rects.len();
-    let w = rects.iter().map(|r| r.w).fold(0.0, f64::max);
-    let h = rects.iter().map(|r| r.h).fold(0.0, f64::max);
-    let cols = match how {
-        Arrange::Horizontal => n,
-        Arrange::Vertical => 1,
-        Arrange::Grid => (n as f64).sqrt().ceil() as usize,
-        Arrange::Balanced => {
-            let score = |c: usize| {
-                let rows = n.div_ceil(c);
-                let shape = (c as f64 * (w + GAP) - GAP) / (rows as f64 * (h + GAP) - GAP);
-                (shape / aspect).ln().abs() + 0.05 * (c * rows - n) as f64
-            };
-            (1..=n).min_by(|&a, &b| score(a).total_cmp(&score(b))).unwrap_or(1)
-        }
-    };
-    rects
-        .iter()
-        .enumerate()
-        .map(|(i, r)| {
-            let (c, row) = (i % cols, i / cols);
-            Rect::new(area.x + c as f64 * (w + GAP), area.y + row as f64 * (h + GAP), r.w, r.h)
-        })
-        .collect()
-}
-
-/// First free slot for a new terminal, near `near`.
-pub fn free_slot(size: (f64, f64), near: Point, taken: &[Rect]) -> Rect {
-    let base = Rect::new(near.x - size.0 / 2.0, near.y - size.1 / 2.0, size.0, size.1);
-    let free = |r: &Rect| !taken.iter().any(|t| t.expanded(GAP / 2.0).intersects(r));
-    if free(&base) {
-        return base;
-    }
-    // Slots flush with existing terminals keep the canvas tidy.
-    taken
-        .iter()
-        .flat_map(|t| {
-            [
-                Rect::new(t.right() + GAP, t.y, size.0, size.1),
-                Rect::new(t.x, t.bottom() + GAP, size.0, size.1),
-                Rect::new(t.x - GAP - size.0, t.y, size.0, size.1),
-                Rect::new(t.x, t.y - GAP - size.1, size.0, size.1),
-            ]
-        })
-        .filter(free)
-        .min_by(|a, b| {
-            let d = |r: &Rect| (r.center().x - near.x).hypot((r.center().y - near.y) * 1.3);
-            d(a).total_cmp(&d(b))
-        })
-        .unwrap_or(base)
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Guide {
-    Vertical(f64),
-    Horizontal(f64),
-}
-
-/// Offset that aligns `moving` with neighbours (edges, centres or the standard gap), if any is
-/// within `tolerance` world units.
-pub fn snap(moving: Rect, others: &[Rect], tolerance: f64) -> (f64, f64, Vec<Guide>) {
-    let mut best_x: Option<(f64, f64)> = None;
-    let mut best_y: Option<(f64, f64)> = None;
-    let consider = |best: &mut Option<(f64, f64)>, delta: f64, line: f64| {
-        if delta.abs() <= tolerance && best.is_none_or(|(d, _)| delta.abs() < d.abs()) {
-            *best = Some((delta, line));
-        }
-    };
-    for o in others {
-        for (from, to) in [
-            (moving.x, o.x),
-            (moving.right(), o.right()),
-            (moving.center().x, o.center().x),
-            (moving.x, o.right() + GAP),
-            (moving.right(), o.x - GAP),
-        ] {
-            consider(&mut best_x, to - from, to);
-        }
-        for (from, to) in [
-            (moving.y, o.y),
-            (moving.bottom(), o.bottom()),
-            (moving.center().y, o.center().y),
-            (moving.y, o.bottom() + GAP),
-            (moving.bottom(), o.y - GAP),
-        ] {
-            consider(&mut best_y, to - from, to);
-        }
-    }
-    let guides = best_x
-        .map(|(_, l)| Guide::Vertical(l))
-        .into_iter()
-        .chain(best_y.map(|(_, l)| Guide::Horizontal(l)))
-        .collect();
-    (best_x.map_or(0.0, |b| b.0), best_y.map_or(0.0, |b| b.0), guides)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -333,54 +198,5 @@ mod tests {
         let view = Rect::new(20.0, 60.0, 1200.0, 700.0);
         let s = Camera::fitting(target, view, 1.0).rect_to_screen(target);
         assert!(s.x >= 19.9 && s.right() <= 1220.1 && s.y >= 59.9 && s.bottom() <= 760.1);
-    }
-
-    #[test]
-    fn detail_has_hysteresis() {
-        use Detail::*;
-        let d = |z, p| detail(z, 900.0 * z, 500.0 * z, p);
-        assert_eq!(d(0.1, None), Overview);
-        assert_eq!(d(0.5, None), Preview);
-        assert_eq!(d(1.0, None), Interactive);
-        assert_eq!(d(0.74, Some(Interactive)), Interactive);
-        assert_eq!(d(0.76, Some(Preview)), Preview);
-        assert_eq!(d(0.34, Some(Preview)), Preview);
-        assert_eq!(d(0.36, Some(Overview)), Overview);
-        assert_eq!(detail(0.6, 120.0, 60.0, None), Overview, "too small to preview");
-    }
-
-    #[test]
-    fn arrangements_never_overlap_or_resize() {
-        let rects: Vec<Rect> = (0..11)
-            .map(|i| Rect::new(f64::from(i) * 3.0, 0.0, 700.0 + f64::from(i % 3) * 90.0, 420.0))
-            .collect();
-        for how in [Arrange::Grid, Arrange::Horizontal, Arrange::Vertical, Arrange::Balanced] {
-            let out = arrange(&rects, how, 16.0 / 9.0);
-            assert_eq!(out.len(), rects.len());
-            for (i, a) in out.iter().enumerate() {
-                assert_eq!((a.w, a.h), (rects[i].w, rects[i].h));
-                assert!(out[i + 1..].iter().all(|b| !a.intersects(b)), "{how:?}");
-            }
-        }
-        assert!(arrange(&[], Arrange::Grid, 1.0).is_empty());
-    }
-
-    #[test]
-    fn new_terminals_land_in_free_space() {
-        let mut taken = Vec::new();
-        for _ in 0..20 {
-            let r = free_slot((760.0, 460.0), point(0.0, 0.0), &taken);
-            assert!(taken.iter().all(|t: &Rect| !t.intersects(&r)));
-            taken.push(r);
-        }
-    }
-
-    #[test]
-    fn snapping_aligns_edges_and_gaps() {
-        let other = Rect::new(0.0, 0.0, 100.0, 100.0);
-        let (dx, dy, guides) = snap(Rect::new(121.0, 3.0, 100.0, 100.0), &[other], 6.0);
-        assert_eq!((dx, dy), (3.0, -3.0));
-        assert_eq!(guides.len(), 2);
-        assert_eq!(snap(Rect::new(300.0, 300.0, 50.0, 50.0), &[other], 6.0).2, []);
     }
 }
