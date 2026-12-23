@@ -1,0 +1,153 @@
+//! Keyboard ownership. Exactly one terminal, or the interface, receives each key.
+
+use eframe::egui::{self, Event, ImeEvent, Key, Modifiers};
+
+use super::App;
+use super::status::Kind;
+use crate::geometry::Detail;
+use crate::settings::Action;
+use crate::terminal::input::{Peer, encode_key};
+
+impl App {
+    /// The terminal that owns the keyboard: active, readable, running and not covered by a dialog
+    /// or a focused text field.
+    pub(super) fn keyboard_target(&self, ctx: &egui::Context) -> Option<String> {
+        let id = self.active.as_ref()?;
+        let live = self.live.get(id)?;
+        let free = self.dialog.is_none()
+            && !ctx.text_edit_focused()
+            && !egui::Popup::is_any_open(ctx)
+            && live.detail == Some(Detail::Interactive)
+            && live.running();
+        free.then(|| id.clone())
+    }
+
+    pub(super) fn route_keyboard(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
+        let has_keys = input
+            .events
+            .iter()
+            .any(|e| matches!(e, Event::Key { .. } | Event::Text(_) | Event::Ime(_) | Event::Paste(_)));
+        if !has_keys {
+            return;
+        }
+        let target = self.keyboard_target(ctx);
+        let editing = ctx.text_edit_focused() || self.dialog.is_some();
+        let mut swallow_text = false;
+        let mut kept = Vec::with_capacity(input.events.len());
+        for e in std::mem::take(&mut input.events) {
+            if let Event::Key { key, pressed: true, modifiers, repeat, .. } = &e {
+                let action = self.settings.action_for(*key, *modifiers, target.is_some() || editing);
+                if let Some(a) = action.filter(|_| self.dialog.is_none()) {
+                    if !repeat || matches!(a, Action::ZoomIn | Action::ZoomOut | Action::Paste) {
+                        self.actions.push(a);
+                    }
+                    swallow_text = true;
+                    continue;
+                }
+            }
+            match (&target, e) {
+                (Some(id), e) => {
+                    if let Some(e) = self.terminal_event(id, e, &mut swallow_text) {
+                        kept.push(e);
+                    }
+                }
+                (None, Event::Key { key, pressed: true, modifiers, .. })
+                    if modifiers.ctrl && !modifiers.alt && !modifiers.shift && clipboard_key(key) =>
+                {
+                    // The integration leaves these to us because Ctrl+C belongs to terminals.
+                    match key {
+                        Key::C => kept.push(Event::Copy),
+                        Key::X => kept.push(Event::Cut),
+                        _ => kept.extend(self.clipboard_text().map(Event::Paste)),
+                    }
+                }
+                (None, e) => kept.push(e),
+            }
+        }
+        input.events = kept;
+    }
+
+    /// Consumes an event for terminal `id`, or hands it back when it is not keyboard input.
+    fn terminal_event(&mut self, id: &str, e: Event, swallow_text: &mut bool) -> Option<Event> {
+        match e {
+            Event::Key { key, pressed: true, modifiers, .. } => {
+                *swallow_text = false;
+                if modifiers == Modifiers::NONE && key == Key::Escape {
+                    // Escape first dismisses Orbit's own transient surfaces.
+                    if self.find.take().is_some() || std::mem::take(&mut self.queue_open) {
+                        return None;
+                    }
+                }
+                if modifiers.ctrl && !modifiers.alt && !modifiers.shift {
+                    let selected = key == Key::C
+                        && self.terminal(id).is_some_and(|t| t.selected_text().is_some());
+                    if selected {
+                        self.copy();
+                        if let Some(t) = self.terminal(id) {
+                            t.clear_selection();
+                        }
+                        return None;
+                    }
+                    if key == Key::V && self.clipboard_text().is_some() {
+                        self.paste();
+                        return None;
+                    }
+                }
+                let claude = self.doc.current().session(id).is_some_and(|s| s.kind.is_claude());
+                let peer = if claude { Peer::Claude } else { Peer::Console };
+                let bytes = self.terminal(id).and_then(|t| encode_key(key, modifiers, t.mode(), peer));
+                if let Some(b) = bytes {
+                    // Alt+letter was sent as an escape sequence; its text must not follow.
+                    *swallow_text = modifiers.alt;
+                    self.send(id, &b);
+                    if claude && answers_prompt(key) {
+                        self.note_answer(id);
+                    }
+                }
+                None
+            }
+            Event::Key { .. } => None,
+            Event::Text(t) | Event::Ime(ImeEvent::Commit(t)) => {
+                if !std::mem::take(swallow_text) {
+                    self.send(id, t.as_bytes());
+                    if t.len() == 1 && t.as_bytes()[0].is_ascii_digit() {
+                        self.note_answer(id);
+                    }
+                }
+                None
+            }
+            Event::Ime(_) => None,
+            Event::Paste(_) => {
+                self.paste();
+                None
+            }
+            e => Some(e),
+        }
+    }
+
+    pub(super) fn send(&mut self, id: &str, bytes: &[u8]) {
+        if self.terminal(id).is_some_and(|t| t.send(bytes).is_err()) {
+            self.error("The terminal is not accepting input");
+        }
+    }
+
+    fn note_answer(&self, id: &str) {
+        let waiting = self
+            .doc
+            .current()
+            .session(id)
+            .is_some_and(|s| matches!(self.status(s).kind, Kind::Permission | Kind::Question));
+        if waiting && let Some(h) = &self.hub {
+            h.user_answered(id);
+        }
+    }
+}
+
+fn clipboard_key(k: Key) -> bool {
+    matches!(k, Key::C | Key::X | Key::V)
+}
+
+/// Keys that close one of Claude's dialogs. Digits arrive as text.
+fn answers_prompt(k: Key) -> bool {
+    matches!(k, Key::Enter | Key::Escape)
+}

@@ -1465,6 +1465,7 @@ dependencies = [
  "eframe",
  "memmap2",
  "parking_lot",
+ "png",
  "rfd",
  "serde",
  "serde_json",

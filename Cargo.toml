@@ -57,6 +57,9 @@ windows-sys = { version = "0.61", features = [
   "Win32_UI_WindowsAndMessaging",
 ] }
 
+[dev-dependencies]
+png = "0.18"
+
 [profile.dev]
 opt-level = 1
 debug = "line-tables-only"

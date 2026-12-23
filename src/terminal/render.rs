@@ -65,17 +65,27 @@ impl Default for Glyphs {
 }
 
 const MAX_CACHED: usize = 6000;
+/// Combining characters drawn per cell; programs can attach any number.
+const MAX_COMBINING: usize = 8;
 
 impl Glyphs {
     /// Drops positions that egui invalidated by growing or clearing its atlas.
     pub fn begin_frame(&mut self, ctx: &Context) {
         let (atlas, fill) = ctx.fonts(|f| (f.font_image_resolution(), f.font_atlas_fill_ratio()));
-        if atlas != self.atlas || fill + 1e-4 < self.fill || self.simple.len() > MAX_CACHED {
+        if atlas != self.atlas || fill + 1e-4 < self.fill {
             self.simple.clear();
             self.clusters.clear();
             self.epoch += 1;
         }
         (self.atlas, self.fill) = (atlas, fill);
+    }
+
+    /// Positions stay valid when forgotten, so this is safe in the middle of a frame.
+    fn make_room(&mut self) {
+        if self.simple.len() + self.clusters.len() >= MAX_CACHED {
+            self.simple.clear();
+            self.clusters.clear();
+        }
     }
 
     /// True when the atlas grew while meshes were built, making this frame's coordinates stale.
@@ -137,16 +147,18 @@ impl Glyphs {
             return *q;
         }
         let q = self.layout(ctx, key.c.encode_utf8(&mut [0; 4]), key).first().copied();
+        self.make_room();
         self.simple.insert(key, q);
         q
     }
 
     fn cluster(&mut self, ctx: &Context, cell: &Cell, extra: &[char], key: Key) -> Vec<Quad> {
-        let text: String = std::iter::once(cell.c).chain(extra.iter().copied()).collect();
+        let text: String = std::iter::once(cell.c).chain(extra.iter().copied().take(MAX_COMBINING)).collect();
         if let Some(q) = self.clusters.get(&(text.clone(), key)) {
             return q.clone();
         }
         let q = self.layout(ctx, &text, key);
+        self.make_room();
         self.clusters.insert((text, key), q.clone());
         q
     }
@@ -531,20 +543,32 @@ fn box_glyph(mesh: &mut Mesh, c: char, r: Rect, fg: Color32, hair: f32, ppp: f32
 pub struct MeshCache {
     key: Option<(u64, u64, Spec)>,
     local: Mesh,
-    placed: Option<(Pos2, Arc<Mesh>)>,
+    placed: Option<(Pos2, f32, Arc<Mesh>)>,
     pub rebuilds: u64,
 }
 
 impl MeshCache {
+    /// While the camera is `moving`, the previous geometry is scaled instead of rasterizing text
+    /// for sizes that are visible for a single frame.
+    #[allow(clippy::too_many_arguments)]
     pub fn get(
         &mut self,
         origin: Pos2,
         generation: u64,
-        spec: Spec,
+        mut spec: Spec,
+        moving: bool,
         glyphs: &mut Glyphs,
         ctx: &Context,
         term: &super::Terminal,
     ) -> Arc<Mesh> {
+        let mut scale = 1.0;
+        if moving && let Some((_, _, old)) = self.key {
+            let ratio = spec.cell.x / old.cell.x;
+            if (0.5..2.0).contains(&ratio) && old.ppp == spec.ppp {
+                scale = ratio;
+                (spec.cell, spec.font) = (old.cell, old.font);
+            }
+        }
         let key = (generation, glyphs.epoch(), spec);
         if self.key != Some(key) {
             self.local = term.with(|t| build(t, &spec, glyphs, ctx));
@@ -552,15 +576,18 @@ impl MeshCache {
             self.placed = None;
             self.rebuilds += 1;
         }
-        if let Some((at, mesh)) = &self.placed
+        if let Some((at, s, mesh)) = &self.placed
             && *at == origin
+            && *s == scale
         {
             return mesh.clone();
         }
         let mut mesh = self.local.clone();
-        mesh.translate(origin.to_vec2());
+        for v in &mut mesh.vertices {
+            v.pos = origin + v.pos.to_vec2() * scale;
+        }
         let mesh = Arc::new(mesh);
-        self.placed = Some((origin, mesh.clone()));
+        self.placed = Some((origin, scale, mesh.clone()));
         mesh
     }
 

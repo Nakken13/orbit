@@ -113,6 +113,12 @@ impl Camera {
         let (c, v) = (target.center(), view.center());
         Self { origin: point(c.x - v.x / zoom, c.y - v.y / zoom), zoom }
     }
+    /// Like [`Self::fitting`] without zoom limits, for maps of the whole workspace.
+    pub fn fitting_free(target: Rect, view: Rect) -> Self {
+        let zoom = (view.w / target.w.max(1.0)).min(view.h / target.h.max(1.0));
+        let (c, v) = (target.center(), view.center());
+        Self { origin: point(c.x - v.x / zoom, c.y - v.y / zoom), zoom }
+    }
     /// Interpolates so that the motion is uniform in perceived scale.
     pub fn lerp(a: Self, b: Self, t: f64, view: Point) -> Self {
         if t >= 1.0 {

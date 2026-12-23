@@ -3,6 +3,7 @@
 #[cfg(not(windows))]
 compile_error!("Orbit currently targets Windows only.");
 
+pub mod app;
 pub mod claude;
 pub mod geometry;
 pub mod git;

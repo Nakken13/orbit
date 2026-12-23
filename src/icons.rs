@@ -38,6 +38,34 @@ pub enum Icon {
     Arrow,
 }
 
+/// The application icon: a ring with a core and a satellite on a dark rounded square.
+pub fn app_icon(size: u32) -> eframe::egui::IconData {
+    let s = size as f32;
+    let cover = |d: f32| (0.5 - d * s).clamp(0.0, 1.0);
+    let mut rgba = Vec::with_capacity((size * size * 4) as usize);
+    for y in 0..size {
+        for x in 0..size {
+            let (u, v) = ((x as f32 + 0.5) / s - 0.5, (y as f32 + 0.5) / s - 0.5);
+            let (qx, qy) = (u.abs() - 0.28, v.abs() - 0.28);
+            let square = qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - 0.2;
+            let ring = (u.hypot(v) - 0.27).abs() - 0.028;
+            let core = u.hypot(v) - 0.095;
+            let moon = (u - 0.19).hypot(v + 0.19) - 0.085;
+            // The satellite cuts a gap into the ring so both stay readable at 16 pixels.
+            let light = cover(ring) * (1.0 - cover(moon - 0.04));
+            let light = light.max(cover(core));
+            let accent = cover(moon);
+            let mix = |bg: f32, fg: f32, hi: f32| {
+                let c = bg + (fg - bg) * light;
+                (c + (hi - c) * accent) as u8
+            };
+            rgba.extend([mix(24.0, 237.0, 234.0), mix(24.0, 237.0, 183.0), mix(27.0, 239.0, 106.0)]);
+            rgba.push((cover(square) * 255.0) as u8);
+        }
+    }
+    eframe::egui::IconData { rgba, width: size, height: size }
+}
+
 /// Draws `icon` centred in `rect`, on a 16-unit design grid.
 pub fn draw(p: &Painter, icon: Icon, rect: Rect, color: Color32) {
     let s = rect.width().min(rect.height()) / 16.0;

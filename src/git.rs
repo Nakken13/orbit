@@ -83,31 +83,73 @@ fn same_volume(target: &Path, root: &Path) -> bool {
     }
 }
 
-/// Repositories whose local configuration could make `git status` run a program.
-fn config_may_execute(info: &RepoInfo) -> bool {
-    let dot = info.worktree.join(".git");
-    let common = if dot.is_dir() {
+/// Git directory and shared directory of a worktree, resolved the way Git does. `None` for any
+/// layout that is not a plain repository or a regular linked worktree.
+fn git_dirs(root: &Path) -> Option<(PathBuf, PathBuf)> {
+    let dot = root.join(".git");
+    let kind = std::fs::symlink_metadata(&dot).ok()?.file_type();
+    let dir = if kind.is_dir() {
         dot
-    } else {
-        match linked_git_dir(&info.worktree).and_then(|d| Some(d.ancestors().nth(2)?.to_owned())) {
-            Some(d) => d,
-            None => return true,
+    } else if kind.is_file() {
+        let text = std::fs::read_to_string(&dot).ok()?;
+        let target = root.join(text.strip_prefix("gitdir:")?.trim());
+        if !same_volume(&target, root) {
+            return None;
         }
+        target
+    } else {
+        return None;
     };
-    ["config", "config.worktree"].iter().any(|name| {
-        let path = common.join(name);
-        path.exists()
-            && std::fs::read_to_string(path).map_or(true, |text| {
-                let text = text.to_ascii_lowercase();
-                ["[filter", "[include", "fsmonitor", "[diff"].iter().any(|k| text.contains(k))
-            })
-    })
+    let pointer = dir.join("commondir");
+    let common = if pointer.exists() {
+        let target = dir.join(std::fs::read_to_string(pointer).ok()?.trim());
+        if !same_volume(&target, root) {
+            return None;
+        }
+        target
+    } else {
+        dir.clone()
+    };
+    Some((dir, common))
 }
 
-fn linked_git_dir(root: &Path) -> Option<PathBuf> {
-    let text = std::fs::read_to_string(root.join(".git")).ok()?;
-    let target = root.join(text.strip_prefix("gitdir:")?.trim());
-    same_volume(&target, root).then_some(target)
+/// Whether the repository's own configuration is readable, complete and free of every section
+/// that can name a program or pull in another file. Anything unexpected counts as unsafe.
+fn config_is_inert(dir: &Path, common: &Path) -> bool {
+    let inert = |path: &Path| {
+        std::fs::read_to_string(path).is_ok_and(|text| {
+            let text = text.to_ascii_lowercase();
+            !["filter", "include", "fsmonitor", "diff", "worktree", "command", "alias", "hookspath"]
+                .iter()
+                .any(|k| text.contains(k))
+        })
+    };
+    inert(&common.join("config")) && !dir.join("config.worktree").exists() && !common.join("config.worktree").exists()
+}
+
+/// Uncommitted changes to tracked files, or `None` when that cannot be determined safely.
+fn is_dirty(root: &Path) -> Option<bool> {
+    let (dir, common) = git_dirs(root)?;
+    if !config_is_inert(&dir, &common) {
+        return None;
+    }
+    let mut git_dir = std::ffi::OsString::from("--git-dir=");
+    git_dir.push(&dir);
+    let mut work_tree = std::ffi::OsString::from("--work-tree=");
+    work_tree.push(root);
+    let out = std::process::Command::new("git")
+        .args(["-c", "core.fsmonitor=false", "-c", "core.hooksPath=NUL"])
+        .args(["-c", "safe.bareRepository=explicit"])
+        .args([git_dir, work_tree])
+        .args(["status", "--porcelain", "-uno", "--ignore-submodules=all"])
+        .current_dir(root)
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(std::process::Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .ok()?;
+    out.status.success().then(|| !out.stdout.is_empty())
 }
 
 fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
@@ -211,10 +253,8 @@ impl GitCache {
             .spawn(move || {
                 for dir in rx {
                     let info = inspect(&dir).map(|mut i| {
-                        if dirty.load(Ordering::Relaxed) && !config_may_execute(&i) {
-                            i.dirty = git(&dir, &["status", "--porcelain", "-uno"])
-                                .ok()
-                                .map(|s| !s.trim().is_empty());
+                        if dirty.load(Ordering::Relaxed) {
+                            i.dirty = is_dirty(&i.worktree);
                         }
                         i
                     });
@@ -270,13 +310,19 @@ mod tests {
         }
         std::fs::remove_file(base.join(".git")).unwrap();
         git(&base, &["init", "-q"]).unwrap();
-        let info = inspect(&base).unwrap();
-        assert!(!config_may_execute(&info));
+        assert_eq!(is_dirty(&base), Some(false));
         let config = base.join(".git/config");
-        let mut text = std::fs::read_to_string(&config).unwrap();
-        text.push_str("[filter \"x\"]\n\tclean = calc.exe\n");
-        std::fs::write(&config, text).unwrap();
-        assert!(config_may_execute(&info));
+        let clean = std::fs::read_to_string(&config).unwrap();
+        for bad in ["[filter \"x\"]\n\tclean = calc.exe\n", "[include]\n\tpath = x\n", "[core]\n\tfsmonitor = calc.exe\n"] {
+            std::fs::write(&config, format!("{clean}{bad}")).unwrap();
+            assert_eq!(is_dirty(&base), None, "{bad}");
+        }
+        // A missing or redirected configuration fails closed.
+        std::fs::remove_file(&config).unwrap();
+        assert_eq!(is_dirty(&base), None);
+        std::fs::write(&config, clean).unwrap();
+        std::fs::write(base.join(".git/commondir"), "elsewhere").unwrap();
+        assert_eq!(is_dirty(&base), None);
         std::fs::remove_dir_all(base).unwrap();
     }
 

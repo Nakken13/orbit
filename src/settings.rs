@@ -74,6 +74,21 @@ impl Shortcut {
                 == (self.modifiers.ctrl, self.modifiers.shift, self.modifiers.alt)
     }
 
+    /// Form written to the settings file, accepted by [`Self::parse`].
+    pub fn stored(&self) -> String {
+        let mut s = String::new();
+        for (on, name) in [
+            (self.modifiers.ctrl, "Ctrl+"),
+            (self.modifiers.alt, "Alt+"),
+            (self.modifiers.shift, "Shift+"),
+        ] {
+            if on {
+                s.push_str(name);
+            }
+        }
+        s + self.key.name()
+    }
+
     /// Whether the shortcut may act while a terminal owns the keyboard. Combinations that shells
     /// and Claude Code use (plain keys, Ctrl+letter, Alt+letter) always go to the terminal.
     pub fn works_in_terminal(&self) -> bool {
@@ -192,6 +207,7 @@ mod tests {
         for a in Action::ALL {
             let k = s.shortcut(*a).unwrap_or_else(|| panic!("{a:?}"));
             assert!(!seen.contains(&k), "{a:?} duplicates {k}");
+            assert_eq!(Shortcut::parse(&k.stored()), Some(k));
             seen.push(k);
         }
     }

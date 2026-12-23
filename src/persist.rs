@@ -52,8 +52,12 @@ pub enum Loaded<T> {
     TooNew(u32),
 }
 
+pub fn encode<T: Serialize>(version: u32, data: &T) -> io::Result<Vec<u8>> {
+    Ok(serde_json::to_vec_pretty(&Envelope { version, data })?)
+}
+
 pub fn save<T: Serialize>(path: &Path, version: u32, data: &T) -> io::Result<()> {
-    write_atomic(path, &serde_json::to_vec_pretty(&Envelope { version, data })?)
+    write_atomic(path, &encode(version, data)?)
 }
 
 /// Loads a document, upgrading older versions step by step with `migrate(from, value)`.

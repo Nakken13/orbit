@@ -20,6 +20,13 @@ fn main() {
         GetConsoleMode(out, &mut mode);
         SetConsoleMode(out, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING | DISABLE_NEWLINE_AUTO_RETURN);
     }
+    if args.iter().any(|a| a == "--version") {
+        println!("2.1.356 (fixture)");
+        return;
+    }
+    if args.iter().any(|a| a == "--session-id" || a == "--resume") {
+        return fake_claude(&args);
+    }
     let mut out = std::io::stdout().lock();
     match arg(0) {
         // Prints known sequences, then waits for one line.
@@ -143,6 +150,49 @@ fn main() {
             std::process::exit(2);
         }
     }
+}
+
+/// Stands in for the Claude CLI: shows a scripted screen and runs the hooks from `--settings` the
+/// way the real program does, so the whole attention pipeline is exercised without any model.
+/// `ORBIT_FIXTURE_SCENE` names the screen.
+fn fake_claude(args: &[String]) {
+    let value = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1));
+    let name = std::env::var("ORBIT_FIXTURE_SCENE").unwrap_or_default();
+    let session = value("--session-id").or(value("--resume")).cloned().unwrap_or_default();
+    let mut out = std::io::stdout().lock();
+    write!(out, "{}", scene(&name)).unwrap();
+    out.flush().unwrap();
+    let settings: serde_json::Value = value("--settings")
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default();
+    let fire = |event: &str, extra: serde_json::Value| {
+        let mut payload = serde_json::json!({ "session_id": session, "hook_event_name": event });
+        if let (Some(p), Some(e)) = (payload.as_object_mut(), extra.as_object()) {
+            p.extend(e.clone());
+        }
+        let Some(command) = settings["hooks"][event][0]["hooks"][0]["command"].as_str() else { return };
+        let child = std::process::Command::new(command).stdin(std::process::Stdio::piped()).spawn();
+        if let Ok(mut c) = child {
+            let _ = c.stdin.take().map(|mut i| i.write_all(payload.to_string().as_bytes()));
+            let _ = c.wait();
+        }
+    };
+    let none = || serde_json::json!({});
+    fire("SessionStart", serde_json::json!({ "source": "startup" }));
+    if name != "ready" {
+        fire("UserPromptSubmit", none());
+    }
+    match name.as_str() {
+        "permission" => fire("PermissionRequest", serde_json::json!({ "tool_name": "Bash" })),
+        "question" => fire("PreToolUse", serde_json::json!({ "tool_name": "AskUserQuestion", "tool_use_id": "q1" })),
+        "done" => fire("Stop", none()),
+        "limit" => fire("StopFailure", serde_json::json!({ "error": "rate_limit" })),
+        "error" => fire("StopFailure", serde_json::json!({ "error": "authentication_failed" })),
+        _ => {}
+    }
+    drop(out);
+    std::thread::sleep(Duration::from_secs(36_000));
 }
 
 fn wait_line() {
