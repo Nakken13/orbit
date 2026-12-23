@@ -9,6 +9,7 @@ pub mod geometry;
 pub mod git;
 pub mod icons;
 pub mod model;
+pub mod objects;
 pub mod persist;
 pub mod platform;
 pub mod pty;

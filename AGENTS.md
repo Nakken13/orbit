@@ -16,6 +16,7 @@ src/claude/     hooks, named pipe, session state machine
 src/platform/   Windows: load, processes, notifications, shell
 src/git.rs      repository metadata, trust check, worktrees
 src/model.rs    workspaces, groups, templates, layout history
+src/objects/    canvas objects beside terminals: saved data
 src/persist.rs  versioned JSON, atomic replacement
 src/bin/        orbit-hook (bridge), orbit-fixture (fake sessions)
 examples/       gallery (screenshots), bench, probes

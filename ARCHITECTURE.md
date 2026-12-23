@@ -6,7 +6,8 @@
 | `src/terminal/` | Emulation (`alacritty_terminal`), input encoding, palette, glyph meshes and their cache |
 | `src/claude/` | CLI discovery, session hook settings, pipe server, agent state machine |
 | `src/bin/orbit-hook.rs` | Hook bridge started by Claude Code |
-| `src/model.rs` | Workspaces, sessions, groups, templates, layout undo history |
+| `src/model.rs` | Workspaces, sessions, groups, templates, pile order, undo history |
+| `src/objects/` | Canvas objects beside terminals: saved data, one file per kind of content |
 | `src/persist.rs` | Versioned JSON, atomic replacement, upgrades, backups |
 | `src/git.rs` | Repository metadata read from files; Git runs only for the opt-in dirty check and worktree creation |
 | `src/geometry/` | World rectangles and camera (`mod`), level of `detail`, `arrange`, `snap` |
@@ -49,6 +50,16 @@ Opening moves a file only in one case: damaged without any backup, it is renamed
 With a good backup it stays in place until the user chooses to restore or start empty; a declined backup is
 copied to `*.kept-<time>.json`. With a backup that cannot be read at that moment, the file counts as
 unreadable. While a file is not saved, a notice says so until dismissed.
+
+Version 2 adds `objects` to workspaces and templates. An object whose kind, or form of a known kind, this
+build cannot read keeps its content as the exact JSON text (`Content::Unknown`): it can be moved, grouped,
+deleted and undone, and is saved unchanged. This covers `content` only: a field that a later build adds to
+the object itself, or to a kind that still reads, is dropped when an earlier one saves. A text holds at most
+64 KB; a longer one in the file is kept as unknown content.
+
+Objects and sessions share one pile through `order`. A session without `order` was just added and lies on
+top. The undo history holds, for objects, only what each edit changed, including the whole object when it was
+created or deleted; an ended terminal never comes back.
 
 Rule for 2.0: one version bump, from 1 to 2, made by the object model. Every later 2.0 field is additive
 with `#[serde(default)]` and changes neither the version nor an existing field. That does not cover a new
