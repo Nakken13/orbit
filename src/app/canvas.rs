@@ -1287,7 +1287,9 @@ impl App {
         );
         let resume = s.kind.is_claude() && s.conversation.is_some();
         let buttons: &[&str] = if resume { &["Resume conversation", "Start new"] } else { &["Restart"] };
-        self.button_row(ui, s, pos2(bar.right() - bar.width() * 0.28, bar.center().y), buttons);
+        let gaps = 8.0 * (buttons.len() - 1) as f32;
+        let row = buttons.iter().map(|l| measure(p, l, theme::ui_font(13.0)) + 26.0).sum::<f32>() + gaps;
+        self.button_row(ui, s, pos2(bar.right() - 10.0 - row / 2.0, bar.center().y), buttons);
     }
 
     /// Centred row of text buttons inside a frame.

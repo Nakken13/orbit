@@ -209,7 +209,15 @@ impl eframe::App for Gallery {
                         self.app.status(s).kind == want
                     })
                     .count();
-                let ready = settled >= expected && waited > Duration::from_millis(1500);
+                let ended = self.scene != "exited"
+                    || self
+                        .app
+                        .doc
+                        .current()
+                        .sessions
+                        .iter()
+                        .all(|s| self.app.status(s).kind == orbit::app::status::Kind::Exited);
+                let ready = settled >= expected && ended && waited > Duration::from_millis(1500);
                 if waited > Duration::from_secs(40) {
                     println!(
                         "FAIL {}: only {settled} of {expected} sessions reported their state",

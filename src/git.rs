@@ -79,6 +79,38 @@ fn same_volume(target: &Path, root: &Path) -> bool {
     }
 }
 
+/// Reads a path as Git does: only the line ending is dropped. Values that Git and this reader could
+/// understand differently are refused.
+fn pointer(text: &str) -> Option<&str> {
+    let path = text.trim_end_matches(['\r', '\n']);
+    (!path.is_empty() && path.trim() == path && !path.contains(char::is_control)).then_some(path)
+}
+
+/// Git skips a directory whose `HEAD` is malformed and searches its parents instead.
+fn head_is_valid(git_dir: &Path) -> bool {
+    let regular = std::fs::symlink_metadata(git_dir.join("HEAD")).is_ok_and(|m| m.is_file());
+    let text = std::fs::read_to_string(git_dir.join("HEAD")).unwrap_or_default();
+    let head = text.trim_end_matches(['\r', '\n']);
+    let is_ref = head
+        .strip_prefix("ref: refs/")
+        .is_some_and(|r| !r.is_empty() && !r.contains(|c: char| c.is_control() || c.is_whitespace()));
+    let is_hash = matches!(head.len(), 40 | 64) && head.bytes().all(|b| b.is_ascii_hexdigit());
+    regular && (is_ref || is_hash)
+}
+
+/// Whether Git, looking for a repository from `root`, finds exactly the one read by [`git_dirs`].
+/// `rev-parse` only prints paths; it starts none of the programs a repository can configure.
+fn git_agrees(root: &Path) -> bool {
+    let same = |a: &Path, b: &str| matches!((a.canonicalize(), root.join(b).canonicalize()), (Ok(a), Ok(b)) if a == b);
+    let Some((dir, common)) = git_dirs(root) else { return false };
+    let Ok(out) = git(root, &["rev-parse", "--absolute-git-dir", "--git-common-dir", "--show-toplevel"])
+    else {
+        return false;
+    };
+    let lines: Vec<&str> = out.lines().collect();
+    matches!(lines[..], [d, c, top] if same(&dir, d) && same(&common, c) && same(root, top))
+}
+
 /// Git directory and shared directory of a worktree, resolved the way Git does. `None` for any
 /// layout that is not a plain repository or a regular linked worktree.
 fn git_dirs(root: &Path) -> Option<(PathBuf, PathBuf)> {
@@ -88,7 +120,7 @@ fn git_dirs(root: &Path) -> Option<(PathBuf, PathBuf)> {
         dot
     } else if kind.is_file() {
         let text = std::fs::read_to_string(&dot).ok()?;
-        let target = root.join(text.strip_prefix("gitdir:")?.trim());
+        let target = root.join(pointer(text.strip_prefix("gitdir: ")?)?);
         if !same_volume(&target, root) {
             return None;
         }
@@ -96,9 +128,9 @@ fn git_dirs(root: &Path) -> Option<(PathBuf, PathBuf)> {
     } else {
         return None;
     };
-    let pointer = dir.join("commondir");
-    let common = if pointer.exists() {
-        let target = dir.join(std::fs::read_to_string(pointer).ok()?.trim());
+    let link = dir.join("commondir");
+    let common = if link.exists() {
+        let target = dir.join(pointer(&std::fs::read_to_string(link).ok()?)?);
         if !same_volume(&target, root) {
             return None;
         }
@@ -107,8 +139,7 @@ fn git_dirs(root: &Path) -> Option<(PathBuf, PathBuf)> {
         dir.clone()
     };
     // The same test Git applies. A directory it would reject makes it search the parents instead.
-    let genuine =
-        dir.join("HEAD").is_file() && common.join("objects").is_dir() && common.join("refs").is_dir();
+    let genuine = head_is_valid(&dir) && common.join("objects").is_dir() && common.join("refs").is_dir();
     genuine.then_some((dir, common))
 }
 
@@ -189,7 +220,7 @@ fn section_name(head: &str) -> Option<String> {
 
 /// Uncommitted changes to tracked files, or `None` when that cannot be determined safely.
 fn is_dirty(root: &Path) -> Option<bool> {
-    if !is_inert(root) {
+    if !is_inert(root) || !git_agrees(root) {
         return None;
     }
     git(root, &["status", "--porcelain", "-uno", "--ignore-submodules=all"])
@@ -198,13 +229,18 @@ fn is_dirty(root: &Path) -> Option<bool> {
 }
 
 fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
+    let ceiling = dir.parent().unwrap_or(dir);
+    if ceiling.to_string_lossy().contains(';') {
+        // The list separator would disable the limit on how far up Git searches.
+        return Err("Folders with a semicolon in their path are not supported".into());
+    }
     let out = std::process::Command::new("git")
         .args(["-c", "core.fsmonitor=false", "-c", "core.hooksPath=NUL"])
         .args(["-c", "safe.bareRepository=explicit", "-c", "credential.helper="])
         .args(["-c", "protocol.allow=never"])
         .env("GIT_NO_LAZY_FETCH", "1")
         // Git must use the repository that was checked, never one further up.
-        .env("GIT_CEILING_DIRECTORIES", dir.parent().unwrap_or(dir))
+        .env("GIT_CEILING_DIRECTORIES", ceiling)
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
         .arg("-C")
@@ -307,6 +343,9 @@ pub fn create_worktree(dir: &Path, branch: &str, trusted: bool) -> Result<PathBu
     // Checked here, immediately before Git runs, not when the dialog opened.
     if !trusted && !is_inert(here) {
         return Err("This repository has its own Git settings. Confirm that you trust it first".into());
+    }
+    if !git_agrees(here) {
+        return Err("Git does not recognise this folder as the repository Orbit checked".into());
     }
     git(here, &["worktree", "add", "-b", branch, "--", &path.to_string_lossy()])?;
     Ok(path)
@@ -422,6 +461,19 @@ mod tests {
         assert_eq!(is_dirty(&base.join("inner")), None);
         assert!(git(&base.join("inner"), &["status"]).is_err());
         assert!(create_worktree(&base.join("inner"), "x", false).is_err());
+        // Pointers and heads that Git reads differently from Orbit.
+        std::fs::create_dir_all(base.join("odd")).unwrap();
+        for text in ["gitdir:../.git", "gitdir:  ../.git", "gitdir: ../.git ", "gitdir: ../.git\nx"] {
+            std::fs::write(base.join("odd/.git"), text).unwrap();
+            assert_eq!(is_dirty(&base.join("odd")), None, "{text:?}");
+        }
+        let head = std::fs::read_to_string(base.join(".git/HEAD")).unwrap();
+        for bad in ["", "garbage", "ref: other/x", "ref: refs/heads/a b"] {
+            std::fs::write(base.join(".git/HEAD"), bad).unwrap();
+            assert_eq!(is_dirty(&base), None, "{bad:?}");
+        }
+        std::fs::write(base.join(".git/HEAD"), head).unwrap();
+        assert!(git(Path::new("C:/a;b/c"), &["status"]).is_err());
         // A missing or redirected configuration fails closed.
         std::fs::remove_file(&config).unwrap();
         assert_eq!(is_dirty(&base), None);
