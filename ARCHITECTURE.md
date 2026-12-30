@@ -11,6 +11,7 @@
 | `src/persist.rs` | Versioned JSON, atomic replacement, upgrades, backups |
 | `src/timeline.rs` | History of session events on disk: limits, clearing, pages |
 | `src/prompts.rs` | Prompts: saved data, filling of the variables, Markdown import and export |
+| `src/usage/` | Token counts from Claude Code transcripts: one line (`transcript`), all files (`index`), thread (`mod`) |
 | `src/git.rs` | Repository metadata read from files; Git runs only for the opt-in dirty check and worktree creation |
 | `src/geometry/` | World rectangles and camera (`mod`), level of `detail`, `arrange`, `snap` |
 | `src/settings.rs` | Preferences |
@@ -113,6 +114,37 @@ file has the same text. The path of an imported project is only compared, never 
 another computer.
 
 No window uses it yet: that comes with the prompt library.
+
+### Usage
+
+`usage/` counts the tokens of Claude Code sessions from the transcripts that Claude Code writes. It is off until
+the user turns it on. While it is off no transcript is opened, and turning it off deletes `usage.json`. The
+sources that were compared, and what the figures cannot tell, are in `docs/orbit-2/ARCHITECTURE_PLAN.md`,
+section Token sources.
+
+- **Which sessions**: those that Orbit shows. A session that is not shown any more is forgotten. If the user asks
+  for all sessions, also every other one in the default folder of Claude Code, and in the folders of the sessions
+  shown.
+- **What is kept**, in `usage.json`: sums by day, model and chain for each session, the name of its project folder,
+  the size of its context, and how far each file was read. Identifiers of answers and paths of files are kept as
+  hashes. No text of a message is kept: `transcript.rs` gives out figures and names only, and a model name that
+  does not look like one becomes "unknown model".
+- **The file is only a cache.** The index equals a new count of those sessions: which file counts an answer that is
+  in several does not depend on the order of reading. A test makes 400 random changes and compares every figure.
+  So there is no backup and no upgrade step: a damaged file or another version causes a new count. When a
+  transcript is deleted, its figures go too, at the next `scan`.
+- **Reading**: a file with the same size and time is not opened. Otherwise only the lines after the last whole one
+  are read. A shorter file, or one with other bytes just before that place, is counted again. So are the sessions
+  that share answers with it.
+- **Work**: one thread of the lowest priority reads one file at a time and takes orders in between. `look` reads
+  one session where something happened, after 2 s, so that events that come together cause one reading. Figures
+  are shown once all the files that wait are read, never a part of them. It saves once a minute at most, and at the
+  end. Nothing runs while nothing happens.
+- **Not available** instead of zero, for a session: no transcript, no answer yet, a file that cannot be read, or
+  newest answers in a form that Orbit does not know. Totals say how many sessions and lines are missing from them,
+  and whether everything was read. A percentage of the context needs the window size given by Claude Code.
+
+The window does not start it yet: that comes with the panel that explains the figures and asks for consent.
 
 ## Trust boundaries
 

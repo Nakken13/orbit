@@ -43,6 +43,11 @@ impl Locations {
         Some(Self { project: project.join(".claude"), user, policies: true })
     }
 
+    /// Where Claude Code keeps the transcripts of its sessions, one folder per project.
+    pub fn transcripts(&self) -> PathBuf {
+        self.user.join("projects")
+    }
+
     /// Leaves this computer's policies out, for tests whose result must not depend on them.
     pub fn without_policies(self) -> Self {
         Self { policies: false, ..self }
@@ -241,6 +246,7 @@ mod tests {
     fn the_session_environment_moves_the_user_folder() {
         let env = |v: Option<&str>| BTreeMap::from([("CLAUDE_CONFIG_DIR".into(), v.map(Into::into))]);
         let at = Locations::new(Some(Path::new(r"C:\p")), &env(Some(r"D:\cfg"))).unwrap();
+        assert_eq!(at.transcripts(), PathBuf::from(r"D:\cfg\projects"));
         assert_eq!((at.project, at.user), (r"C:\p\.claude".into(), PathBuf::from(r"D:\cfg")));
         let lower = BTreeMap::from([("claude_config_dir".into(), Some(r"D:\cfg".into()))]);
         assert_eq!(Locations::new(None, &lower).unwrap().user, PathBuf::from(r"D:\cfg"));

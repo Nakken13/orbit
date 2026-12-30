@@ -20,6 +20,7 @@ src/objects/    canvas objects beside terminals: saved data
 src/persist.rs  versioned JSON, atomic replacement
 src/timeline.rs history of events: JSON lines per month, limits, pages
 src/prompts.rs  prompts: saved data, variables, Markdown import and export
+src/usage/      token counts read from Claude Code transcripts, off by default
 src/bin/        orbit-hook (bridge), orbit-fixture (fake sessions)
 examples/       gallery (screenshots), bench, probes
 tests/          hooks, terminal, interface

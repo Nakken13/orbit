@@ -18,3 +18,4 @@ pub mod settings;
 pub mod terminal;
 pub mod theme;
 pub mod timeline;
+pub mod usage;
