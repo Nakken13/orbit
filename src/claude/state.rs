@@ -44,6 +44,8 @@ struct Pending {
     agent: Option<String>,
     /// `None` when only a notification described the request.
     tool: Option<String>,
+    /// The time it was made, in ticks of 100 ns, tells it from the others.
+    id: u64,
     at: u64,
     since_ms: u64,
     /// The user pressed an answering key; hidden unless Claude reports it is still waiting.
@@ -123,6 +125,8 @@ pub enum Change {
 }
 
 pub struct Tracker {
+    /// Newest time given by a sign of the session. `follow_clock` keeps every time below on the same clock.
+    clock: u64,
     base: AgentState,
     base_at: u64,
     base_since_ms: u64,
@@ -145,6 +149,7 @@ pub struct Tracker {
     effort: Option<String>,
     model_at: u64,
     last: Option<Event>,
+    last_at: u64,
     /// Events nobody took yet.
     events: Vec<Event>,
     /// Orbit's clock at the last sign of the session, if there was any.
@@ -160,7 +165,8 @@ const TICKS_MS: u64 = 10_000;
 /// A hook gives up after 0.7 s, so an event is never much older than one that overtook it.
 const LATE: u64 = 2_000 * TICKS_MS;
 
-/// Overtaken by the event of time `than`. When the gap is larger, the clock of Windows was set back.
+/// Overtaken by the event of time `than`. After `follow_clock` only an event without a time is older than
+/// that, and its request is shown rather than hidden.
 fn is_late(at: u64, than: u64) -> bool {
     at < than && than - at < LATE
 }
@@ -176,6 +182,7 @@ impl Tracker {
     /// `expected` is the conversation id Orbit assigned at launch, when it knows one.
     pub fn new(expected: Option<String>, integrated: bool, now_ms: u64) -> Self {
         Self {
+            clock: 0,
             base: if integrated { AgentState::Starting } else { AgentState::Unknown },
             base_at: 0,
             base_since_ms: now_ms,
@@ -199,6 +206,7 @@ impl Tracker {
             effort: None,
             model_at: 0,
             last: None,
+            last_at: 0,
             events: Vec::new(),
             heard_ms: None,
             silent: false,
@@ -207,6 +215,26 @@ impl Tracker {
 
     pub fn session(&self) -> Option<&str> {
         self.session.as_deref()
+    }
+
+    /// Takes the time of a sign of the session, before anything is compared with it. When the clock of
+    /// Windows was set back, all that is known moves behind that sign, because it happened before.
+    fn follow_clock(&mut self, at: u64) {
+        // Late at most, or without a time: the pipe reads that as 0, which no clock shows.
+        if self.clock.saturating_sub(at) <= LATE || at <= LATE {
+            self.clock = self.clock.max(at);
+            return;
+        }
+        self.clock = at;
+        // Leaves room for an event that this one has overtaken.
+        let before = at - LATE;
+        let marks = [&mut self.base_at, &mut self.settled_at, &mut self.model_at, &mut self.last_at];
+        let requests = self.pending.iter_mut().map(|p| &mut p.at);
+        let calls = self.in_flight.iter_mut().map(|f| &mut f.at);
+        let completed = self.completed.iter_mut().map(|c| &mut c.at);
+        for time in marks.into_iter().chain(requests).chain(calls).chain(completed) {
+            *time = before.min(*time);
+        }
     }
 
     fn set_base(&mut self, state: AgentState, at: u64, now_ms: u64, reason: impl Into<String>) {
@@ -226,11 +254,15 @@ impl Tracker {
     }
 
     pub fn apply(&mut self, e: &HookEvent, now_ms: u64) -> Change {
-        if self.is_duplicate(e) || !self.accept_session(e, now_ms) {
+        if self.is_duplicate(e) {
+            return Change::Nothing;
+        }
+        self.follow_clock(e.at);
+        if !self.accept_session(e, now_ms) {
             return Change::Nothing;
         }
         // Nothing that happened before the end of the program matters after it.
-        if self.has_exited() && self.last.as_ref().is_some_and(|l| is_late(e.at, l.at)) {
+        if self.has_exited() && e.at < self.last_at {
             return Change::Nothing;
         }
         let mut before = self.snapshot();
@@ -266,9 +298,8 @@ impl Tracker {
     }
 
     fn tell(&mut self, event: Event) {
-        let at = event.at;
-        let newest = self.last.as_ref().is_none_or(|l| at >= l.at);
-        if newest && !matches!(event.kind, EventKind::ToolStarted(_)) {
+        if event.at >= self.last_at && !matches!(event.kind, EventKind::ToolStarted(_)) {
+            self.last_at = event.at;
             self.last = Some(event.clone());
         }
         self.events.push(event);
@@ -286,9 +317,8 @@ impl Tracker {
         self.tell(Event { kind, confidence, subagent, request: None, session, at: e.at, at_ms });
     }
 
-    /// The time a request was made, in ticks of 100 ns, tells it from the others.
     fn tell_request(&mut self, p: &Pending, kind: EventKind, confidence: Confidence, at: u64, at_ms: u64) {
-        let (subagent, request, session) = (p.agent.is_some(), Some(p.at), self.session.clone());
+        let (subagent, request, session) = (p.agent.is_some(), Some(p.id), self.session.clone());
         self.tell(Event { kind, confidence, subagent, request, session, at, at_ms });
     }
 
@@ -591,7 +621,7 @@ impl Tracker {
         self.last.as_ref().is_some_and(|l| l.kind == EventKind::Exited)
     }
 
-    /// Once, and only for a session that was heard of.
+    /// Once, or again after anything but a tool call came later, and only for a session that was heard of.
     fn tell_exit(&mut self, at: u64, now_ms: u64) {
         if self.heard_ms.is_some() && !self.has_exited() {
             self.tell_session(EventKind::Exited, Confidence::Reported, at, now_ms);
@@ -601,6 +631,7 @@ impl Tracker {
     /// The program ended, with or without a `SessionEnd`. The state stays, because it tells whether
     /// there is a conversation to resume.
     pub fn exited(&mut self, at: u64, now_ms: u64) {
+        self.follow_clock(at);
         self.reset_turn(at);
         self.subagents.clear();
         self.tell_exit(at, now_ms);
@@ -637,6 +668,7 @@ impl Tracker {
             kind,
             agent: e.agent.clone(),
             tool: e.tool.clone(),
+            id: e.at,
             at: e.at,
             since_ms: now,
             answered_at: None,
@@ -691,6 +723,7 @@ impl Tracker {
     /// blocked for its whole duration. The oldest request is therefore hidden as *inferred*
     /// answered; a later `permission_prompt` notification brings it back.
     pub fn user_answered(&mut self, at: u64, now_ms: u64) -> bool {
+        self.follow_clock(at);
         let oldest = self
             .pending
             .iter_mut()
@@ -747,6 +780,7 @@ impl Tracker {
     /// Settings say that no further event will come, so whatever was last reported is worthless.
     /// `at` is 0 for a check made at launch, which any event that did arrive disproves.
     pub fn hooks_off(&mut self, reason: &str, at: u64, now_ms: u64) -> bool {
+        self.follow_clock(at);
         if at < self.base_at || (at == 0 && self.base != AgentState::Starting) {
             return false;
         }
@@ -866,11 +900,13 @@ mod tests {
     struct Sim {
         t: Tracker,
         at: u64,
+        /// How far the clock of Windows was set back. Orbit's own clock never is.
+        back: u64,
     }
 
     impl Sim {
         fn new() -> Self {
-            let mut s = Self { t: Tracker::new(Some("s1".into()), true, 0), at: 1_000_000 };
+            let mut s = Self { t: Tracker::new(Some("s1".into()), true, 0), at: 1_000_000, back: 0 };
             s.ev("SessionStart", |_| {});
             s.ev("UserPromptSubmit", |_| {});
             s
@@ -884,7 +920,7 @@ mod tests {
         }
         fn ev(&mut self, name: &str, f: impl FnOnce(&mut HookEvent)) -> AgentState {
             let e = self.make(name, f);
-            self.t.apply(&e, self.at / TICKS_MS);
+            self.t.apply(&e, self.now());
             self.state()
         }
         fn state(&self) -> AgentState {
@@ -901,7 +937,7 @@ mod tests {
         }
         fn answer(&mut self) {
             self.at += 1000 * TICKS_MS;
-            self.t.user_answered(self.at, self.at / TICKS_MS);
+            self.t.user_answered(self.at, self.now());
         }
     }
 
@@ -1287,7 +1323,20 @@ mod tests {
 
     impl Sim {
         fn now(&self) -> u64 {
-            self.at / TICKS_MS
+            (self.at + self.back) / TICKS_MS
+        }
+        /// One hour into a turn, so that the clock can be set back.
+        fn long_running() -> Self {
+            let mut s = Self::new();
+            s.at += 3_600_000 * TICKS_MS;
+            s
+        }
+        fn set_clock_back(&mut self) {
+            self.set_clock_back_by(600);
+        }
+        fn set_clock_back_by(&mut self, seconds: u64) {
+            self.at -= seconds * 1000 * TICKS_MS;
+            self.back += seconds * 1000 * TICKS_MS;
         }
         /// What is shown, and for how many seconds.
         fn activity(&self) -> Option<(ActivityKind, u64)> {
@@ -1625,6 +1674,236 @@ mod tests {
             s.t.apply(&request, now + 1000);
             assert_eq!(s.events(), std::slice::from_ref(&asked), "after {end}");
         }
+    }
+
+    #[test]
+    fn a_turn_after_the_clock_was_set_back_is_followed() {
+        for end in ["Stop", "Interrupt", "StopFailure", "SessionStart"] {
+            let mut s = Sim::long_running();
+            s.ev(end, |_| {});
+            s.set_clock_back();
+            assert_eq!(s.ev("UserPromptSubmit", |_| {}), Working, "after {end}");
+            s.tool("PreToolUse", "Bash", "1");
+            assert_eq!(s.tool("PermissionRequest", "Bash", ""), AwaitingPermission, "after {end}");
+            assert_eq!(s.tool("PostToolUse", "Bash", "1"), Working, "after {end}");
+            let late = s.make("PermissionRequest", |e| e.tool = Some("Edit".into()));
+            assert_eq!(s.ev("Stop", |_| {}), ResponseFinished, "after {end}");
+            s.t.apply(&late, s.now());
+            assert_eq!(s.state(), ResponseFinished, "late on the new clock, after {end}");
+        }
+    }
+
+    #[test]
+    fn a_request_after_the_exit_and_a_clock_set_back_is_ended_by_the_real_exit() {
+        let mut s = Sim::long_running();
+        s.ev("SessionEnd", |_| {});
+        s.set_clock_back();
+        s.events();
+        s.agent("PermissionRequest", "a", "Bash", "");
+        s.t.exited(s.at + 1, s.now());
+        s.t.exited(s.at + 2, s.now());
+        let asked = EventKind::PermissionRequested(Some("Bash".into()));
+        assert_eq!(s.events(), [(asked, Reported), (EventKind::Exited, Reported)]);
+
+        let mut s = Sim::long_running();
+        s.ev("Stop", |_| {});
+        s.set_clock_back();
+        s.events();
+        s.t.exited(s.at, s.now());
+        s.t.exited(s.at + 1, s.now());
+        assert_eq!(s.events(), [(EventKind::Exited, Reported)], "told once");
+    }
+
+    #[test]
+    fn a_request_open_when_the_clock_is_set_back_still_ends() {
+        let resolved = (EventKind::PermissionResolved(Some("Bash".into())), Reported);
+        for end in ["PostToolUse", "PostToolBatch", "Stop", "Interrupt", "UserPromptSubmit"] {
+            let mut s = Sim::long_running();
+            s.tool("PreToolUse", "Bash", "1");
+            s.tool("PermissionRequest", "Bash", "");
+            s.set_clock_back();
+            s.events();
+            assert_ne!(s.tool(end, "Bash", "1"), AwaitingPermission, "{end}");
+            assert_eq!(s.events().first(), Some(&resolved), "{end}");
+        }
+        let mut s = Sim::long_running();
+        s.tool("PermissionRequest", "Bash", "");
+        s.set_clock_back();
+        s.answer();
+        assert_eq!(s.state(), Working, "answered with the keyboard");
+
+        let mut s = Sim::long_running();
+        s.ev("Elicitation", |_| {});
+        s.set_clock_back();
+        assert_eq!(s.ev("ElicitationResult", |_| {}), Working);
+
+        let mut s = Sim::long_running();
+        s.note("permission_prompt");
+        s.set_clock_back();
+        assert_eq!(s.tool("PostToolUse", "Bash", "1"), Working, "known only from a notification");
+
+        let mut s = Sim::long_running();
+        s.agent("PermissionRequest", "a", "Bash", "");
+        s.answer();
+        s.set_clock_back();
+        assert_eq!(s.ev("Stop", |_| {}), ResponseFinished, "an answered request of a subagent");
+    }
+
+    #[test]
+    fn nothing_is_measured_against_the_old_clock_once_it_was_set_back() {
+        // Five seconds back, so the clock soon comes near the times of before.
+        let mut s = Sim::long_running();
+        s.ev("PostToolBatch", |_| {});
+        s.set_clock_back_by(5);
+        s.tool("PreToolUse", "Read", "1");
+        s.tool("PostToolUse", "Read", "1");
+        s.tool("PreToolUse", "Bash", "2");
+        assert_eq!(
+            s.tool("PermissionRequest", "Bash", ""),
+            AwaitingPermission,
+            "a request of the same batch"
+        );
+
+        let mut s = Sim::long_running();
+        s.tool("PermissionRequest", "Bash", "");
+        s.set_clock_back_by(5);
+        s.agent("PreToolUse", "a", "Read", "1");
+        s.at += 2_000 * TICKS_MS;
+        assert_eq!(s.tool("PostToolUse", "Bash", "2"), Working, "the end of a request");
+
+        let mut s = Sim::long_running();
+        s.tool("PostToolUse", "Bash", "1");
+        s.set_clock_back_by(5);
+        s.agent("PreToolUse", "a", "Read", "2");
+        s.at += 2_000 * TICKS_MS;
+        assert_eq!(s.tool("PermissionRequest", "Bash", ""), AwaitingPermission, "a tool that ran before");
+    }
+
+    #[test]
+    fn a_request_overtaken_by_the_first_event_of_the_new_clock_is_shown() {
+        let mut s = Sim::long_running();
+        s.ev("PostToolBatch", |_| {});
+        s.set_clock_back();
+        let overtaken = s.make("PermissionRequest", |e| e.tool = Some("Bash".into()));
+        s.tool("PreToolUse", "Read", "1");
+        s.t.apply(&overtaken, s.now());
+        assert_eq!(s.state(), AwaitingPermission);
+    }
+
+    #[test]
+    fn a_request_overtaken_by_the_end_of_its_batch_stays_closed_on_the_new_clock() {
+        let mut s = Sim::long_running();
+        s.ev("PostToolBatch", |_| {});
+        s.set_clock_back();
+        s.tool("PreToolUse", "Edit", "1");
+        let late = s.make("PermissionRequest", |e| e.tool = Some("Edit".into()));
+        s.ev("PostToolBatch", |_| {});
+        s.t.apply(&late, s.now());
+        assert_eq!(s.state(), Working);
+    }
+
+    #[test]
+    fn requests_keep_their_identity_when_the_clock_is_set_back() {
+        let mut s = Sim::long_running();
+        s.t.take_events();
+        s.agent("PermissionRequest", "a", "Bash", "");
+        s.agent("PermissionRequest", "b", "Bash", "");
+        s.set_clock_back();
+        s.agent("PostToolUse", "a", "Bash", "1");
+        s.agent("PostToolUse", "b", "Bash", "2");
+        let told: Vec<_> = s.t.take_events().into_iter().map(|e| e.request.unwrap()).collect();
+        assert_eq!((told[0], told[1]), (told[2], told[3]));
+        assert_ne!(told[0], told[1]);
+    }
+
+    #[test]
+    fn a_time_of_the_far_future_blocks_nothing() {
+        let mut s = Sim::long_running();
+        s.ev("PermissionRequest", |e| (e.tool, e.at) = (Some("Bash".into()), u64::MAX));
+        s.answer();
+        assert_eq!(s.state(), Working);
+        assert_eq!(s.ev("Stop", |_| {}), ResponseFinished);
+    }
+
+    #[test]
+    fn a_tool_used_before_the_clock_was_set_back_can_ask_again() {
+        let mut s = Sim::long_running();
+        s.tool("PreToolUse", "Bash", "1");
+        s.tool("PostToolUse", "Bash", "1");
+        s.set_clock_back();
+        assert_eq!(s.tool("PermissionRequest", "Bash", ""), AwaitingPermission);
+    }
+
+    #[test]
+    fn details_follow_a_clock_set_back() {
+        let mut s = Sim::long_running();
+        s.ev("PreToolUse", |e| {
+            (e.tool, e.tool_use) = (Some("Read".into()), Some("1".into()));
+            (e.model, e.effort) = (Some("old".into()), Some("high".into()));
+        });
+        s.set_clock_back();
+        s.ev("PostToolBatch", |_| {});
+        assert_eq!(s.activity(), None, "the batch is over");
+        s.ev("Stop", |e| e.model = Some("new".into()));
+        let detail = s.t.snapshot().detail;
+        assert_eq!(detail.model.as_deref(), Some("new"));
+        assert_eq!(detail.last.map(|l| l.kind), Some(EventKind::ResponseFinished));
+    }
+
+    #[test]
+    fn another_conversation_is_followed_after_a_clock_set_back() {
+        // Told by its start, then by a prompt when the start was lost, then by the prompt of a branch.
+        let mut s = Sim::long_running();
+        s.ev("Stop", |_| {});
+        s.set_clock_back();
+        assert_eq!(s.ev("SessionEnd", |e| e.reason = Some("clear".into())), Starting);
+        assert_eq!(s.ev("SessionStart", from("s2", "clear")), Ready);
+        assert_eq!(s.t.session(), Some("s2"));
+
+        let mut s = Sim::long_running();
+        s.ev("Stop", |_| {});
+        s.set_clock_back();
+        assert_eq!(s.ev("UserPromptSubmit", from("s2", "")), Working);
+        assert_eq!(s.t.session(), Some("s2"));
+
+        let mut s = Sim::long_running();
+        s.ev("Stop", |_| {});
+        s.ev("SessionStart", from("branch", "fork"));
+        s.set_clock_back();
+        assert_eq!(s.ev("UserPromptSubmit", from("branch", "")), Working);
+        assert_eq!(s.t.session(), Some("branch"));
+    }
+
+    #[test]
+    fn hooks_turned_off_after_a_clock_set_back_are_told() {
+        let mut s = Sim::long_running();
+        s.ev("Stop", |_| {});
+        s.set_clock_back();
+        assert!(!s.t.hooks_off("Hooks are off", 0, s.now()), "a check made at launch says nothing now");
+        assert!(s.t.hooks_off("Hooks are off", s.at, s.now()));
+        assert_eq!(s.state(), Unknown);
+
+        // Between two conversations the state is Starting again, but the launch is long over.
+        let mut s = Sim::long_running();
+        s.ev("SessionEnd", |e| e.reason = Some("clear".into()));
+        assert!(!s.t.hooks_off("Hooks are off", 0, s.now()));
+    }
+
+    #[test]
+    fn an_event_without_a_time_is_not_a_clock_set_back() {
+        // The pipe reads a missing time as 0.
+        let mut s = Sim::long_running();
+        s.tool("PermissionRequest", "Bash", "");
+        s.events();
+        for name in ["Stop", "Interrupt", "SessionEnd", "UserPromptSubmit", "PostToolBatch"] {
+            assert_eq!(s.ev(name, |e| e.at = 0), AwaitingPermission, "{name}");
+        }
+        assert_eq!(s.events(), []);
+
+        let mut s = Sim::long_running();
+        s.ev("PostToolBatch", |_| {});
+        let ask = |e: &mut HookEvent| (e.tool, e.at) = (Some("Bash".into()), 0);
+        assert_eq!(s.ev("PermissionRequest", ask), AwaitingPermission, "shown rather than hidden");
     }
 
     #[test]
