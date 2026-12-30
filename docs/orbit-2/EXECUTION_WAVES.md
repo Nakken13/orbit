@@ -120,7 +120,6 @@ To save tokens: read the task, the named section of the specification and the fi
 | Shell direction, keyboard owner sign, Error color | `e02-design-tokens` |
 | Quiet time for the baseline | `e17-render-hotspots`, gate 1 |
 | Preview key and default shortcuts | `e03-peek` |
-| Reading usage from transcripts, with consent | `e11-usage-reader` |
 | Embedded web preview or not | `e15-web-preview-tile` |
 | Permission to push, for CI | first CI run |
 | Private contact for security reports | `e18-community-files` |

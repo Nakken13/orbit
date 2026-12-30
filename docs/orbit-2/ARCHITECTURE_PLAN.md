@@ -61,14 +61,16 @@ Other wiring files: `Cargo.toml`, `Cargo.lock`, `ARCHITECTURE.md`, `DECISIONS.md
 
 **One source: the transcripts.** Read only, on this computer, off until the user turns it on, and called best effort: the [documentation](https://code.claude.com/docs/en/sessions) says that the format is internal and changes between versions. Not chosen: a status line that also starts the user's own, because Orbit would have to find it in their settings and repeat the trust rules of Claude Code.
 
-`examples/usage_probe.rs` read the owner's transcripts, with their agreement: 1598 files, subagents included, 2.7 GB, versions 2.1.215 to 2.1.358, 38,827 answers. It prints counts, public model names and versions, never a text or a path.
+The owner agreed the same day that Orbit may have this setting: the user turns it on, and it is off by default.
 
-| Checked | Found | Rule for `e11-usage-reader` |
+`examples/usage_probe.rs`, as it was in commit `cf576a5`, read the owner's transcripts, with their agreement: 1598 files, subagents included, 2.7 GB, versions 2.1.215 to 2.1.358, 38,827 answers. It printed counts, public model names and versions, never a text or a path. The probe now runs the reader of Orbit (`src/usage/`) in memory. On the same day both gave the same ten figures for 39,157 answers.
+
+| Checked | Found | Rule of the reader |
 |---|---|---|
 | Streaming | 51,577 repeated lines, always with the same figures. Adding every line gives 2.8 times the output | One count per `message.id`, with its largest figures |
 | `requestId` | Never two for one answer, but missing on 27 lines | Not part of the key |
 | Side chains | 20% of answers, never in the same file as the main chain. Documented under `<session>/subagents/` | Counted apart, never part of the context |
-| Answers in several files | 55, in 6 files, same figures, no `forkedFrom` on them. `/branch` copies the transcript, says the documentation; the cause of these was not looked for | Counted once over all files: for the main chain if it is there, and for the session counted first |
+| Answers in several files | 55, in 6 files, same figures, no `forkedFrom` on them. `/branch` copies the transcript, says the documentation; the cause of these was not looked for | Counted once over all files: in a main chain if it is in one, then in the oldest file |
 | Resumed session | Documented: it continues its file, and two processes may write to one file. Not confirmed: no file had two sessions or two versions | Lines may come from two writers |
 | Compaction | The 86 sizes written by Claude Code are all within 5% of the last main answer, 10 are equal | Context = input + output + cache read + cache creation of the last main answer, as the hook documentation defines `context_tokens`. Not available from `compact_boundary` to the next answer |
 | Final figures | 4 answers without a reason to stop | Counted as they are |
@@ -76,9 +78,20 @@ Other wiring files: `Cargo.toml`, `Cargo.lock`, `ARCHITECTURE.md`, `DECISIONS.md
 | Token counts elsewhere | On 29 results of tools, on no other line that is not an answer | Ignored. The documentation says that a subagent's result repeats its last request |
 | Damage | 3 lines that are not JSON | Skipped, and their number shown. If the newest answers are refused, the format may have changed: Not available |
 
-Also for the reader: `CLAUDE_CONFIG_DIR` moves the transcripts (`src/claude/policy.rs` already follows it). Never show the parser's message, it quotes the text. The longest line had 3.7 MB: set a limit.
+Also: `CLAUDE_CONFIG_DIR` moves the transcripts (`Locations::transcripts`). The parser's message is never shown, it quotes the text. The longest line had 3.7 MB; the reader skips those above 8 MB.
 
-Reading time and private memory, worst of 5 runs, development build, files already in the cache of Windows, machine in use: made-up file of 70 MB 0.24 s and 3.6 MB, largest real one (74 MB) 0.16 s and 4.6 MB. All files, one run: 5.2 s and 13.9 MB. A release build made before the last corrections took 0.12 s and 0.13 s for the two files. Not measured: a first read from disk, and the processor limit of `PERFORMANCE_PLAN.md`.
+Reading time and private memory of that first probe, worst of 5 runs, development build, files already in the cache of Windows, machine in use: made-up file of 70 MB 0.24 s and 3.6 MB, largest real one (74 MB) 0.16 s and 4.6 MB. All files, one run: 5.2 s and 13.9 MB. A release build made before the last corrections took 0.12 s and 0.13 s for the two files. Not measured: a first read from disk.
+
+The reader, on 2026-12-30, release build, files already in the cache of Windows, on the owner's computer without checking the other programs:
+
+| Measured | Result | Limit |
+|---|---|---|
+| First read of a made-up file of 70 MB, 5 runs | 0.06 s, 3.7 MB of private memory at most | 30 MB |
+| All the owner's files (2.7 GB), development build | 5 to 10 s, 15.5 MB at most | none |
+| 15 active sessions with 4 finished subagents each, among 1500: one reading every 2 s (median of 30: 9.3 ms, worst 13.2 ms) and one save a minute (7 ms) | 0.48% of one processor, as elapsed time | 1% |
+| Start with 1560 files and nothing new | 0.27 s on the thread of the reader | none |
+
+To measure again: `cargo test --release --lib usage:: -- --ignored --nocapture`, and `usage_probe --make 70 <folder>` then `usage_probe <folder>`.
 
 ### What the transcripts cannot tell
 
@@ -91,7 +104,7 @@ Reading time and private memory, worst of 5 runs, development build, files alrea
 | Size of the context window | Tokens without a percentage, until a hook gives `context_window_size` (2.1.345). Never guessed from the model. The percentage differs from the one of Claude Code, which leaves out the output and may use the smaller auto-compact window |
 | A format Orbit does not know, or no file | "Not available" and the reason. Never zero |
 
-**API equivalent** is theoretical: the tokens of the counted answers at the public list price of the API, by model and by kind of token. It is not the user's bill, with a subscription or with an API key. Orbit has no price list and downloads none, so it is Not available for now; the price of cache creation also depends on its lifetime, which the probe does not read.
+**API equivalent** is theoretical: the tokens of the counted answers at the public list price of the API, by model and by kind of token. It is not the user's bill, with a subscription or with an API key. Orbit has no price list and downloads none, so it is Not available for now; the price of cache creation also depends on its lifetime, which the reader does not keep.
 
 Wording:
 
