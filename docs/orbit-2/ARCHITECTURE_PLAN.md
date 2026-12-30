@@ -53,13 +53,52 @@ Other wiring files: `Cargo.toml`, `Cargo.lock`, `ARCHITECTURE.md`, `DECISIONS.md
 | Source | For | Against |
 |---|---|---|
 | Session transcripts under `~/.claude/projects` | Exact token counts per message; works for past sessions; local | Undocumented format; contains conversation text that must not be kept; duplicates to remove; files up to 70 MB seen |
-| Status line command | Official; context use, limits, estimated cost | One command only: passing ours would probably replace the user's |
-| OpenTelemetry | Official counters per session | Needs a local listener, which the README excludes |
-| Hooks | Already present | No token counts per turn. `SessionStart` gives `context_tokens` on resume and fork only |
+| Status line command | Official; context use, limits, estimated cost | One command only. The highest settings level wins, and `--settings` is above the user's files: ours would hide the user's. Nothing documented adds one beside it |
+| OpenTelemetry | Official counters per session | `otlp` needs a local listener and `prometheus` opens a port to poll, which the README excludes; no exporter writes a file |
+| Hooks | Already present | No token counts per turn. `context_tokens` comes only on resume, fork (`SessionStart`) and change of model (`PreModelSwitch`, `PostModelSwitch`) |
 
-First hypothesis: numbers from transcripts, with consent, called best effort. `e11-usage-source` decides.
+### Decision of 2026-12-30
 
-Decision: none yet.
+**One source: the transcripts.** Read only, on this computer, off until the user turns it on, and called best effort: the [documentation](https://code.claude.com/docs/en/sessions) says that the format is internal and changes between versions. Not chosen: a status line that also starts the user's own, because Orbit would have to find it in their settings and repeat the trust rules of Claude Code.
+
+`examples/usage_probe.rs` read the owner's transcripts, with their agreement: 1598 files, subagents included, 2.7 GB, versions 2.1.215 to 2.1.358, 38,827 answers. It prints counts, public model names and versions, never a text or a path.
+
+| Checked | Found | Rule for `e11-usage-reader` |
+|---|---|---|
+| Streaming | 51,577 repeated lines, always with the same figures. Adding every line gives 2.8 times the output | One count per `message.id`, with its largest figures |
+| `requestId` | Never two for one answer, but missing on 27 lines | Not part of the key |
+| Side chains | 20% of answers, never in the same file as the main chain. Documented under `<session>/subagents/` | Counted apart, never part of the context |
+| Answers in several files | 55, in 6 files, same figures, no `forkedFrom` on them. `/branch` copies the transcript, says the documentation; the cause of these was not looked for | Counted once over all files: for the main chain if it is there, and for the session counted first |
+| Resumed session | Documented: it continues its file, and two processes may write to one file. Not confirmed: no file had two sessions or two versions | Lines may come from two writers |
+| Compaction | The 86 sizes written by Claude Code are all within 5% of the last main answer, 10 are equal | Context = input + output + cache read + cache creation of the last main answer, as the hook documentation defines `context_tokens`. Not available from `compact_boundary` to the next answer |
+| Final figures | 4 answers without a reason to stop | Counted as they are |
+| Cache figures | Never missing | If missing: Not available, not zero |
+| Token counts elsewhere | On 29 results of tools, on no other line that is not an answer | Ignored. The documentation says that a subagent's result repeats its last request |
+| Damage | 3 lines that are not JSON | Skipped, and their number shown. If the newest answers are refused, the format may have changed: Not available |
+
+Also for the reader: `CLAUDE_CONFIG_DIR` moves the transcripts (`src/claude/policy.rs` already follows it). Never show the parser's message, it quotes the text. The longest line had 3.7 MB: set a limit.
+
+Reading time and private memory, worst of 5 runs, development build, files already in the cache of Windows, machine in use: made-up file of 70 MB 0.24 s and 3.6 MB, largest real one (74 MB) 0.16 s and 4.6 MB. All files, one run: 5.2 s and 13.9 MB. A release build made before the last corrections took 0.12 s and 0.13 s for the two files. Not measured: a first read from disk, and the processor limit of `PERFORMANCE_PLAN.md`.
+
+### What the transcripts cannot tell
+
+| Not known | What the interface shows |
+|---|---|
+| What was billed | Nothing, and no word that suggests it |
+| Subscription limits | Not available |
+| Requests Claude Code makes for itself: compaction, prompt suggestions, session recap. The documentation says that they use tokens. No line or file name identifies them, so they are either missing or counted as ordinary answers | "May not include requests Claude Code makes in the background" beside every total |
+| Transcripts that are gone (deleted 30 days after their last use by default), turned off, or on another computer. One long session can be much older than the others | "Transcripts still on this computer, oldest from <date>". Never "since" |
+| Size of the context window | Tokens without a percentage, until a hook gives `context_window_size` (2.1.345). Never guessed from the model. The percentage differs from the one of Claude Code, which leaves out the output and may use the smaller auto-compact window |
+| A format Orbit does not know, or no file | "Not available" and the reason. Never zero |
+
+**API equivalent** is theoretical: the tokens of the counted answers at the public list price of the API, by model and by kind of token. It is not the user's bill, with a subscription or with an API key. Orbit has no price list and downloads none, so it is Not available for now; the price of cache creation also depends on its lifetime, which the probe does not read.
+
+Wording:
+
+- Setting: "Count tokens from Claude Code transcripts". Below: "Orbit reads these files on this computer and keeps token counts with their time, model, project and session, never message text. Off by default."
+- Totals: "Best effort. May not include requests Claude Code makes in the background."
+- API equivalent: "What these tokens would cost at API list prices. Not your bill."
+- Missing: "Not available: no transcript", "Not available: unknown transcript format".
 
 ## Unverified facts
 
@@ -69,7 +108,6 @@ Reported by documentation reading or deduced; to be settled by the task named.
 |---|---|
 | A `/fork` or background session reports to the terminal that started it | `e06-live-claude-validation` |
 | `/compact` and a prompt refused by another hook send an event that ends the turn | `e06-live-claude-validation` |
-| A status line given by `--settings` replaces the user's | `e11-usage-source` |
 | Multi-line paste into Claude Code does not submit with bracketed paste; large pastes are shown shortened | `e09-terminal-insertion`, `e06-live-claude-validation` |
 | Holding Ctrl+Shift has no effect in terminal programs, but may change the Windows layout | `e03-peek` |
 | Hosted Windows machines can run the OpenGL and ConPTY tests | `e18-windows-ci` |
@@ -79,6 +117,8 @@ Settled by the documentation on 2026-12-23 (`src/claude/EVENTS.md`):
 
 - Permission requests carry no `tool_use_id`.
 - `model` and `context_window` are common fields from 2.1.345, `effort` is an object with a `level`. `context_window` gives the size of the window, not its use.
+
+Settled by the documentation on 2026-12-30, not tried: a status line given by `--settings` replaces the user's, because the highest level wins ([settings](https://code.claude.com/docs/en/settings)). Only lists and hooks are said to merge.
 
 ## Compatibility
 
