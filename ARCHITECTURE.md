@@ -9,6 +9,7 @@
 | `src/model.rs` | Workspaces, sessions, groups, templates, pile order, undo history |
 | `src/objects/` | Canvas objects beside terminals: saved data, one file per kind of content |
 | `src/persist.rs` | Versioned JSON, atomic replacement, upgrades, backups |
+| `src/timeline.rs` | History of session events on disk: limits, clearing, pages |
 | `src/git.rs` | Repository metadata read from files; Git runs only for the opt-in dirty check and worktree creation |
 | `src/geometry/` | World rectangles and camera (`mod`), level of `detail`, `arrange`, `snap` |
 | `src/settings.rs` | Preferences |
@@ -75,6 +76,22 @@ Rule for 2.0: one version bump, from 1 to 2, made by the object model. Every lat
 with `#[serde(default)]` and changes neither the version nor an existing field. That does not cover a new
 value of a saved enum (`Kind`, `Action`): an earlier 2.0 build would call the whole file damaged, so the
 enum needs a tolerant reader before 2.0 is released. A released step is never edited. Any change to saved data runs `cargo test --test persistence`, which opens version 1 files.
+
+### History
+
+`timeline.rs` reads `Hub::feed` and writes `timeline/<year>-<month>.jsonl`, one event per line: time, type,
+terminal, folder name, tool name, and whether it was inferred. The terminal and the tool must look like
+identifiers, never like a sentence or a path, and the folder name comes from the launch folder, so no field can
+hold a prompt. One thread does all the work on disk, in batches of 2 s; a second one sleeps in the
+feed. Nothing runs while no event comes, and nothing is written while the history is off.
+
+These files are not `Saved` documents: they have no version and no backup, so that clearing leaves no copy. A
+line that cannot be read is skipped. A field or an event type may be added; an earlier build skips a type it
+does not know. The order of the fields matters only for speed. The history is kept 30 days and 20 MB by default. The
+limits are applied at start, then with the first event of each day and whenever the files are too large. They
+trust the clock: one set far ahead makes everything too old.
+
+The window does not start it yet: that comes with the view that can clear it and turn it off.
 
 ## Trust boundaries
 
