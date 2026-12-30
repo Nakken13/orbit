@@ -1,7 +1,5 @@
 //! Body of a terminal frame: the terminal, or what replaces it.
 
-use std::time::Duration;
-
 use alacritty_terminal::grid::Dimensions;
 use eframe::egui::{self, Align, Painter, Pos2, Rect, Shape, Ui, Vec2, pos2, vec2};
 
@@ -40,6 +38,7 @@ impl App {
         let snap = |v: f32| (v * ppp).round() / ppp;
         let keyboard = active && self.keyboard_target(ui.ctx()).is_some() && ui.input(|i| i.focused);
         let clip = p.with_clip_rect(body.intersect(area));
+        let flying = self.camera_flying();
         let origin;
         let live = self.live.get_mut(&s.id).expect("checked above");
         let term = live.term.as_ref().expect("checked above");
@@ -63,10 +62,7 @@ impl App {
             spec.first = (term.with(|t| last_content_row(t)) + 1).saturating_sub(rows);
             spec
         };
-        let moving = level == Detail::Interactive
-            && (self.flight.is_some()
-                || self.zoom_goal.is_some()
-                || self.camera_moved.elapsed() < Duration::from_millis(90));
+        let moving = level == Detail::Interactive && flying;
         let generation = term.generation();
         let mesh = live.mesh.get(origin, generation, spec, moving, &mut self.glyphs, &self.ctx, term);
         clip.add(Shape::Mesh(mesh));
@@ -163,6 +159,10 @@ impl App {
         let widths: Vec<f32> = buttons.iter().map(|b| b.measure(ui.painter()).x + 2.0 * space::XS).collect();
         let total: f32 = widths.iter().sum::<f32>() + space::S * (labels.len() as f32 - 1.0);
         let mut x = at.x - if align == Align::Max { total } else { total / 2.0 };
+        let row = Rect::from_min_size(pos2(x, at.y - high / 2.0), vec2(total, high));
+        if self.holds_level(s) && !self.screen_rect(s.rect).contains_rect(row) {
+            return;
+        }
         for ((label, button), w) in labels.iter().zip(buttons).zip(widths) {
             let r = Rect::from_min_size(pos2(x, at.y - high / 2.0), vec2(w, high));
             x += w + space::S;

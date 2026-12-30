@@ -21,3 +21,9 @@
    accessibility. The keyboard ring has a color of its own, since the white of a selected control would hide it.
 13. **Motion stops when Windows or the switch says so**. The switch reduces motion, as in version 1; it
    cannot bring back animations that Windows turned off.
+14. **A terminal is interactive from 11 px cells, not from a zoom**. The same zoom is readable or not according
+   to the font and the display scale. For the active terminal 8 px are enough when it is new, typed in or
+   brought into view by the camera: otherwise the next letters would be shortcuts of the canvas. A preview
+   needs cells of 6 points, 35% zoom with the default font as before: by the size of the card alone, previews
+   would replace the overviews that name the state and its duration. Points, because the text of both has a
+   fixed size in points.

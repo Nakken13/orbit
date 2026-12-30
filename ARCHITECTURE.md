@@ -30,6 +30,10 @@ Output: reader thread, emulator, `Waker`. The wake delay depends on visibility: 
 interactive, 250 ms preview, none in overview, off-screen or minimized. An idle window draws
 only the load bar, every 2 s; without that bar it draws nothing.
 
+The level of a card (interactive, preview, overview) comes from the height of its text cells in physical
+pixels and from its size on screen (`src/geometry/detail.rs`), with a margin to leave a level. It is held
+while the camera or a gesture moves, then changes once.
+
 Input: `raw_input_hook` sends keys either to the UI or to the single active terminal, never both. What has
 the keyboard (`Owner`) decides which shortcuts may act; the rule is in `docs/orbit-2/PRODUCT_SPEC.md` § Keyboard.
 

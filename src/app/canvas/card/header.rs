@@ -37,12 +37,13 @@ impl App {
         let y = header.center().y;
         let mut right = header.right() - space::S * scale;
         if hovered {
-            let size = 22.0 * scale;
+            // A low header is above the first row, which must stay free.
+            let size = (22.0 * scale).min(h);
             for (icon, tip) in [(Icon::Close, "Close terminal"), (Icon::More, "More actions")] {
                 let b = Rect::from_center_size(pos2(right - size / 2.0 + space::XS, y), Vec2::splat(size));
                 let resp = self.frame_button(ui, b, &s.id, tip);
                 let tint = behind(ui, &p, &resp);
-                icons::draw(&p, icon, b.shrink(space::XS * scale), tint);
+                icons::draw(&p, icon, b.shrink(size * space::XS / 22.0), tint);
                 if resp.clicked() {
                     if icon == Icon::Close {
                         self.request_close(vec![s.id.clone()]);

@@ -8,11 +8,11 @@ use std::path::PathBuf;
 
 use eframe::egui::{self, Color32, Painter, Pos2, Rect, StrokeKind, Ui, Vec2, pos2};
 
-use super::input::Hit;
+use super::input::{Gesture, Hit};
 use crate::app::status::{Kind as StatusKind, Status, elapsed};
 use crate::app::widgets::{line, state_label, text};
 use crate::app::{App, HEADER, Live, PAD};
-use crate::geometry::{self as geo, Detail, detail};
+use crate::geometry::{Card, Detail, detail};
 use crate::icons;
 use crate::model::Session;
 use crate::terminal::NEVER;
@@ -20,16 +20,62 @@ use crate::theme::{self, border, motion, radius, size, space};
 
 impl App {
     pub(super) fn detail_of(&self, id: &str) -> Detail {
-        self.live.get(id).and_then(|l| l.detail).unwrap_or_else(|| {
-            let z = self.doc.current().camera.zoom;
-            let r = self.doc.current().session(id).map_or(geo::Rect::default(), |s| s.rect);
-            detail(z, r.w * z, r.h * z, None)
-        })
+        let drawn = self.detail_drawn(id);
+        drawn.or_else(|| self.doc.current().session(id).map(|s| self.level(s))).unwrap_or(Detail::Overview)
+    }
+
+    /// Whether a card keeps its level, however small it gets: until the camera and the pointer have
+    /// finished, so that it changes once.
+    fn holds_level(&self, s: &Session) -> bool {
+        // A terminal about to get the keyboard does not wait for the camera to settle: keys may
+        // already be coming.
+        let awaited =
+            self.active.as_ref() == Some(&s.id) && self.detail_drawn(&s.id) < Some(Detail::Interactive);
+        let gesture = !matches!(self.canvas.gesture, Gesture::None);
+        self.flight.is_some() || self.zoom_goal.is_some() || (!awaited && self.camera_flying()) || gesture
+    }
+
+    fn detail_drawn(&self, id: &str) -> Option<Detail> {
+        self.live.get(id).and_then(|l| l.detail)
+    }
+
+    fn level(&self, s: &Session) -> Detail {
+        let previous = self.detail_drawn(&s.id);
+        if let Some(level) = previous.filter(|_| self.holds_level(s)) {
+            return level;
+        }
+        // A card that comes into view during a flight is drawn as it will be at the end.
+        let goal = self.flight.as_ref().map(|f| f.to.zoom).or(self.zoom_goal.map(|g| g.1));
+        let zoom = goal.unwrap_or(self.doc.current().camera.zoom);
+        // New, typed in, or where the camera has just gone. Not a preview that was only clicked, so
+        // that a second click still focuses it.
+        let active = self.active.as_ref();
+        let in_use = active == Some(&s.id)
+            && (matches!(previous, None | Some(Detail::Interactive)) || self.camera_flying());
+        let card = Card {
+            w: s.rect.w * zoom,
+            h: s.rect.h * zoom,
+            cell: f64::from(self.cell.y) * zoom,
+            scale: self.ctx.pixels_per_point().into(),
+            in_use,
+        };
+        // A card that comes into view follows the others: inside the margin of a limit, cards of the
+        // same size would look different. The active terminal has a limit of its own.
+        let others = || {
+            let others = self.doc.current().sessions.iter().filter(|o| active != Some(&o.id));
+            others.filter_map(|o| self.detail_drawn(&o.id)).max()
+        };
+        detail(card, self.settings.blocks.readable.pixels(), previous.or_else(others))
     }
 
     pub(super) fn header_height(&self, d: Detail) -> f32 {
         match d {
-            Detail::Interactive => HEADER as f32 * self.zoom(),
+            // Its text has a smallest size. There is an empty strip above the rows, which it may
+            // use without its line touching them.
+            Detail::Interactive => {
+                let z = self.zoom();
+                (HEADER as f32 * z).max(18.0).min((HEADER + PAD) as f32 * z - 1.0)
+            }
             Detail::Preview => 26.0,
             Detail::Overview => f32::MAX,
         }
@@ -76,12 +122,7 @@ impl App {
         shared: bool,
     ) {
         let z = self.zoom();
-        let level = detail(
-            z.into(),
-            r.width().into(),
-            r.height().into(),
-            self.live.get(&s.id).and_then(|l| l.detail),
-        );
+        let level = self.level(s);
         let active = self.active.as_ref() == Some(&s.id);
         let selected = self.selection.contains(&s.id);
         let pointer = ui.input(|i| i.pointer.latest_pos());
@@ -105,7 +146,7 @@ impl App {
         match level {
             Detail::Overview => self.paint_overview(p, s, r, status, now),
             _ => {
-                let h = self.header_height(level);
+                let h = self.header_height(level).min(r.height());
                 self.paint_header(ui, p, s, r, h, status, now, hovered, active, shared);
                 self.paint_content(ui, p, area, s, r, h, level, status, active);
             }

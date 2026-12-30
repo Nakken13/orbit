@@ -80,9 +80,13 @@ pub const SCENES: &[Scene] = &[
     Scene {
         name: "preview",
         build: four,
-        show: |_| vec![Step::run(|s| camera(s, -60.0, -120.0, 0.6))],
+        // At this zoom text is too small to read at every scale.
+        show: |_| vec![Step::run(|s| camera(s, -60.0, -120.0, 0.38))],
         ..SCENE
     },
+    // The smallest text one can type in, on a screen at 100% and at 150%.
+    Scene { name: "readable", build: four, show: |_| smallest(0.65), ..SCENE },
+    Scene { name: "readable-dense", build: four, show: |_| smallest(0.44), ..SCENE },
     Scene {
         name: "selected",
         build: four,
@@ -121,6 +125,13 @@ pub const SCENES: &[Scene] = &[
         ..SCENE
     },
 ];
+
+fn smallest(zoom: f64) -> Vec<Step> {
+    vec![Step::run(move |s| {
+        camera(s, -60.0, -120.0, zoom);
+        s.activate(1);
+    })]
+}
 
 fn camera(s: &mut Stage, x: f64, y: f64, zoom: f64) {
     s.app.doc.current_mut().camera = Camera { origin: point(x, y), zoom };
