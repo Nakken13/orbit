@@ -11,5 +11,4 @@
 - Empty-window memory is not reliably under 80 MB (PERFORMANCE.md).
 - No screen reader support (egui accessibility is off).
 - The terminal bell is ignored.
-- Folders with a semicolon in their parent path have no dirty state or worktree creation.
 - No installer or code signing.

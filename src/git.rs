@@ -5,9 +5,7 @@
 //! only for worktree actions the user asks for and for the opt-in dirty indicator.
 
 use std::collections::HashMap;
-use std::os::windows::process::CommandExt;
-use std::path::{Component, Path, PathBuf, Prefix};
-use std::process::Stdio;
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
@@ -17,8 +15,19 @@ use parking_lot::Mutex;
 
 use crate::terminal::Waker;
 
+mod checked;
+pub mod query;
+mod run;
+mod trust;
+mod untracked;
+pub mod watch;
+
+use checked::Checked;
+pub use run::Error;
+pub use trust::is_inert;
+use trust::{git_dirs, links, root_of, same_volume};
+
 const TTL: Duration = Duration::from_secs(20);
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RepoInfo {
@@ -32,21 +41,9 @@ pub struct RepoInfo {
 
 /// Reads repository metadata without spawning a process.
 pub fn inspect(dir: &Path) -> Option<RepoInfo> {
-    let root = dir.ancestors().find(|a| a.join(".git").exists())?;
-    let dot = root.join(".git");
-    let (git_dir, linked) = if dot.is_file() {
-        let text = std::fs::read_to_string(&dot).ok()?;
-        let target = PathBuf::from(text.strip_prefix("gitdir:")?.trim());
-        let target = root.join(target);
-        // Following a planted `gitdir: //host/share` would send the user's credentials to it.
-        if !same_volume(&target, root) {
-            return None;
-        }
-        let linked = target.parent().is_some_and(|p| p.ends_with("worktrees"));
-        (target, linked)
-    } else {
-        (dot, false)
-    };
+    let root = root_of(dir)?;
+    let (git_dir, _) = links(root)?;
+    let linked = root.join(".git").is_file() && git_dir.parent().is_some_and(|p| p.ends_with("worktrees"));
     let head = std::fs::read_to_string(git_dir.join("HEAD")).ok()?;
     let head = head.trim();
     let branch = match head.strip_prefix("ref: ") {
@@ -64,200 +61,11 @@ pub fn inspect(dir: &Path) -> Option<RepoInfo> {
     })
 }
 
-/// Whether `target` lives on a local drive, or on the same share as the worktree itself.
-fn same_volume(target: &Path, root: &Path) -> bool {
-    fn prefix(p: &Path) -> Option<Prefix<'_>> {
-        match p.components().next() {
-            Some(Component::Prefix(p)) => Some(p.kind()),
-            _ => None,
-        }
-    }
-    match prefix(target) {
-        Some(Prefix::Disk(_) | Prefix::VerbatimDisk(_)) => true,
-        Some(kind) => prefix(root) == Some(kind),
-        None => false,
-    }
-}
-
-/// Reads a path as Git does: only the line ending is dropped. Values that Git and this reader could
-/// understand differently are refused.
-fn pointer(text: &str) -> Option<&str> {
-    let path = text.trim_end_matches(['\r', '\n']);
-    (!path.is_empty() && path.trim() == path && !path.contains(char::is_control)).then_some(path)
-}
-
-/// Git skips a directory whose `HEAD` is malformed and searches its parents instead.
-fn head_is_valid(git_dir: &Path) -> bool {
-    let regular = std::fs::symlink_metadata(git_dir.join("HEAD")).is_ok_and(|m| m.is_file());
-    let text = std::fs::read_to_string(git_dir.join("HEAD")).unwrap_or_default();
-    let head = text.trim_end_matches(['\r', '\n']);
-    let is_ref = head
-        .strip_prefix("ref: refs/")
-        .is_some_and(|r| !r.is_empty() && !r.contains(|c: char| c.is_control() || c.is_whitespace()));
-    let is_hash = matches!(head.len(), 40 | 64) && head.bytes().all(|b| b.is_ascii_hexdigit());
-    regular && (is_ref || is_hash)
-}
-
-/// Whether Git, looking for a repository from `root`, finds exactly the one read by [`git_dirs`].
-/// `rev-parse` only prints paths; it starts none of the programs a repository can configure.
-fn git_agrees(root: &Path) -> bool {
-    let same = |a: &Path, b: &str| matches!((a.canonicalize(), root.join(b).canonicalize()), (Ok(a), Ok(b)) if a == b);
-    let Some((dir, common)) = git_dirs(root) else { return false };
-    let Ok(out) = git(root, &["rev-parse", "--absolute-git-dir", "--git-common-dir", "--show-toplevel"])
-    else {
-        return false;
-    };
-    let lines: Vec<&str> = out.lines().collect();
-    matches!(lines[..], [d, c, top] if same(&dir, d) && same(&common, c) && same(root, top))
-}
-
-/// Git directory and shared directory of a worktree, resolved the way Git does. `None` for any
-/// layout that is not a plain repository or a regular linked worktree.
-fn git_dirs(root: &Path) -> Option<(PathBuf, PathBuf)> {
-    let dot = root.join(".git");
-    let kind = std::fs::symlink_metadata(&dot).ok()?.file_type();
-    let dir = if kind.is_dir() {
-        dot
-    } else if kind.is_file() {
-        let text = std::fs::read_to_string(&dot).ok()?;
-        let target = root.join(pointer(text.strip_prefix("gitdir: ")?)?);
-        if !same_volume(&target, root) {
-            return None;
-        }
-        target
-    } else {
-        return None;
-    };
-    let link = dir.join("commondir");
-    let common = if link.exists() {
-        let target = dir.join(pointer(&std::fs::read_to_string(link).ok()?)?);
-        if !same_volume(&target, root) {
-            return None;
-        }
-        target
-    } else {
-        dir.clone()
-    };
-    // The same test Git applies. A directory it would reject makes it search the parents instead.
-    let genuine = head_is_valid(&dir) && common.join("objects").is_dir() && common.join("refs").is_dir();
-    genuine.then_some((dir, common))
-}
-
-/// Settings that neither start programs nor make `git status` or a checkout read other places.
-fn is_inert_key(section: &str, key: &str) -> bool {
-    let keys: &[&str] = match section {
-        "core" => &[
-            "repositoryformatversion",
-            "filemode",
-            "bare",
-            "logallrefupdates",
-            "symlinks",
-            "ignorecase",
-            "precomposeunicode",
-            "autocrlf",
-            "safecrlf",
-            "eol",
-            "longpaths",
-            "quotepath",
-        ],
-        "remote" => &["url", "pushurl", "fetch", "tagopt", "prune", "gh-resolved"],
-        "branch" => {
-            &["remote", "merge", "rebase", "pushremote", "description", "vscode-merge-base", "gh-merge-base"]
-        }
-        "user" => &["name", "email"],
-        "pull" => &["rebase", "ff"],
-        "push" => &["default", "autosetupremote", "followtags"],
-        "init" => &["defaultbranch"],
-        _ => return false,
-    };
-    keys.contains(&key)
-}
-
-/// Whether the repository's own configuration consists only of known harmless settings. Anything
-/// unreadable, unknown or unusual counts as unsafe.
-pub fn is_inert(root: &Path) -> bool {
-    let Some((dir, common)) = git_dirs(root) else { return false };
-    let elsewhere =
-        [dir.join("config.worktree"), common.join("config.worktree"), common.join("objects/info/alternates")];
-    if elsewhere.iter().any(|p| p.exists()) {
-        return false;
-    }
-    std::fs::read_to_string(common.join("config")).is_ok_and(|t| config_is_inert(&t))
-}
-
-fn config_is_inert(text: &str) -> bool {
-    let mut section = String::new();
-    text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with(['#', ';'])).all(|line| {
-        // Continuation lines could hide a second setting from this reader.
-        if line.ends_with('\\') {
-            return false;
-        }
-        if let Some(head) = line.strip_prefix('[') {
-            return match section_name(head) {
-                Some(name) => {
-                    section = name;
-                    true
-                }
-                None => false,
-            };
-        }
-        let key = line.split('=').next().unwrap_or_default().trim().to_ascii_lowercase();
-        is_inert_key(&section, &key)
-    })
-}
-
-/// Section of a header after its `[`. Only `name]` and `name "sub"]` with nothing else on the line
-/// are accepted, because Git also reads a setting that follows the bracket.
-fn section_name(head: &str) -> Option<String> {
-    let body = head.strip_suffix(']')?;
-    let (name, sub) = body.split_once(' ').unwrap_or((body, "\"\""));
-    let sub = sub.strip_prefix('"')?.strip_suffix('"')?;
-    let plain = !sub.contains(['"', '\\', '[', ']']) && name.chars().all(|c| c.is_ascii_alphabetic());
-    let name = name.to_ascii_lowercase();
-    let known = ["core", "remote", "branch", "user", "pull", "push", "init"].contains(&name.as_str());
-    (plain && known).then_some(name)
-}
-
 /// Uncommitted changes to tracked files, or `None` when that cannot be determined safely.
 fn is_dirty(root: &Path) -> Option<bool> {
-    if !is_inert(root) || !git_agrees(root) {
-        return None;
-    }
-    git(root, &["status", "--porcelain", "-uno", "--ignore-submodules=all"])
-        .ok()
-        .map(|s| !s.trim().is_empty())
-}
-
-fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let ceiling = dir.parent().unwrap_or(dir);
-    if ceiling.to_string_lossy().contains(';') {
-        // The list separator would disable the limit on how far up Git searches.
-        return Err("Folders with a semicolon in their path are not supported".into());
-    }
-    let out = std::process::Command::new("git")
-        .args(["-c", "core.fsmonitor=false", "-c", "core.hooksPath=NUL"])
-        .args(["-c", "safe.bareRepository=explicit", "-c", "credential.helper="])
-        .args(["-c", "protocol.allow=never"])
-        .env("GIT_NO_LAZY_FETCH", "1")
-        // Git must use the repository that was checked, never one further up.
-        .env("GIT_CEILING_DIRECTORIES", ceiling)
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        // Never contend for the index lock with the user's own commands.
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .stdin(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-        .map_err(|e| format!("Git could not start: {e}"))?;
-    if out.status.success() {
-        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
-    } else {
-        Err(String::from_utf8_lossy(&out.stderr).trim().to_owned())
-    }
+    let (repo, _) = Checked::open_files(root).ok()?;
+    let out = repo.ask(1, &["status", "--porcelain", "-uno", "--ignore-submodules=all"]).ok()?;
+    Some(!out.bytes.is_empty())
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -270,7 +78,7 @@ pub struct Worktree {
 /// so listing never starts a program in a repository the user has not vouched for.
 pub fn worktrees(dir: &Path) -> Result<Vec<Worktree>, String> {
     const NONE: &str = "No Git repository here";
-    let root = dir.ancestors().find(|a| a.join(".git").exists()).ok_or(NONE)?;
+    let root = root_of(dir).ok_or(NONE)?;
     let (_, common) = git_dirs(root).ok_or(NONE)?;
     let common = std::path::absolute(common).map_err(|e| e.to_string())?;
     let common = normalize(&common);
@@ -339,15 +147,23 @@ pub fn create_worktree(dir: &Path, branch: &str, trusted: bool) -> Result<PathBu
     if path.exists() {
         return Err(format!("{} already exists", path.display()));
     }
-    let here = dir.ancestors().find(|a| a.join(".git").exists()).ok_or("No Git repository here")?;
+    let here = root_of(dir).ok_or("No Git repository here")?;
     // Checked here, immediately before Git runs, not when the dialog opened.
     if !trusted && !is_inert(here) {
         return Err("This repository has its own Git settings. Confirm that you trust it first".into());
     }
-    if !git_agrees(here) {
-        return Err("Git does not recognise this folder as the repository Orbit checked".into());
+    let mut git = checked::ready(here).map_err(|e| match e {
+        Error::Untrusted => "Git does not recognise this folder as the repository Orbit checked".into(),
+        e => e.to_string(),
+    })?;
+    // Without a time limit: a large checkout is slow, and ending it would leave half a worktree.
+    let out = git
+        .args(["worktree", "add", "-b", branch, "--", &path.to_string_lossy()])
+        .output()
+        .map_err(|e| format!("Git could not start: {e}"))?;
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).trim().to_owned());
     }
-    git(here, &["worktree", "add", "-b", branch, "--", &path.to_string_lossy()])?;
     Ok(path)
 }
 
@@ -408,6 +224,19 @@ impl GitCache {
     }
 }
 
+/// Runs Git in a test, without the settings of this computer.
+#[cfg(test)]
+fn test_git(dir: &Path, args: &[&str]) {
+    let status = std::process::Command::new("git")
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "NUL")
+        .status();
+    assert!(status.unwrap().success(), "{args:?}");
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -433,7 +262,7 @@ mod tests {
             assert_eq!(inspect(&base), None, "{target}");
         }
         std::fs::remove_file(base.join(".git")).unwrap();
-        git(&base, &["init", "-q"]).unwrap();
+        test_git(&base, &["init", "-q"]);
         assert_eq!(is_dirty(&base), Some(false));
         let config = base.join(".git/config");
         let clean = std::fs::read_to_string(&config).unwrap();
@@ -459,7 +288,7 @@ mod tests {
         std::fs::create_dir_all(base.join("inner/.git")).unwrap();
         std::fs::write(base.join("inner/.git/config"), &clean).unwrap();
         assert_eq!(is_dirty(&base.join("inner")), None);
-        assert!(git(&base.join("inner"), &["status"]).is_err());
+        assert!(run::pinned(&base.join("inner")).is_err());
         assert!(create_worktree(&base.join("inner"), "x", false).is_err());
         // Pointers and heads that Git reads differently from Orbit.
         std::fs::create_dir_all(base.join("odd")).unwrap();
@@ -473,7 +302,6 @@ mod tests {
             assert_eq!(is_dirty(&base), None, "{bad:?}");
         }
         std::fs::write(base.join(".git/HEAD"), head).unwrap();
-        assert!(git(Path::new("C:/a;b/c"), &["status"]).is_err());
         // A missing or redirected configuration fails closed.
         std::fs::remove_file(&config).unwrap();
         assert_eq!(is_dirty(&base), None);
@@ -488,22 +316,8 @@ mod tests {
         let base = std::env::temp_dir().join(format!("orbit-git-{}", crate::platform::uuid_v4()));
         let repo = base.join("demo");
         std::fs::create_dir_all(repo.join("sub")).unwrap();
-        for args in [
-            &["init", "-q", "-b", "main"][..],
-            &[
-                "-c",
-                "user.name=t",
-                "-c",
-                "user.email=t@example.invalid",
-                "commit",
-                "-q",
-                "--allow-empty",
-                "-m",
-                "x",
-            ],
-        ] {
-            git(&repo, args).unwrap();
-        }
+        test_git(&repo, &["init", "-q", "-b", "main"]);
+        test_git(&repo, &["commit", "-q", "--allow-empty", "-m", "x"]);
         let info = inspect(&repo.join("sub")).unwrap();
         assert_eq!((info.name.as_str(), info.branch.as_str()), ("demo", "main"));
         assert!(!info.is_linked_worktree);

@@ -12,7 +12,7 @@
 | `src/timeline.rs` | History of session events on disk: limits, clearing, pages |
 | `src/prompts.rs` | Prompts: saved data, filling of the variables, Markdown import and export |
 | `src/usage/` | Token counts from Claude Code transcripts: one line (`transcript`), all files (`index`), thread (`mod`) |
-| `src/git.rs` | Repository metadata read from files; Git runs only for the opt-in dirty check and worktree creation |
+| `src/git.rs`, `src/git/` | Repository metadata and worktrees. `trust`: rules judged from files. `checked`: the check before every question to Git. `run`: Git with a limit on time and output. `untracked`: files Git does not know. `query`: changes, diff, log, branches. `watch`: one thread that keeps the answers on screen up to date |
 | `src/geometry/` | World rectangles and camera (`mod`), level of `detail`, `arrange`, `snap` |
 | `src/settings.rs` | Preferences |
 | `src/settings/shortcuts.rs` | Actions with their context and default shortcut, reserved defaults, conflicts |
@@ -152,4 +152,12 @@ The window does not start it yet: that comes with the panel that explains the fi
   count only from the active terminal in a focused window. Clipboard reads are refused.
 - Repositories are untrusted: Git runs on its own only when every configuration key is on a harmless
   list and Git agrees on which repository it is. Otherwise worktree creation asks for trust.
+- Reading a repository changes no byte of it, index included, and starts none of the user's own filters,
+  diff tools or signature checks: `.gitattributes` could choose the files they run on. A file kept by
+  such a filter (Git LFS) can therefore show as changed when only its date is.
+- Git is never asked about untracked files: it would open what a `.git` in any folder points to, such as
+  a network share. Orbit walks the folders itself and enters no link; Git only tells which names are
+  ignored. A repository is refused when its index has unusual names or modes, when a link stands in
+  place of a tracked folder or inside `.git`, or when a tracked name is now a folder whose own `.git`
+  leads to another computer. Links in the folders of single objects (`.git/objects/ab`) are not looked for.
 - Pastes with several lines are shown in full first, unless the program supports bracketed paste.
