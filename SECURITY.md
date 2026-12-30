@@ -2,7 +2,7 @@
 
 ## Boundaries
 
-- **Hook pipe**: a named pipe restricted to the current Windows account, with one token per terminal and a check of the calling process. The bridge sends event names, identifiers and tool names; prompts, tool input, output and paths stay in the hook process.
+- **Hook pipe**: a named pipe restricted to the current Windows account, with one token per terminal and a check of the calling process. The bridge sends the name, time and cause of an event, identifiers, the name of the tool, the names of the model and of its effort level, and the number of background agents. Prompts, tool input, output and paths stay in the hook process.
 - **Permissions**: Orbit never answers a Claude Code permission or question.
 - **Terminal output** is untrusted: links open only with Ctrl+click and only for http and https; clipboard reads are refused.
 - **Repositories** are untrusted: Git runs only when the configuration cannot start programs, or after the user agrees.
@@ -14,4 +14,8 @@
 
 ## Reporting a problem
 
-No private reporting channel has been chosen yet. Until then, open an issue that says only that you have a security report, without details.
+Use the [private form](https://github.com/Nakken13/orbit/security/advisories/new) on GitHub. It needs a GitHub account, and only you and the maintainers of this repository can read it. Do not open an issue: issues are public.
+
+Give the commit you use, the version of Windows, the steps, and what somebody could do with the problem. Leave out real conversations, paths and secrets there too.
+
+There is no release yet, so corrections go to `main`.

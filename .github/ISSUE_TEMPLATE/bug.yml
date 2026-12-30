@@ -1,0 +1,65 @@
+name: Bug
+description: Something does not work. For a mistake in the documentation, write "-" where a version is asked
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This page is public. Leave out terminal content, prompts, conversations, real paths and names, in the text and in the images. Report a security problem [in private](https://github.com/Nakken13/orbit/security/advisories/new) instead.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happens
+      description: And what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps
+      description: From opening Orbit to the problem. Say whether it happens every time.
+      placeholder: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+  - type: input
+    id: orbit
+    attributes:
+      label: Orbit version
+      description: Settings, Diagnostics tab, last line. Copy only that line, the tab also shows your data folder and session names. Add the commit you built, from `git rev-parse --short HEAD`.
+      placeholder: 0.1.0, cb747f9
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+      description: Run `winver`.
+      placeholder: Windows 11 25H2, build 26200.1234
+    validations:
+      required: true
+  - type: input
+    id: claude
+    attributes:
+      label: Claude Code version
+      description: Run `claude --version`. Write "not used" if the problem has nothing to do with it.
+      placeholder: 2.1.357
+    validations:
+      required: true
+  - type: input
+    id: scale
+    attributes:
+      label: Display scale
+      description: Windows Settings, System, Display, Scale. With several monitors, give each one.
+      placeholder: 150%, and 100% on the second monitor
+    validations:
+      required: true
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy
+      options:
+        - label: The text and the images show no terminal content, prompt, conversation, real path or name.
+          required: true

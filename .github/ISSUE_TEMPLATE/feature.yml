@@ -1,0 +1,27 @@
+name: Feature
+description: Something Orbit should do, or do differently
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        [PRODUCT.md](https://github.com/Nakken13/orbit/blob/main/PRODUCT.md) says what is out of scope, and [DEFERRED_IDEAS.md](https://github.com/Nakken13/orbit/blob/main/docs/orbit-2/DEFERRED_IDEAS.md) what waits for later. This page is public: leave out prompts, conversations, real paths and names.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What you were trying to do, how many sessions were open, and what got in the way.
+    validations:
+      required: true
+  - type: textarea
+    id: today
+    attributes:
+      label: What you do today
+      description: The way around it, if there is one.
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: What Orbit would show or do. A rough idea is enough.
+    validations:
+      required: true
