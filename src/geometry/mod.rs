@@ -8,7 +8,7 @@ mod snap;
 use serde::{Deserialize, Serialize};
 
 pub use arrange::{Arrange, GAP, arrange, free_slot};
-pub use detail::{Detail, detail};
+pub use detail::{Card, Detail, Readable, detail};
 pub use snap::{Guide, snap};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]

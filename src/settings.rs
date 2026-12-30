@@ -52,6 +52,7 @@ pub struct Blocks {
     // Flattened because 0.1 wrote its value among the general ones. A new block has its own name.
     #[serde(flatten)]
     pub load: crate::app::chrome::monitor::LoadBar,
+    pub readable: crate::geometry::Readable,
 }
 
 impl Saved for Settings {

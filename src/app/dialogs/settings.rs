@@ -9,6 +9,7 @@ use crate::app::controls::{
 use crate::app::status::Kind as StatusKind;
 use crate::app::widgets::{hint, note};
 use crate::app::{App, CliState};
+use crate::geometry::Readable;
 use crate::icons;
 use crate::model::Kind;
 use crate::settings::{Action, Context, Shortcut};
@@ -175,6 +176,13 @@ impl App {
                 ui.add(egui::Slider::new(&mut s.font_size, 8.0..=28.0).step_by(1.0));
             });
             hint(ui, "Changing the font changes how many columns fit, so running programs redraw.");
+        });
+        ui.scope(|ui| {
+            field(ui, "Readable from", |ui| {
+                let cell = &mut s.blocks.readable.cell;
+                ui.add(egui::Slider::new(cell, Readable::RANGE).step_by(1.0).suffix(" px"));
+            });
+            hint(ui, "With lower rows on screen, a terminal shows a summary, unless you are using it.");
         });
         field(ui, "Scrollback", |ui| {
             ui.add(egui::Slider::new(&mut s.scrollback, 100..=50_000).logarithmic(true).suffix(" lines"));

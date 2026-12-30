@@ -2,6 +2,7 @@
 //! window. Uses its own data directory and clipboard, and never starts Claude Code.
 
 mod canvas;
+mod card;
 mod controls;
 mod keyboard;
 mod look;

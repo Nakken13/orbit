@@ -177,7 +177,7 @@ fn tab_shows_a_ring_on_every_control_of_dialogs() {
     ui.settle();
     ui.show(Action::Settings);
     for (page, least) in
-        [("General", 14), ("Terminal", 11), ("Attention", 8), ("Shortcuts", 25), ("Diagnostics", 6)]
+        [("General", 14), ("Terminal", 13), ("Attention", 8), ("Shortcuts", 25), ("Diagnostics", 6)]
     {
         ui.click_text(page);
         let found = ui.tab_through(page);
