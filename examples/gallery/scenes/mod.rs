@@ -4,6 +4,7 @@ mod canvas;
 mod controls;
 mod dialogs;
 mod inspector;
+mod launch;
 mod menus;
 mod messages;
 pub mod programs;
@@ -59,6 +60,7 @@ pub fn all() -> impl Iterator<Item = &'static Scene> {
         start::SCENES,
         canvas::SCENES,
         inspector::SCENES,
+        launch::SCENES,
         menus::SCENES,
         dialogs::SCENES,
         controls::SCENES,
@@ -88,6 +90,8 @@ pub enum Does {
     Exit,
     /// Does not exist.
     Missing,
+    /// Opens and never says that it is ready.
+    Silent,
     /// Not started.
     Nothing,
 }
@@ -119,6 +123,7 @@ impl Does {
             Self::Shell | Self::Light => Status::Shell,
             Self::Exit => Status::Exited,
             Self::Missing => Status::Failed,
+            Self::Silent => Status::Starting,
             Self::Nothing => Status::Stopped,
         }
     }
@@ -178,6 +183,12 @@ fn checkout(stage: &mut Stage, does: Does) {
 
 fn four(stage: &mut Stage) {
     grid(stage, &TEN[..4], 2);
+}
+
+/// The first `n` of the ten, not running.
+fn stopped(stage: &mut Stage, n: usize, cols: usize) {
+    let demos: Vec<Demo> = TEN[..n].iter().map(|d| (d.0, d.1, d.2, Does::Nothing)).collect();
+    grid(stage, &demos, cols);
 }
 
 fn two_workspaces(stage: &mut Stage) {

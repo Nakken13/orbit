@@ -182,6 +182,10 @@ impl eframe::App for Bench {
         self.app.raw_input_hook(ctx, input);
     }
 
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        self.app.logic(ctx, frame);
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let t = self.at.elapsed();

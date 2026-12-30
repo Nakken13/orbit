@@ -14,8 +14,9 @@ impl App {
     pub(super) fn offscreen_marks(&mut self, ctx: &Context, queue: &[Attention]) {
         let (camera, w) = (self.doc.current().camera, self.doc.current());
         let view = camera.visible(self.view.w, self.view.h);
+        let top = if self.launch.shown { 120.0 } else { 82.0 };
         let frame =
-            Rect::from_min_max(pos2(34.0, 82.0), pos2(self.view.w as f32 - 34.0, self.view.h as f32 - 82.0));
+            Rect::from_min_max(pos2(34.0, top), pos2(self.view.w as f32 - 34.0, self.view.h as f32 - 82.0));
         if !frame.is_positive() {
             return;
         }

@@ -74,6 +74,6 @@ impl App {
         self.doc.workspaces.push(self.doc.templates[i].instantiate());
         self.switch_workspace(self.doc.workspaces.len() - 1);
         self.fit_all();
-        self.info("Terminals from a template start when you click them");
+        self.offer_launch(self.doc.current().sessions.iter().map(|s| s.id.clone()).collect());
     }
 }

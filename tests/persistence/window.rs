@@ -217,8 +217,13 @@ fn both_damaged_with_backups() {
     assert!(!w.app.dialog_open());
     assert_eq!(w.app.settings.favorites.len(), 2);
     assert_eq!(w.app.doc.current().name, "Client");
-    // These settings reopen every session.
-    assert_ne!(w.app.status(&w.app.doc.current().sessions[0]).kind, Status::Stopped);
+    // These settings reopen every session, once a thread has looked for its folder.
+    let start = Instant::now();
+    while w.app.status(&w.app.doc.current().sessions[0]).kind == Status::Stopped {
+        assert!(start.elapsed() < Duration::from_secs(10), "{:?}", w.app.launches());
+        std::thread::sleep(Duration::from_millis(10));
+        w.step(vec![]);
+    }
     w.close();
     assert!(dir.read("settings.json").contains("Cascadia Mono"));
     assert!(dir.read("workspaces.json").contains("Client"));

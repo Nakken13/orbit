@@ -179,7 +179,10 @@ impl App {
                 let place = place(key, physical_key);
                 if modifiers == Modifiers::NONE && key == Key::Escape {
                     // Escape first dismisses Orbit's own transient surfaces.
-                    if self.find.take().is_some() || std::mem::take(&mut self.queue_open) {
+                    if self.find.take().is_some()
+                        || std::mem::take(&mut self.queue_open)
+                        || std::mem::take(&mut self.launch.open)
+                    {
                         self.keys_down.insert(place, Taker::Shortcut);
                         return None;
                     }

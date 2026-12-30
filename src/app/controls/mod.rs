@@ -11,8 +11,8 @@ mod list;
 mod menu;
 
 use eframe::egui::{
-    Color32, Context, Painter, Rect, Response, Sense, StrokeKind, Ui, UiBuilder, UiKind, UiStackInfo, Vec2,
-    WidgetRect,
+    Color32, Context, Painter, PointerButton, Rect, Response, Sense, StrokeKind, Ui, UiBuilder, UiKind,
+    UiStackInfo, Vec2, WidgetRect,
 };
 
 use super::widgets::line;
@@ -40,6 +40,11 @@ pub struct State {
     pub disabled: bool,
     /// Only for the gallery: `ring_focused` draws the real ring, around the sliders of egui as well.
     pub focused: bool,
+}
+
+/// A control that reports a click was pressed with a key, not with the pointer.
+pub fn by_key(clicked: &Response) -> bool {
+    !clicked.clicked_by(PointerButton::Primary)
 }
 
 const POSED: &str = "orbit-posed";

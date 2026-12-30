@@ -41,6 +41,8 @@ without `orbit-hook.exe`, Claude sessions run but report no state.
 - **Closing** a running terminal asks first, then lets the program exit before ending it.
 - **Reopening** Orbit restores the layout. Nothing starts until you click Start or Resume, unless
   you enable starting every terminal in Settings.
+- **Starting several**: a group, a template or a whole workspace starts two terminals at a time. A line
+  under the workspace name counts them, names what failed and cancels what still waits.
 
 ### Shortcuts (all configurable in Settings)
 

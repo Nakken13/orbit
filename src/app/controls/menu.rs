@@ -2,10 +2,10 @@
 
 use eframe::egui::containers::menu::{MenuState, SubMenu};
 use eframe::egui::{
-    Id, Key, Modifiers, PointerButton, Popup, Rect, Response, Role, Ui, UiKind, Vec2, WidgetInfo, pos2, vec2,
+    Id, Key, Modifiers, Popup, Rect, Response, Role, Ui, UiKind, Vec2, WidgetInfo, pos2, vec2,
 };
 
-use super::{Blocked, Kind, Look, State, explain, place};
+use super::{Blocked, Kind, Look, State, by_key, explain, place};
 use crate::app::widgets::{measure, text};
 use crate::icons::{self, Icon};
 use crate::theme::{self, icon, size, space};
@@ -96,7 +96,7 @@ fn pressed() -> Id {
 
 /// By itself egui closes a menu only at a click of the pointer.
 pub(super) fn close_after_key(ui: &Ui, r: &Response) {
-    if r.clicked() && !r.clicked_by(PointerButton::Primary) {
+    if r.clicked() && by_key(r) {
         ui.close_kind(UiKind::Menu);
         ui.data_mut(|d| d.insert_temp(pressed(), true));
     }

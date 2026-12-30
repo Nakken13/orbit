@@ -9,6 +9,8 @@ What changes for the user, newest first. Nothing has been released yet: Orbit is
 - An inspector, with Ctrl+Shift+O or from the menu of a terminal: state and who reported it, last events, folder, branch, conversation, model and processes. A click copies a value.
 - Up to three notices show at once. Errors stay until you dismiss them, and a failed save offers Try again.
 - Deleting a template asks first.
+- Several terminals start two at a time, with their progress, the reason of each failure, cancel and retry. Settings change both limits.
+- The menu of a group starts its stopped terminals. A template that was just opened offers to start its terminals and shows their commands.
 - When the settings of Claude Code turn hooks off, the session is Unknown and says why, instead of keeping a state that nothing updates.
 - F2 renames the selected terminal or group, on the canvas.
 - Settings can restore the default of one shortcut, and a conflict stays shown beside its action.
@@ -28,6 +30,7 @@ What changes for the user, newest first. Nothing has been released yet: Orbit is
 
 ### Fixed
 
+- Quitting while a terminal was opening left its program running.
 - A settings or workspace file that could not be read was overwritten.
 - After Windows set its clock back, permission requests stayed hidden and a finished session ignored the next prompts.
 - An answered request of a subagent stayed open. A background session or a `/fork` copy could replace the conversation that Orbit follows, and `/resume` to an earlier conversation was not followed.

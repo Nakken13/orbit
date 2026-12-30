@@ -111,6 +111,7 @@ Two corners. A bar shows only what exists; planned features get no control.
 | Place | Content |
 |---|---|
 | Top left | Workspace menu, then Back |
+| Under the workspace name | While several terminals start: how many, Cancel, and a list on click. Gone by itself unless one failed. Also the offer to start a template |
 | Top center | Error, Permission, Waiting, Limited, Response, then Working, total, queue. Zero counts are hidden |
 | Top right | Search, Settings |
 | Bottom center | New terminal; the selection toolbar replaces it |

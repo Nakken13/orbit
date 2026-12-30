@@ -5,7 +5,7 @@ use std::time::{Duration, SystemTime};
 
 use orbit::platform::uuid_v4;
 
-use super::{Does, SCENE, Scene, TEN, grid};
+use super::{SCENE, Scene, stopped};
 
 const LAYOUT: &str = include_str!("../../../tests/persistence/workspaces.v1.json");
 
@@ -14,7 +14,7 @@ pub const SCENES: &[Scene] = &[
     Scene {
         name: "restore",
         build: |s| {
-            grid(s, &TEN[..4].iter().map(|d| (d.0, d.1, d.2, Does::Nothing)).collect::<Vec<_>>(), 2);
+            stopped(s, 4, 2);
             // Every second one has a conversation to resume.
             for id in s.ids.clone().iter().step_by(2) {
                 s.app.doc.current_mut().session_mut(id).unwrap().conversation = Some(uuid_v4());

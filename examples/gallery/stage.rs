@@ -18,6 +18,8 @@ pub struct Stage {
     /// What each of them does.
     pub does: Vec<Does>,
     pub started: Vec<String>,
+    /// Sessions that a scene has taken out for a moment.
+    pub kept: Vec<Session>,
     base: PathBuf,
 }
 
@@ -51,13 +53,15 @@ pub enum Spot {
     /// Fractions of the frame of a session.
     Session(usize, f64, f64),
     World(f64, f64),
+    /// Points from the top left corner of the window.
+    Window(f32, f32),
     /// The topmost text that reads exactly like this.
     Text(&'static str),
 }
 
 impl Stage {
     pub fn new(app: App, base: &Path) -> Self {
-        Self { app, ids: vec![], does: vec![], started: vec![], base: base.to_owned() }
+        Self { app, ids: vec![], does: vec![], started: vec![], kept: vec![], base: base.to_owned() }
     }
 
     /// Folder of the saved files.
@@ -99,6 +103,7 @@ impl Stage {
     pub fn find(&self, spot: Spot, labels: &[Label]) -> Option<Pos2> {
         let (x, y) = match spot {
             Spot::World(x, y) => (x, y),
+            Spot::Window(x, y) => return Some(pos2(x, y)),
             Spot::Session(i, fx, fy) => {
                 let Rect { x, y, w, h } = self.app.doc.current().session(&self.ids[i])?.rect;
                 (x + w * fx, y + h * fy)

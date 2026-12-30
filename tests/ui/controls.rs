@@ -6,11 +6,11 @@ use std::time::{Duration, Instant};
 use eframe::egui::epaint::Shape;
 use eframe::egui::{Event, Key, Modifiers, Pos2, Rect, pos2, vec2};
 use orbit::geometry;
-use orbit::model::{Kind, Session, Workspace};
+use orbit::model::{Kind, Workspace};
 use orbit::settings::Action;
 use orbit::theme;
 
-use super::{CTRL, Ui, fixture, press};
+use super::{CTRL, Ui, press, tool};
 
 const EMPTY: Pos2 = pos2(1300.0, 700.0);
 
@@ -68,10 +68,7 @@ impl Ui {
     /// A terminal that was not started, in this folder.
     pub(super) fn stopped(&mut self, name: &str, dir: &Path) -> String {
         let rect = geometry::Rect::new(100.0, 100.0, 400.0, 260.0);
-        let s = Session::new(name, Kind::PowerShell, Some(dir.to_owned()), rect);
-        let id = s.id.clone();
-        self.app.doc.current_mut().sessions.push(s);
-        id
+        self.place(name, Kind::PowerShell, Some(dir.to_owned()), rect)
     }
 
     /// Opens the worktrees of the repository of a session, from its menu.
@@ -747,8 +744,7 @@ fn after_a_worktree() -> Ui {
     let mut ui = Ui::new();
     let dir = ui.repository();
     let id = ui.stopped("one", &dir);
-    let kind = Kind::Custom { program: fixture(), args: vec!["raw".into()] };
-    ui.app.doc.current_mut().sessions[0].kind = kind;
+    ui.app.doc.current_mut().sessions[0].kind = tool(&["raw"]);
     ui.show_worktrees(&id);
     ui.text("feat/new");
     ui.key(Key::Enter, Modifiers::NONE);

@@ -8,7 +8,7 @@ use super::controls::{Button, actions};
 use super::dialogs::{Outcome, modal, title};
 use super::status::{count, elapsed};
 use super::widgets::hint;
-use super::{App, Change, Save, Start};
+use super::{App, Change, Save};
 use crate::model::Document;
 use crate::persist::{self, Loaded, Saved};
 use crate::settings::Settings;
@@ -93,11 +93,7 @@ impl App {
         if !self.settings.reopen_sessions {
             return;
         }
-        for id in self.doc.current().sessions.iter().map(|s| s.id.clone()).collect::<Vec<_>>() {
-            if !self.live.contains_key(&id) {
-                self.start(&id, Start::Resume);
-            }
-        }
+        self.start_several(self.doc.current().sessions.iter().map(|s| s.id.clone()).collect());
     }
 
     /// Nothing is saved over the damaged file before an answer, so Escape does not close this
