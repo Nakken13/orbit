@@ -1,5 +1,7 @@
 # Orbit
 
+![Fifteen sessions on the canvas say that nothing needs your attention, then turn into the ring of the Orbit logo](assets/orbit-sessions.gif)
+
 A native Windows workspace for running many terminals, in particular Claude Code sessions, on one
 zoomable canvas. Orbit shows which session needs you and why.
 
