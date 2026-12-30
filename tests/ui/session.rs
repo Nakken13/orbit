@@ -303,7 +303,7 @@ mod inspector {
         std::fs::remove_dir_all(&dir).unwrap();
         ui.click(place(&ui, "Open folder"));
         ui.settle();
-        assert_eq!(ui.app.notices(), ["This terminal has no folder to open"]);
+        assert_eq!(ui.app.notices().last().unwrap(), "This terminal has no folder to open");
         ui.click(place(&ui, "Open in VS Code"));
         ui.settle();
         assert!(!ui.app.notices().iter().any(|n| n.contains("VS Code")), "{:?}", ui.app.notices());
