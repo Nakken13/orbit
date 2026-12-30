@@ -40,29 +40,45 @@ pub enum Icon {
     StarFilled,
 }
 
-/// The application icon: a ring with a core and a satellite on a dark rounded square.
+/// Rise of the logo's ring to the right, in radians.
+const TILT: f32 = -0.436;
+
+/// Whether the logo covers a point, in pixels of `assets/orbit_logo.png` from its centre. `gap` separates
+/// the planet from its ring.
+fn in_logo(x: f32, y: f32, gap: f32) -> bool {
+    let (sin, cos) = TILT.sin_cos();
+    let (along, across) = (x * cos + y * sin, y * cos - x * sin);
+    // Between two ellipses, grown by `by` on both sides.
+    let band = |by: f32| {
+        (along / (746.0 + by)).hypot((across - 3.0) / (187.0 + by)) < 1.0
+            && (along / (600.0 - by)).hypot(across / (70.0 - by)) > 1.0
+    };
+    let (front, distance) = (across > 0.0, x.hypot(y));
+    let ring = band(0.0) && (front || distance > 330.0 + gap);
+    ring || distance < 330.0 && !(front && band(gap))
+}
+
+/// The application icon: the logo on a dark rounded square.
 pub fn app_icon(size: u32) -> eframe::egui::IconData {
+    /// Samples per pixel, in each direction.
+    const FINE: u32 = 6;
     let s = size as f32;
     let cover = |d: f32| (0.5 - d * s).clamp(0.0, 1.0);
+    // The margin of the logo is cropped: 683 of its pixels become 43% of the width.
+    let scale = 683.0 / 0.43;
+    // Wider in small icons, where the planet and the ring would run together.
+    let gap = (1.2 * scale / s).clamp(45.0, 65.0);
     let mut rgba = Vec::with_capacity((size * size * 4) as usize);
     for y in 0..size {
         for x in 0..size {
             let (u, v) = ((x as f32 + 0.5) / s - 0.5, (y as f32 + 0.5) / s - 0.5);
             let (qx, qy) = (u.abs() - 0.28, v.abs() - 0.28);
             let square = qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - 0.2;
-            let ring = (u.hypot(v) - 0.27).abs() - 0.028;
-            let core = u.hypot(v) - 0.095;
-            let moon = (u - 0.19).hypot(v + 0.19) - 0.085;
-            // The satellite cuts a gap into the ring so both stay readable at 16 pixels.
-            let light = cover(ring) * (1.0 - cover(moon - 0.04));
-            let light = light.max(cover(core));
-            let accent = cover(moon);
-            let mix = |bg: f32, fg: f32, hi: f32| {
-                let c = bg + (fg - bg) * light;
-                (c + (hi - c) * accent) as u8
-            };
-            rgba.extend([mix(24.0, 237.0, 234.0), mix(24.0, 237.0, 183.0), mix(27.0, 239.0, 106.0)]);
-            rgba.push((cover(square) * 255.0) as u8);
+            let at = |pixel: u32, i: u32| ((pixel as f32 + (i as f32 + 0.5) / FINE as f32) / s - 0.5) * scale;
+            let hits = (0..FINE * FINE).filter(|i| in_logo(at(x, i % FINE), at(y, i / FINE), gap)).count();
+            let light = hits as f32 / (FINE * FINE) as f32;
+            let mix = |dark: f32| (dark + (245.0 - dark) * light) as u8;
+            rgba.extend([mix(11.0), mix(11.0), mix(12.0), (cover(square) * 255.0) as u8]);
         }
     }
     eframe::egui::IconData { rgba, width: size, height: size }
@@ -88,9 +104,22 @@ pub fn draw(p: &Painter, icon: Icon, rect: Rect, color: Color32) {
     };
     match icon {
         Icon::Orbit => {
-            ring(8.0, 8.0, 5.6);
-            dot(8.0, 8.0, 1.9);
-            dot(12.0, 4.0, 1.7);
+            // The logo with a ring as thin as the lines of the other icons.
+            let (sin, cos) = TILT.sin_cos();
+            let tilt = |(u, v): (f32, f32)| (8.0 + u * cos - v * sin, 8.0 + u * sin + v * cos);
+            let front = |u: f32| 1.7 * (1.0 - (u / 7.0).powi(2)).sqrt();
+            let planet = (0..96).map(|i| std::f32::consts::TAU * i as f32 / 96.0);
+            let planet: Vec<(f32, f32)> = planet.map(|a| (4.0 * a.cos(), 4.0 * a.sin())).collect();
+            let fill = |pts: Vec<(f32, f32)>| {
+                let pts = pts.into_iter().map(tilt).map(|(x, y)| at(x, y)).collect();
+                p.add(Shape::convex_polygon(pts, color, Stroke::NONE));
+            };
+            fill(planet.iter().map(|&(u, v)| (u, v.min(front(u) - 1.4))).collect());
+            fill(planet.iter().copied().filter(|&(u, v)| v > front(u) + 1.4).collect());
+            // Open at the back, where the planet hides it.
+            let arc = std::f32::consts::PI + 2.0 * 0.87;
+            let around = (0..=48).map(|i| arc * i as f32 / 48.0 - 0.87);
+            line(&around.map(|a| tilt((7.0 * a.cos(), 1.7 * a.sin()))).collect::<Vec<_>>());
         }
         Icon::Claude => {
             for i in 0..4 {
@@ -279,6 +308,47 @@ pub fn draw(p: &Painter, icon: Icon, rect: Rect, color: Color32) {
                 p.add(Shape::mesh(fill));
             }
             line(&pts);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::app_icon;
+
+    /// Width, samples per pixel and pixels.
+    fn decode(png: &[u8]) -> (usize, usize, Vec<u8>) {
+        let mut reader = png::Decoder::new(std::io::Cursor::new(png)).read_info().unwrap();
+        let mut data = vec![0; reader.output_buffer_size().unwrap()];
+        let info = reader.next_frame(&mut data).unwrap();
+        (info.width as usize, info.color_type.samples(), data)
+    }
+
+    #[test]
+    fn app_icon_follows_the_logo() {
+        let (side, samples, logo) = decode(include_bytes!("../assets/orbit_logo.png"));
+        let (mut both, mut either) = (0, 0);
+        for (i, p) in app_icon(256).rgba.chunks(4).enumerate() {
+            // The icon crops the margin of the logo: 683 of its pixels become 43% of the width.
+            let at = |k: usize| ((k as f32 + 0.5) / 256.0 - 0.5) * 683.0 / 0.43 + side as f32 / 2.0;
+            let (x, y) = (at(i % 256) as usize, at(i / 256) as usize);
+            let (drawn, wanted) = (p[0] > 128, logo[(y * side + x) * samples] > 128);
+            both += usize::from(drawn && wanted);
+            either += usize::from(drawn || wanted);
+        }
+        let overlap = both as f32 / either as f32;
+        assert!(overlap > 0.97, "the icon covers {overlap} of the logo");
+    }
+
+    #[test]
+    fn program_file_has_the_window_icon() {
+        let ico = include_bytes!("../assets/orbit.ico");
+        let int = |at: usize| u32::from_le_bytes(ico[at..at + 4].try_into().unwrap()) as usize;
+        for entry in 0..usize::from(ico[4]) {
+            let head = 6 + 16 * entry;
+            let (len, start) = (int(head + 8), int(head + 12));
+            let (side, _, rgba) = decode(&ico[start..start + len]);
+            assert!(rgba == app_icon(side as u32).rgba, "run `make_icon`: {side} px differs");
         }
     }
 }
