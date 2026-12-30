@@ -7,6 +7,7 @@ use std::process::Command;
 use parking_lot::{Mutex, MutexGuard};
 
 use orbit::git::Error;
+use orbit::git::conflicts::Place;
 use orbit::git::query::{self, Change, Changes, Diff, Head, Kind, LineKind, Upstream};
 
 /// Tests take turns: dozens of Git processes at once would reach the time limit on a busy computer.
@@ -716,6 +717,23 @@ fn a_submodule_cannot_lead_outside_the_computer() {
     assert_eq!(query::diff(&repo.root, &edited), Err(Error::Untrusted));
     assert_eq!(dirty(&repo.root), None);
     assert!(!trap.sprung());
+}
+
+/// The cache does this on its own for every session.
+#[test]
+fn finding_the_place_of_a_folder_cannot_lead_outside_the_computer() {
+    let repo = Repo::with(&[("a.txt", "one\n")]);
+    let share = repo.base.join("share");
+    let trap = Trap::behind(&share, "tree");
+    repo.write(".git/worktrees/x/gitdir", format!("{}\\tree\\.git\n", share.display()));
+    assert!(Place::of(&repo.root).is_some());
+    assert!(!trap.sprung(), "a record of a worktree");
+    std::fs::remove_dir(&share).unwrap();
+
+    let trap = Trap::new("HEAD");
+    repo.write("sub/.git", format!("gitdir: {}\n", trap.name));
+    assert!(Place::of(&repo.root.join("sub")).is_some());
+    assert!(!trap.sprung(), "a link to a repository");
 }
 
 /// Plants the start of a repository whose shared part is the trap.

@@ -12,7 +12,7 @@
 | `src/timeline.rs` | History of session events on disk: limits, clearing, pages |
 | `src/prompts.rs` | Prompts: saved data, filling of the variables, Markdown import and export |
 | `src/usage/` | Token counts from Claude Code transcripts: one line (`transcript`), all files (`index`), thread (`mod`) |
-| `src/git.rs`, `src/git/` | Repository metadata and worktrees. `trust`: rules judged from files. `checked`: the check before every question to Git. `run`: Git with a limit on time and output. `untracked`: files Git does not know. `query`: changes, diff, log, branches. `watch`: one thread that keeps the answers on screen up to date |
+| `src/git.rs`, `src/git/` | Repository metadata and worktrees. `trust`: rules judged from files. `checked`: the check before every question to Git. `run`: Git with a limit on time and output. `untracked`: files Git does not know. `query`: changes, diff, log, branches. `watch`: one thread that keeps the answers on screen up to date. `conflicts`: which sessions share a tree, and whether both edit. The same file is never claimed: file names do not cross the hook pipe |
 | `src/geometry/` | World rectangles and camera (`mod`), level of `detail`, `arrange`, `snap` |
 | `src/settings.rs` | Preferences |
 | `src/settings/shortcuts.rs` | Actions with their context and default shortcut, reserved defaults, conflicts |

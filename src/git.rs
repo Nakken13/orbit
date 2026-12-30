@@ -16,6 +16,7 @@ use parking_lot::Mutex;
 use crate::terminal::Waker;
 
 mod checked;
+pub mod conflicts;
 pub mod query;
 mod run;
 mod trust;
@@ -23,6 +24,7 @@ mod untracked;
 pub mod watch;
 
 use checked::Checked;
+use conflicts::Place;
 pub use run::Error;
 pub use trust::is_inert;
 use trust::{git_dirs, links, root_of, same_volume};
@@ -87,9 +89,7 @@ pub fn worktrees(dir: &Path) -> Result<Vec<Worktree>, String> {
         Some(head.trim().strip_prefix("ref: refs/heads/")?.to_owned())
     };
     let mut out = Vec::new();
-    if common.ends_with(".git")
-        && let Some(main) = common.parent()
-    {
+    if let Some(main) = main_tree(&common) {
         out.push(Worktree { path: main.to_owned(), branch: branch(&common) });
     }
     for entry in std::fs::read_dir(common.join("worktrees")).into_iter().flatten().flatten() {
@@ -101,6 +101,11 @@ pub fn worktrees(dir: &Path) -> Result<Vec<Worktree>, String> {
         }
     }
     Ok(out)
+}
+
+/// Working tree beside a shared Git directory. A bare repository and a submodule have none there.
+fn main_tree(common: &Path) -> Option<&Path> {
+    common.parent().filter(|_| common.ends_with(".git"))
 }
 
 /// Resolves `.` and `..` textually and uses Windows separators.
@@ -178,6 +183,7 @@ pub struct GitCache {
 #[derive(Default)]
 struct Slot {
     info: Option<RepoInfo>,
+    place: Option<Place>,
     requested: Option<Instant>,
 }
 
@@ -197,10 +203,11 @@ impl GitCache {
                         }
                         i
                     });
+                    let place = Place::of(&dir);
                     let mut map = cache.lock();
                     let slot = map.entry(dir).or_default();
-                    if slot.info != info {
-                        slot.info = info;
+                    if (&slot.info, &slot.place) != (&info, &place) {
+                        (slot.info, slot.place) = (info, place);
                         drop(map);
                         waker.wake(Duration::from_millis(100));
                     }
@@ -211,6 +218,15 @@ impl GitCache {
 
     /// Last known metadata. Schedules a refresh when stale.
     pub fn get(&self, dir: &Path) -> Option<RepoInfo> {
+        self.read(dir, |slot| slot.info.clone())
+    }
+
+    /// Where the folder belongs, for [`conflicts`]. Known and refreshed like the metadata.
+    pub fn place(&self, dir: &Path) -> Option<Place> {
+        self.read(dir, |slot| slot.place.clone())
+    }
+
+    fn read<T>(&self, dir: &Path, field: impl Fn(&Slot) -> Option<T>) -> Option<T> {
         let mut map = self.entries.lock();
         if !map.contains_key(dir) {
             map.insert(dir.to_owned(), Slot::default());
@@ -220,9 +236,13 @@ impl GitCache {
         {
             slot.requested = Some(Instant::now());
         }
-        slot.info.clone()
+        field(slot)
     }
 }
+
+/// Tests that need an answer from Git take turns: many of them at once would reach its time limit.
+#[cfg(test)]
+static TURN: Mutex<()> = Mutex::new(());
 
 /// Runs Git in a test, without the settings of this computer.
 #[cfg(test)]
@@ -253,6 +273,7 @@ mod tests {
 
     #[test]
     fn hostile_repositories_are_not_followed_or_executed() {
+        let _turn = TURN.lock();
         let base = std::env::temp_dir().join(format!("orbit-evil-{}", crate::platform::uuid_v4()));
         std::fs::create_dir_all(&base).unwrap();
         for target in
@@ -313,6 +334,7 @@ mod tests {
 
     #[test]
     fn inspects_and_creates_worktrees_in_a_fixture_repository() {
+        let _turn = TURN.lock();
         let base = std::env::temp_dir().join(format!("orbit-git-{}", crate::platform::uuid_v4()));
         let repo = base.join("demo");
         std::fs::create_dir_all(repo.join("sub")).unwrap();
