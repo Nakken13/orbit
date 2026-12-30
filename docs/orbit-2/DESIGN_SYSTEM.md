@@ -109,6 +109,7 @@ Two corners. A bar shows only what exists; planned features get no control.
 | Bottom center | New terminal; the selection toolbar replaces it |
 | Bottom right | One panel 200 wide: minimap 188x112 (188x92 when the window is narrower than 1600), zoom out, value, zoom in, fit, then the load line in 11 px |
 
+- Inspector: a panel 320 wide at the right edge, between the tools and the minimap, open or closed by the user and never by itself. Lines of 24: label, value, and at the end its age, replaced on hover by the copy sign. A click copies the value. What is not known reads Not available in Muted, with the reason in the tooltip. A path loses its beginning first. The canvas ends at the panel while at least 660 remain beside it; in a narrower window the panel lies over the canvas. When it opens over the active terminal the camera moves to show both, unless all of the terminal would then be too small to type in.
 - Selection toolbar, one terminal: Focus, Group, Folder, Duplicate, More, then Close. Several: count, Arrange, row, column, Group, Duplicate, then Close with the count. Close is last and neutral.
 - With `show_minimap` or `show_load` off, the panel loses that part and keeps the zoom row.
 - The workspace name takes up to 140 px, 120 in a compact window and 64 under 960 wide, then an ellipsis.

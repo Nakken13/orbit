@@ -67,6 +67,7 @@ impl App {
             ui.separator();
         }
         self.item(ui, Action::FocusTerminal);
+        self.item(ui, Action::Inspector);
         if Entry::new("Rename").show(ui).clicked() {
             self.dialog = Some(Dialog::rename_session(&s));
         }
@@ -79,10 +80,8 @@ impl App {
                 if Entry::new("Open in Explorer").show(ui).clicked() {
                     self.open_folder(id);
                 }
-                if Entry::new("Open in VS Code").show(ui).clicked()
-                    && !crate::platform::shell::open_in_vscode(&d)
-                {
-                    self.error("VS Code was not found");
+                if Entry::new("Open in VS Code").show(ui).clicked() {
+                    self.open_in_vscode(&d);
                 }
                 if Entry::new("Copy path").show(ui).clicked() {
                     self.set_clipboard(d.display().to_string());

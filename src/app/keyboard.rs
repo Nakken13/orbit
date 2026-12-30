@@ -17,6 +17,15 @@ pub(super) enum Taker {
     Shortcut,
 }
 
+/// Whether a panel has the keyboard, so that keys are neither for a terminal nor for the canvas.
+#[derive(Default)]
+pub(super) struct PanelKeys {
+    /// It was pressed last, or a control in it has the ring.
+    pub holds: bool,
+    /// The terminal that had the keyboard before.
+    pub took: Option<String>,
+}
+
 impl App {
     /// The terminal that owns the keyboard: active, readable, running, not covered by a dialog, and
     /// no control has the ring.
@@ -36,6 +45,35 @@ impl App {
         self.active = Some(id.to_owned());
         if self.dialog.is_none() {
             self.ctx.memory_mut(|m| m.stop_text_input());
+        }
+    }
+
+    /// A press in the panel takes the keyboard from the terminal, one elsewhere takes it from the panel.
+    pub(super) fn follow_panel(&mut self, ctx: &egui::Context, panel: &egui::Response) {
+        if self.dialog.is_some() {
+            return;
+        }
+        let pressed = ctx.input(|i| i.pointer.any_pressed().then(|| i.pointer.interact_pos()).flatten());
+        let ring = ctx.memory(|m| m.focused());
+        let has =
+            |id| ctx.viewport(|v| v.this_pass.widgets.get(id).map(|w| w.layer_id)) == Some(panel.layer_id);
+        if let Some(at) = pressed {
+            let inside = panel.rect.contains(at) && ctx.layer_id_at(at) == Some(panel.layer_id);
+            self.inspector.keys.holds = inside;
+            // egui leaves the ring where it was until the button is released.
+            if let Some(id) = ring.filter(|id| has(*id) != inside) {
+                ctx.memory_mut(|m| m.surrender_focus(id));
+            }
+            if !inside {
+                self.inspector.keys.took = None;
+            } else if let Some(id) = self.active.take() {
+                self.select_only(&id);
+                self.inspector.keys.took = Some(id);
+            }
+        } else if let Some(id) = ring {
+            self.inspector.keys.holds = has(id);
+        } else if self.active.is_some() {
+            self.inspector.keys.holds = false;
         }
     }
 
@@ -60,7 +98,9 @@ impl App {
         }
         let target = self.keyboard_target(ctx);
         let taker = target.clone().map_or(Taker::Interface, Taker::Terminal);
-        let control = ctx.memory(|m| m.focused()).is_some() || egui::Popup::is_any_open(ctx);
+        let control = ctx.memory(|m| m.focused()).is_some()
+            || egui::Popup::is_any_open(ctx)
+            || self.inspector.keys.holds;
         let typing = target.is_some() || self.dialog.is_some() || ctx.text_edit_focused();
         // Meant for the active terminal, which cannot take it now.
         let lost = !typing && !control && self.expects_text();

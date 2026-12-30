@@ -8,6 +8,7 @@ mod clipboard;
 pub mod controls;
 mod dialogs;
 mod edit;
+pub(crate) mod inspector;
 mod keyboard;
 mod restore;
 mod sessions;
@@ -177,6 +178,7 @@ pub struct App {
     find: Option<dialogs::Find>,
     queue_open: bool,
     diagnostics: Option<dialogs::Diagnostics>,
+    inspector: inspector::Inspector,
     choice: Option<dialogs::Choice>,
     notice: Option<(Notice, Instant)>,
     /// Problems found while starting. Each stays until dismissed: unsaved work may depend on it.
@@ -279,6 +281,7 @@ impl App {
             find: None,
             queue_open: false,
             diagnostics: None,
+            inspector: inspector::Inspector::default(),
             choice: None,
             notice: None,
             problems: notices,
@@ -449,6 +452,7 @@ impl App {
             Action::CloseTerminal => self.request_close(self.selection.clone()),
             Action::Copy => self.copy(),
             Action::Paste => self.paste(),
+            Action::Inspector => self.toggle_inspector(),
             Action::Minimap => {
                 self.settings.show_minimap = !self.settings.show_minimap;
                 self.save_settings();
@@ -561,7 +565,7 @@ impl eframe::App for App {
         }
         self.glyphs.begin_frame(&ctx);
         let area = ui.max_rect();
-        self.view = geo::Rect::new(0.0, 0.0, area.width().into(), area.height().into());
+        self.place_view(&ctx, area);
         self.step_camera(dt);
         self.draw_canvas(ui);
         self.draw_chrome(&ctx);

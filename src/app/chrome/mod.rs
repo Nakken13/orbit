@@ -15,7 +15,7 @@ use eframe::egui::{Align2, Area, Context, Id, Order, Vec2};
 use super::App;
 use crate::settings::Action;
 
-fn floating(id: &str, align: Align2, offset: Vec2) -> Area {
+pub(super) fn floating(id: &str, align: Align2, offset: Vec2) -> Area {
     Area::new(Id::unique(id)).anchor(align, offset).order(Order::Middle).fade_in(false)
 }
 
@@ -31,11 +31,13 @@ impl App {
             self.minimap(ctx);
         }
         // The selection toolbar needs the room in a narrow window.
-        let crowded = self.view.w < 780.0 && (!self.selection.is_empty() || self.selected_group.is_some());
+        let crowded = ctx.content_rect().width() < 780.0
+            && (!self.selection.is_empty() || self.selected_group.is_some());
         if self.settings.blocks.load.show_load && !crowded {
             self.load_bar(ctx);
         }
         self.toolbar(ctx);
+        self.inspector_panel(ctx);
         if self.queue_open {
             self.queue_panel(ctx, &queue);
         }

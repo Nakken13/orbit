@@ -1,8 +1,10 @@
-//! Replaces the values that change from one run to the next: waiting times and computer load.
+//! Replaces the values that change from one run to the next: waiting times, computer load, and what the
+//! inspector measures.
 //!
 //! The application has no switch for this, so the text is replaced after the window was drawn and
 //! before it is painted. What is around it was placed for the real value, so a capture is only
-//! taken while every real value is as wide as the one shown instead. The load bar has fixed places.
+//! taken while every real value is as wide as the one shown instead. The load bar and the inspector have
+//! fixed places.
 
 use std::sync::Arc;
 
@@ -31,6 +33,7 @@ pub fn apply(ctx: &Context) -> (Vec<Label>, bool) {
     layers.extend(ctx.memory(|m| m.layer_ids().collect::<Vec<_>>()));
     layers.dedup();
     let load_bar = LayerId::new(Order::Middle, Id::unique("load"));
+    let inspector = LayerId::new(Order::Middle, Id::unique("inspector"));
     let mut labels = Vec::new();
     let mut moved = false;
     for layer in layers {
@@ -40,6 +43,13 @@ pub fn apply(ctx: &Context) -> (Vec<Label>, bool) {
         for (i, mut clipped) in shapes.into_iter().enumerate() {
             let mut changed = false;
             texts(&mut clipped.shape, &mut |t| {
+                let text = t.galley.text();
+                if let Some(new) = fixed_fact(text).filter(|_| layer == inspector) {
+                    let left = t.pos.x;
+                    replace(ctx, t, new.to_owned());
+                    t.pos.x = left;
+                    changed = true;
+                }
                 let text = t.galley.text();
                 let new = if layer == load_bar {
                     is_load(text).then(|| loads.next().map(|l| (*l).to_owned())).flatten()
@@ -90,6 +100,20 @@ fn replace(ctx: &Context, shape: &mut TextShape, text: String) -> bool {
     wider == 0.0
 }
 
+/// Another value of the same form, for a process number, a size, a load or a conversation.
+fn fixed_fact(text: &str) -> Option<&'static str> {
+    let number = |t: &str| t.parse::<f32>().is_ok();
+    let hex = |t: &str| t.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-');
+    match text {
+        t if t.strip_suffix(" MB").is_some_and(number) => Some("84 MB"),
+        t if t.strip_suffix('%').is_some_and(number) => Some("1.2%"),
+        t if t.len() == 36 && hex(t) => Some("3f2a9c1e-7b40-4d1c-9e55-0c8d2f6a1b73"),
+        // The number of processes is shorter.
+        t if t.len() > 2 && t.parse::<u32>().is_ok() => Some("12840"),
+        _ => None,
+    }
+}
+
 fn is_load(text: &str) -> bool {
     text == "–" || text.strip_suffix('%').is_some_and(|n| n.parse::<u8>().is_ok())
 }
@@ -131,6 +155,18 @@ mod tests {
         for (labels, moved) in seen {
             assert_eq!(labels.iter().map(|l| l.text.as_str()).collect::<Vec<_>>(), ["Working  42s"]);
             assert!(!moved);
+        }
+    }
+
+    #[test]
+    fn measured_facts_are_replaced() {
+        for (real, shown) in [("7 MB", "84 MB"), ("0.3%", "1.2%"), ("31044", "12840")] {
+            assert_eq!(fixed_fact(real), Some(shown));
+        }
+        let id = "c3a1f0de-1111-4222-8333-444455556666";
+        assert_eq!(fixed_fact(id).map(str::len), Some(id.len()));
+        for text in ["2", "Not available", "main", "Under 1 MB", "42s", ""] {
+            assert_eq!(fixed_fact(text), None, "{text}");
         }
     }
 

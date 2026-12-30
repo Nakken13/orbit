@@ -3,6 +3,7 @@
 mod canvas;
 mod controls;
 mod dialogs;
+mod inspector;
 mod menus;
 mod messages;
 pub mod programs;
@@ -54,8 +55,15 @@ const SCENE: Scene = Scene {
 };
 
 pub fn all() -> impl Iterator<Item = &'static Scene> {
-    let families =
-        [start::SCENES, canvas::SCENES, menus::SCENES, dialogs::SCENES, controls::SCENES, messages::SCENES];
+    let families = [
+        start::SCENES,
+        canvas::SCENES,
+        inspector::SCENES,
+        menus::SCENES,
+        dialogs::SCENES,
+        controls::SCENES,
+        messages::SCENES,
+    ];
     families.into_iter().flatten()
 }
 

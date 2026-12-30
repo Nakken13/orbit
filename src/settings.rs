@@ -53,6 +53,7 @@ pub struct Blocks {
     #[serde(flatten)]
     pub load: crate::app::chrome::monitor::LoadBar,
     pub readable: crate::geometry::Readable,
+    pub inspector: crate::app::inspector::Preferences,
 }
 
 impl Saved for Settings {

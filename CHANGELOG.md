@@ -6,6 +6,7 @@ What changes for the user, newest first. Nothing has been released yet: Orbit is
 
 ### Added
 
+- An inspector, with Ctrl+Shift+O or from the menu of a terminal: state and who reported it, last events, folder, branch, conversation, model and processes. A click copies a value.
 - When the settings of Claude Code turn hooks off, the session is Unknown and says why, instead of keeping a state that nothing updates.
 - F2 renames the selected terminal or group, on the canvas.
 - Settings can restore the default of one shortcut, and a conflict stays shown beside its action.

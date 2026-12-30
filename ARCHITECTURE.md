@@ -19,6 +19,7 @@
 | `src/app/mod.rs` | Window state, lifecycle and the frame loop |
 | `src/app/{sessions,camera,edit,clipboard,restore}.rs` | Starting and ending sessions; camera movement; layout edits; copy and paste; damaged files and reopening |
 | `src/app/{keyboard,status,widgets}.rs` | Keyboard owner; session states shown to the user; painting helpers |
+| `src/app/inspector.rs` | Panel about the selected session. `SLOTS` takes the sections of other features |
 | `src/app/controls/` | Buttons, fields, choices, menus, lists and parts of forms with all their states, and the ring of the keyboard |
 | `src/app/canvas/` | Order of drawing (`mod`), terminal frames (`card/`), pointer input (`input/`), group frames (`frames`) |
 | `src/app/chrome/` | Floating bars, one file each: `identity`, `attention`, `toolbar`, `minimap`, `monitor`, `marks`, `menus`, `notices`, `empty` |
@@ -28,7 +29,7 @@
 
 Output: reader thread, emulator, `Waker`. The wake delay depends on visibility: 4 ms active, 33 ms
 interactive, 250 ms preview, none in overview, off-screen or minimized. An idle window draws
-only the load bar, every 2 s; without that bar it draws nothing.
+only the load bar and the open inspector, every 2 s; without them it draws nothing.
 
 The level of a card (interactive, preview, overview) comes from the height of its text cells in physical
 pixels and from its size on screen (`src/geometry/detail.rs`), with a margin to leave a level. It is held
@@ -49,6 +50,11 @@ the current state, goes to `Hub::feed`, a bounded list that any number of reader
 
 Closing: the console is closed, the program gets a grace period, then only its own process is ended.
 Quitting waits for terminals that are still closing.
+
+The inspector takes a strip at the right: `App::view` is what remains, so fit, focus and the marks of sessions
+out of view keep clear of it. It follows `Hub::feed` and measures the processes of one session every 2 s on a
+thread, both only while it is drawn. A press in it takes the keyboard from the terminal; closing it gives it
+back (`PanelKeys` in `src/app/keyboard.rs`).
 
 ## Saved data
 

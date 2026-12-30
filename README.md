@@ -35,6 +35,8 @@ without `orbit-hook.exe`, Claude sessions run but report no state.
   a program; only resizing its frame does.
 - **Attention**: the top bar counts sessions by state. `Ctrl+Shift+J` goes to the most urgent one.
   Acknowledging silences an alert; it does not answer it.
+- **Inspector**: `Ctrl+Shift+O` or the menu of a terminal shows its state and who reported it, last
+  events, folder, branch, conversation, model and processes. Click a value to copy it.
 - **Computer load**: the bottom right bar shows CPU, memory and GPU use. Hide it in Settings.
 - **Closing** a running terminal asks first, then lets the program exit before ending it.
 - **Reopening** Orbit restores the layout. Nothing starts until you click Start or Resume, unless
@@ -55,6 +57,7 @@ without `orbit-hook.exe`, Claude sessions run but report no state.
 | Rename the selected terminal or group | F2, on the canvas only |
 | Close terminal | Ctrl+Shift+W |
 | Copy / paste | Ctrl+Shift+C / Ctrl+Shift+V |
+| Inspector | Ctrl+Shift+O |
 | Minimap / settings | Ctrl+Shift+M / Ctrl+Shift+, |
 | Undo / redo layout | Ctrl+Z / Ctrl+Y (go to the program while a terminal is active) |
 
