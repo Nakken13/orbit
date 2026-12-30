@@ -10,6 +10,7 @@
 | `src/objects/` | Canvas objects beside terminals: saved data, one file per kind of content |
 | `src/persist.rs` | Versioned JSON, atomic replacement, upgrades, backups |
 | `src/timeline.rs` | History of session events on disk: limits, clearing, pages |
+| `src/prompts.rs` | Prompts: saved data, filling of the variables, Markdown import and export |
 | `src/git.rs` | Repository metadata read from files; Git runs only for the opt-in dirty check and worktree creation |
 | `src/geometry/` | World rectangles and camera (`mod`), level of `detail`, `arrange`, `snap` |
 | `src/settings.rs` | Preferences |
@@ -92,6 +93,25 @@ limits are applied at start, then with the first event of each day and whenever 
 trust the clock: one set far ahead makes everything too old.
 
 The window does not start it yet: that comes with the view that can clear it and turn it off.
+
+### Prompts
+
+`prompts.rs` keeps the prompts in `prompts.json`, a `Saved` document with its own version. A prompt is for every
+folder or for one project folder and what is below it.
+
+`fill` replaces six names between double braces in one pass. A value is never read again, nothing is run and no
+environment variable is read. A name without a value, or that Orbit does not know, stays in the text and is listed.
+A text longer than 1 MB is refused.
+
+A prompt is exported as one Markdown file: a header of `field: value` lines, with values written as JSON, then the
+body as it is. It holds everything but the identifier, so also the project folder and the last use. A failed export
+leaves no file. An import is three steps: `read_files` reads all the files or gives every problem, `Library::review`
+finds the prompts with the same name for the same project, and `Library::import` applies what the user chose. By
+default nothing stored changes, and a file is skipped only when a prompt of that name is stored or when an earlier
+file has the same text. The path of an imported project is only compared, never opened, because it may lead to
+another computer.
+
+No window uses it yet: that comes with the prompt library.
 
 ## Trust boundaries
 
