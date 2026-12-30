@@ -1,12 +1,13 @@
 //! Questions before closing, ending, deleting or quitting.
 
-use eframe::egui::{Context, RichText, Sense, Ui, ViewportCommand, vec2};
+use eframe::egui::{Context, RichText, Sense, Ui, Vec2, ViewportCommand};
 
 use super::{Outcome, actions, modal, title};
+use crate::app::status::count;
 use crate::app::widgets::{danger, hint, secondary};
 use crate::app::{App, Live};
 use crate::icons;
-use crate::theme;
+use crate::theme::{self, icon};
 
 impl App {
     /// Two-button question. Returns `Some(true)` when confirmed.
@@ -40,10 +41,10 @@ impl App {
             {
                 let st = self.status(s);
                 ui.horizontal(|ui| {
-                    let (r, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
+                    let (r, _) = ui.allocate_exact_size(Vec2::splat(icon::BAR), Sense::hover());
                     icons::draw(ui.painter(), st.kind.icon(), r, st.kind.color());
                     ui.label(RichText::new(&s.name).color(theme::TEXT));
-                    ui.label(RichText::new(st.kind.label()).color(theme::SECONDARY));
+                    ui.label(RichText::new(st.words()).color(theme::SECONDARY));
                 });
             }
         }
@@ -124,7 +125,10 @@ impl App {
             &format!("Delete {}?", self.doc.current().name),
             |ui| {
                 self.list_running(ui, &ids);
-                ui.label(format!("Its layout and {} terminal{} are removed from Orbit. Files and conversations are not touched.", ids.len(), if ids.len() == 1 { "" } else { "s" }));
+                ui.label(format!(
+                    "Its layout and {} are removed from Orbit. Files and conversations are not touched.",
+                    count(ids.len(), "terminal")
+                ));
             },
             "Delete",
         );

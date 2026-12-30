@@ -6,7 +6,7 @@ use super::input;
 use crate::app::App;
 use crate::app::widgets::{icon_button, panel};
 use crate::icons::Icon;
-use crate::theme;
+use crate::theme::{self, bar, space};
 
 pub struct Find {
     id: String,
@@ -30,10 +30,10 @@ impl App {
         let mut step = None;
         let mut close = false;
         egui::Area::new(Id::unique("find"))
-            .anchor(Align2::RIGHT_TOP, vec2(-14.0, 62.0))
+            .anchor(Align2::RIGHT_TOP, vec2(-bar::EDGE, bar::EDGE + bar::HEIGHT + space::M))
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
-                panel().show(ui, |ui| {
+                panel(ui.ctx()).show(ui, |ui| {
                     ui.horizontal(|ui| {
                         let r =
                             ui.add(input(&mut f.query).hint_text("Find in terminal").desired_width(210.0));

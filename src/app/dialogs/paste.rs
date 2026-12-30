@@ -5,7 +5,7 @@ use eframe::egui::{self, Context, RichText, ScrollArea};
 use super::{Outcome, actions, modal, title};
 use crate::app::App;
 use crate::app::widgets::{primary, secondary};
-use crate::theme;
+use crate::theme::{self, radius, space};
 
 const PASTE_COLUMNS: usize = 56;
 
@@ -15,7 +15,8 @@ impl App {
         let ((ok, cancel), dismissed) = modal(ctx, 460.0, |ui| {
             title(ui, &format!("Paste {lines} lines?"));
             ui.label("This shell runs each line as soon as it arrives.");
-            egui::Frame::new().fill(theme::CANVAS).corner_radius(6).inner_margin(8).show(ui, |ui| {
+            let frame = egui::Frame::new().fill(theme::CANVAS);
+            frame.corner_radius(radius::CONTROL).inner_margin(space::S).show(ui, |ui| {
                 // Everything is shown, with control characters visible: this is what will run.
                 let rows = paste_rows(content);
                 ui.spacing_mut().item_spacing.y = 0.0;

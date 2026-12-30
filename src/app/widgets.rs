@@ -4,17 +4,20 @@ use std::sync::Arc;
 
 use eframe::egui::text::{LayoutJob, TextWrapping};
 use eframe::egui::{
-    self, Align2, Color32, CornerRadius, FontId, Frame, Galley, Margin, Painter, Pos2, Rect, Response, Sense,
-    Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
+    self, Align2, Color32, Context, FontId, Frame, Galley, Painter, Pos2, Rect, Response, Sense, Stroke,
+    StrokeKind, Ui, Vec2, pos2, vec2,
 };
 
 use super::status::{Status, elapsed};
 use crate::icons::{self, Icon};
-use crate::theme;
+use crate::theme::{self, border, icon, radius, size, space};
 
-/// Font sizes step by half a point so zooming does not fill the glyph atlas.
-pub fn quantize(size: f32) -> f32 {
-    (size * 2.0).round() / 2.0
+/// Smallest text button. Those inside a frame have the same height.
+pub const BUTTON: Vec2 = vec2(88.0, 30.0);
+
+/// Line of a width taken from `border`, in whole physical pixels.
+pub fn line(ctx: &Context, width: f32, color: Color32) -> Stroke {
+    Stroke::new(border::whole(width, ctx.pixels_per_point()), color)
 }
 
 /// Single line cut with an ellipsis at `width`.
@@ -39,12 +42,12 @@ pub fn measure(p: &Painter, text: &str, font: FontId) -> f32 {
     p.layout_no_wrap(text.to_owned(), font, Color32::WHITE).size().x
 }
 
-pub fn panel() -> Frame {
+pub fn panel(ctx: &Context) -> Frame {
     Frame::new()
         .fill(theme::SURFACE)
-        .stroke(Stroke::new(1.0, theme::BORDER))
-        .corner_radius(CornerRadius::same(9))
-        .inner_margin(Margin::same(4))
+        .stroke(line(ctx, border::NORMAL, theme::BORDER))
+        .corner_radius(radius::PANEL)
+        .inner_margin(space::XS)
 }
 
 /// Icon button with a tooltip that doubles as its accessible name.
@@ -53,7 +56,7 @@ pub fn icon_button(ui: &mut Ui, icon: Icon, tip: &str) -> Response {
 }
 
 pub fn icon_toggle(ui: &mut Ui, icon: Icon, tip: &str, on: bool) -> Response {
-    let (rect, r) = ui.allocate_exact_size(Vec2::splat(28.0), Sense::click());
+    let (rect, r) = ui.allocate_exact_size(Vec2::splat(icon::HIT), Sense::click());
     paint_button(ui, &r, rect, on);
     let color = if !ui.is_enabled() {
         theme::BORDER_HOVER
@@ -62,32 +65,34 @@ pub fn icon_toggle(ui: &mut Ui, icon: Icon, tip: &str, on: bool) -> Response {
     } else {
         theme::SECONDARY
     };
-    icons::draw(ui.painter(), icon, Rect::from_center_size(rect.center(), Vec2::splat(16.0)), color);
+    icons::draw(ui.painter(), icon, Rect::from_center_size(rect.center(), Vec2::splat(icon::BAR)), color);
     r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), tip));
     r.on_hover_text(tip)
 }
 
 /// Icon followed by a label.
 pub fn icon_label_button(ui: &mut Ui, icon: Icon, color: Color32, label: &str, tip: &str) -> Response {
-    let font = theme::ui_font(13.0);
-    let width = 30.0 + measure(ui.painter(), label, font.clone()) + 10.0;
-    let (rect, r) = ui.allocate_exact_size(vec2(width, 28.0), Sense::click());
+    let font = theme::ui_font(size::BODY);
+    let before = space::S + icon::BAR + space::XS;
+    let width = before + measure(ui.painter(), label, font.clone()) + space::S;
+    let (rect, r) = ui.allocate_exact_size(vec2(width, icon::HIT), Sense::click());
     paint_button(ui, &r, rect, false);
-    let at = pos2(rect.left() + 16.0, rect.center().y);
-    icons::draw(ui.painter(), icon, Rect::from_center_size(at, Vec2::splat(15.0)), color);
-    text(ui.painter(), pos2(rect.left() + 29.0, rect.center().y), label, font, theme::TEXT, width);
+    let at = pos2(rect.left() + space::S + icon::BAR / 2.0, rect.center().y);
+    icons::draw(ui.painter(), icon, Rect::from_center_size(at, Vec2::splat(icon::BAR)), color);
+    text(ui.painter(), pos2(rect.left() + before, rect.center().y), label, font, theme::TEXT, width);
     r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), tip));
     r.on_hover_text(tip)
 }
 
 fn paint_button(ui: &Ui, r: &Response, rect: Rect, on: bool) {
     if r.is_pointer_button_down_on() || on {
-        ui.painter().rect_filled(rect, 6.0, theme::HOVER);
+        ui.painter().rect_filled(rect, radius::CONTROL, theme::HOVER);
     } else if r.hovered() {
-        ui.painter().rect_filled(rect, 6.0, theme::RAISED);
+        ui.painter().rect_filled(rect, radius::CONTROL, theme::RAISED);
     }
     if r.has_focus() {
-        ui.painter().rect_stroke(rect, 6.0, Stroke::new(1.0, theme::FOCUS), StrokeKind::Inside);
+        let focus = line(ui.ctx(), border::NORMAL, theme::FOCUS);
+        ui.painter().rect_stroke(rect, radius::CONTROL, focus, StrokeKind::Inside);
     }
 }
 
@@ -102,46 +107,58 @@ pub fn primary(ui: &mut Ui, enabled: bool, label: &str) -> Response {
         )
         .fill(theme::TEXT)
         .stroke(Stroke::NONE)
-        .min_size(vec2(88.0, 30.0)),
+        .min_size(BUTTON),
     )
 }
 
 pub fn danger(ui: &mut Ui, label: &str) -> Response {
-    ui.add(
-        egui::Button::new(egui::RichText::new(label).color(theme::APPROVAL))
-            .stroke(Stroke::new(1.0, theme::alpha(theme::APPROVAL, 0.6)))
-            .min_size(vec2(88.0, 30.0)),
-    )
+    let border = line(ui.ctx(), border::NORMAL, theme::alpha(theme::DANGER, 0.6));
+    ui.add(egui::Button::new(egui::RichText::new(label).color(theme::DANGER)).stroke(border).min_size(BUTTON))
 }
 
 pub fn secondary(ui: &mut Ui, label: &str) -> Response {
-    ui.add(egui::Button::new(label).min_size(vec2(88.0, 30.0)))
+    ui.add(egui::Button::new(label).min_size(BUTTON))
+}
+
+/// Small text that wraps.
+pub fn note(ui: &mut Ui, text: impl Into<String>, color: Color32) -> Response {
+    ui.label(egui::RichText::new(text).color(color).font(theme::ui_font(size::SMALL)))
 }
 
 pub fn hint(ui: &mut Ui, text: impl Into<String>) {
-    ui.label(egui::RichText::new(text).color(theme::MUTED).size(12.0));
+    note(ui, text, theme::MUTED);
+}
+
+/// State and waiting time. When they do not fit, the cause of an error goes first, then the time.
+pub fn state_label(
+    p: &Painter,
+    s: &Status,
+    time: Option<String>,
+    font: &FontId,
+    room: f32,
+) -> Option<String> {
+    let label = s.kind.label();
+    let timed = |words: &str| time.as_ref().map(|t| format!("{words}  {t}"));
+    [timed(&s.words()), timed(label), Some(label.to_owned())]
+        .into_iter()
+        .flatten()
+        .find(|l| measure(p, l, font.clone()) <= room)
 }
 
 /// Status icon, label and waiting time, right-aligned at `right`. Returns the used width.
 pub fn status_pill(p: &Painter, right: Pos2, s: &Status, now_ms: u64, scale: f32, room: f32) -> f32 {
-    let color = s.kind.color();
-    let font = theme::ui_font(quantize(12.0 * scale));
-    let mut label = s.kind.label().to_owned();
-    if let Some(since) = s.since_ms.filter(|_| s.needs_attention() || s.kind == super::status::Kind::Working)
-    {
-        label = format!("{label}  {}", elapsed(now_ms.saturating_sub(since)));
-    }
-    let icon = 13.0 * scale;
-    let full = measure(p, &label, font.clone()) + icon + 5.0 * scale;
-    let shown = full <= room;
-    let width = if shown { full } else { icon };
-    if width > room {
+    let side = icon::TEXT * scale;
+    if side > room {
         return 0.0;
     }
-    let center = pos2(right.x - width + icon / 2.0, right.y);
-    icons::draw(p, s.kind.icon(), Rect::from_center_size(center, Vec2::splat(icon)), color);
-    if shown {
-        p.text(right, Align2::RIGHT_CENTER, label, font, color);
+    let color = s.kind.color();
+    let font = theme::ui_font(size::zoomed(size::SMALL, scale));
+    let before = side + space::XS * scale;
+    let mut width = side;
+    if let Some(label) = state_label(p, s, s.age_ms(now_ms).map(elapsed), &font, room - before) {
+        width = before + p.text(right, Align2::RIGHT_CENTER, label, font, color).width();
     }
+    let center = pos2(right.x - width + side / 2.0, right.y);
+    icons::draw(p, s.kind.icon(), Rect::from_center_size(center, Vec2::splat(side)), color);
     width
 }

@@ -15,7 +15,6 @@ use eframe::egui::{Align2, Area, Context, Id, Order, Vec2};
 use super::App;
 use crate::settings::Action;
 
-const EDGE: f32 = 14.0;
 fn floating(id: &str, align: Align2, offset: Vec2) -> Area {
     Area::new(Id::unique(id)).anchor(align, offset).order(Order::Middle).fade_in(false)
 }

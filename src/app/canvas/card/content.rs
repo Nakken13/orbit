@@ -3,15 +3,19 @@
 use std::time::Duration;
 
 use alacritty_terminal::grid::Dimensions;
-use eframe::egui::{self, Align2, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
+use eframe::egui::{self, Align, Align2, Painter, Pos2, Rect, Shape, StrokeKind, Ui, Vec2, pos2, vec2};
 
 use crate::app::status::{Kind as StatusKind, Status};
-use crate::app::widgets::{elided, measure, text};
+use crate::app::widgets::{BUTTON, elided, line, measure, text};
 use crate::app::{App, CliState, HEADER, PAD, Start};
 use crate::geometry::Detail;
 use crate::model::Session;
 use crate::terminal::render::{CursorLook, Spec, cell_size, last_content_row};
-use crate::theme;
+use crate::theme::size::{self, Size};
+use crate::theme::{self, border, radius, space};
+
+/// What a button inside a frame adds to the width of its label.
+const BUTTON_SIDES: f32 = 2.0 * space::M;
 
 impl App {
     #[allow(clippy::too_many_arguments)]
@@ -52,8 +56,8 @@ impl App {
             Spec::new(self.cell * z, self.ratio, ppp, grid.rows.into(), grid.cols.into(), cursor)
         } else {
             // Readable excerpt: the newest lines at a fixed, legible size.
-            let inner = body.shrink2(vec2(8.0, 6.0));
-            let cell = cell_size(11.0, self.ratio).max(self.cell * z);
+            let inner = body.shrink(space::S);
+            let cell = cell_size(size::CAPTION.points(), self.ratio).max(self.cell * z);
             let rows = ((inner.height() / cell.y) as usize).clamp(1, grid.rows.into());
             let cols = ((inner.width() / cell.x).ceil() as usize).clamp(1, grid.cols.into());
             origin = pos2(snap(inner.left()), snap(inner.top()));
@@ -99,33 +103,33 @@ impl App {
     fn paint_placeholder(&mut self, ui: &mut Ui, p: &Painter, s: &Session, body: Rect, status: &Status) {
         let p = p.with_clip_rect(body.intersect(p.clip_rect()));
         let c = body.center();
-        let width = body.width() - 32.0;
-        let line = |y: f32, t: &str, size: f32, color| {
+        let width = body.width() - 2.0 * space::L;
+        let row = |y: f32, t: &str, size: Size, color| {
             let g = elided(&p, t, theme::ui_font(size), color, width);
             p.galley(pos2(c.x - g.size().x / 2.0, y - g.size().y / 2.0), g, color);
         };
         match status.kind {
             StatusKind::Launching => {
-                line(c.y, &format!("Opening {}", s.kind.label()), 13.0, theme::SECONDARY)
+                row(c.y, &format!("Opening {}", s.kind.label()), size::BODY, theme::SECONDARY)
             }
             StatusKind::Failed => {
-                line(c.y - 26.0, "This terminal could not start", 14.0, theme::TEXT);
-                line(c.y - 4.0, &status.reason, 12.5, theme::SECONDARY);
+                row(c.y - 26.0, "This terminal could not start", size::STRONG, theme::TEXT);
+                row(c.y - 4.0, &status.reason, size::SMALL, theme::SECONDARY);
                 let missing = s.kind.is_claude() && matches!(self.cli, CliState::Missing);
                 let buttons: &[&str] = if missing { &["Try again", "Settings"] } else { &["Try again"] };
-                self.button_row(ui, s, pos2(c.x, c.y + 30.0), buttons);
+                self.button_row(ui, s, pos2(c.x, c.y + 30.0), Align::Center, buttons);
             }
             _ => {
-                line(c.y - 24.0, "Not running", 14.0, theme::TEXT);
+                row(c.y - 24.0, "Not running", size::STRONG, theme::TEXT);
                 if let Some(d) = &s.cwd {
-                    line(c.y - 3.0, &d.display().to_string(), 12.0, theme::MUTED);
+                    row(c.y - 3.0, &d.display().to_string(), size::SMALL, theme::MUTED);
                 }
                 let buttons: &[&str] = if s.kind.is_claude() && s.conversation.is_some() {
                     &["Resume conversation", "Start new"]
                 } else {
                     &["Start"]
                 };
-                self.button_row(ui, s, pos2(c.x, c.y + 28.0), buttons);
+                self.button_row(ui, s, pos2(c.x, c.y + 28.0), Align::Center, buttons);
             }
         }
     }
@@ -136,38 +140,37 @@ impl App {
             return;
         }
         p.rect_filled(bar, 0.0, theme::HEADER);
-        p.hline(bar.x_range(), bar.top(), Stroke::new(1.0, theme::BORDER));
+        p.hline(bar.x_range(), bar.top(), line(p.ctx(), border::NORMAL, theme::BORDER));
         text(
             p,
-            pos2(bar.left() + 14.0, bar.center().y),
+            pos2(bar.left() + space::M, bar.center().y),
             &status.describe(),
-            theme::ui_font(13.0),
+            theme::ui_font(size::BODY),
             theme::SECONDARY,
             bar.width() * 0.4,
         );
         let resume = s.kind.is_claude() && s.conversation.is_some();
         let buttons: &[&str] = if resume { &["Resume conversation", "Start new"] } else { &["Restart"] };
-        let gaps = 8.0 * (buttons.len() - 1) as f32;
-        let row = buttons.iter().map(|l| measure(p, l, theme::ui_font(13.0)) + 26.0).sum::<f32>() + gaps;
-        self.button_row(ui, s, pos2(bar.right() - 10.0 - row / 2.0, bar.center().y), buttons);
+        self.button_row(ui, s, pos2(bar.right() - space::M, bar.center().y), Align::Max, buttons);
     }
 
-    /// Centred row of text buttons inside a frame.
-    fn button_row(&mut self, ui: &mut Ui, s: &Session, center: Pos2, labels: &[&'static str]) {
-        let font = theme::ui_font(13.0);
+    /// Row of text buttons inside a frame, centred on `at` or ending there.
+    fn button_row(&mut self, ui: &mut Ui, s: &Session, at: Pos2, align: Align, labels: &[&'static str]) {
+        let font = theme::ui_font(size::BODY);
         let p = ui.painter().clone();
-        let widths: Vec<f32> = labels.iter().map(|l| measure(&p, l, font.clone()) + 26.0).collect();
-        let total: f32 = widths.iter().sum::<f32>() + 8.0 * (labels.len() as f32 - 1.0);
-        let mut x = center.x - total / 2.0;
+        let widths: Vec<f32> = labels.iter().map(|l| measure(&p, l, font.clone()) + BUTTON_SIDES).collect();
+        let total: f32 = widths.iter().sum::<f32>() + space::S * (labels.len() as f32 - 1.0);
+        let mut x = at.x - if align == Align::Max { total } else { total / 2.0 };
         for (i, (label, w)) in labels.iter().zip(widths).enumerate() {
-            let r = Rect::from_min_size(pos2(x, center.y - 15.0), vec2(w, 30.0));
-            x += w + 8.0;
+            let r = Rect::from_min_size(pos2(x, at.y - BUTTON.y / 2.0), vec2(w, BUTTON.y));
+            x += w + space::S;
             let resp = self.frame_button(ui, r, &s.id, label);
             let (fill, ink) =
                 if i == 0 { (theme::TEXT, theme::CANVAS) } else { (theme::RAISED, theme::TEXT) };
-            p.rect_filled(r, 6.0, if resp.hovered() { fill.gamma_multiply(0.88) } else { fill });
+            p.rect_filled(r, radius::CONTROL, if resp.hovered() { fill.gamma_multiply(0.88) } else { fill });
             if i > 0 {
-                p.rect_stroke(r, 6.0, Stroke::new(1.0, theme::BORDER_HOVER), StrokeKind::Inside);
+                let edge = line(p.ctx(), border::NORMAL, theme::BORDER_HOVER);
+                p.rect_stroke(r, radius::CONTROL, edge, StrokeKind::Inside);
             }
             p.text(r.center(), Align2::CENTER_CENTER, label, font.clone(), ink);
             if resp.clicked() {
@@ -198,5 +201,5 @@ fn scroll_mark(p: &Painter, body: Rect, offset: usize, history: usize, rows: usi
     let height = (body.height() * rows as f32 / total).max(18.0);
     let top = body.top() + (body.height() - height) * (1.0 - offset as f32 / history.max(1) as f32);
     let r = Rect::from_min_size(pos2(body.right() - 6.0, top), vec2(3.0, height));
-    p.rect_filled(r, 1.5, theme::BORDER_HOVER);
+    p.rect_filled(r, radius::MARK, theme::BORDER_HOVER);
 }

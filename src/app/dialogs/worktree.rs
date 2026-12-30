@@ -5,11 +5,11 @@ use std::path::{Path, PathBuf};
 use eframe::egui::{self, Context, RichText, ScrollArea, Sense, vec2};
 
 use super::{Dialog, Outcome, actions, input, modal, title};
-use crate::app::widgets::{hint, secondary, text};
+use crate::app::widgets::{hint, note, secondary, text};
 use crate::app::{App, Msg};
 use crate::git::Worktree;
 use crate::model::Kind;
-use crate::theme;
+use crate::theme::{self, size, space};
 
 pub struct Trees {
     pub(super) dir: PathBuf,
@@ -60,17 +60,17 @@ impl App {
                                 let branch = w.branch.as_deref().unwrap_or("Detached");
                                 text(
                                     ui.painter(),
-                                    rect.left_top() + vec2(4.0, 11.0),
+                                    rect.left_top() + vec2(space::XS, 11.0),
                                     branch,
-                                    theme::semibold(13.0),
+                                    theme::semibold(size::BODY),
                                     theme::TEXT,
                                     380.0,
                                 );
                                 text(
                                     ui.painter(),
-                                    rect.left_top() + vec2(4.0, 28.0),
+                                    rect.left_top() + vec2(space::XS, 28.0),
                                     &w.path.display().to_string(),
-                                    theme::ui_font(12.0),
+                                    theme::ui_font(size::SMALL),
                                     theme::MUTED,
                                     380.0,
                                 );
@@ -112,7 +112,11 @@ impl App {
                 }
             });
             if t.runs_programs {
-                ui.label(RichText::new("This repository has its own Git settings, which can start programs when files are checked out.").color(theme::WAITING).size(12.0));
+                note(
+                    ui,
+                    "This repository has its own Git settings, which can start programs when files are checked out.",
+                    theme::WAITING,
+                );
                 ui.checkbox(&mut t.trusted, "I trust this repository");
             }
             match &target {

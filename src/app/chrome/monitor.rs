@@ -3,11 +3,11 @@
 use eframe::egui::{self, Align2, Context, Sense, Ui, vec2};
 use serde::{Deserialize, Serialize};
 
-use super::{EDGE, floating};
+use super::floating;
 use crate::app::App;
 use crate::app::widgets::{panel, text};
 use crate::platform::load::Monitor;
-use crate::theme;
+use crate::theme::{self, bar, icon, size, space};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -35,8 +35,8 @@ impl App {
         ctx.request_repaint_after(next);
         let gb = |bytes: u64| bytes as f64 / f64::from(1 << 30);
         let memory = format!("Memory in use: {:.1} of {:.1} GB", gb(load.memory_used), gb(load.memory_total));
-        floating("load", Align2::RIGHT_BOTTOM, vec2(-EDGE, -EDGE)).show(ctx, |ui| {
-            panel().show(ui, |ui| {
+        floating("load", Align2::RIGHT_BOTTOM, vec2(-bar::EDGE, -bar::EDGE)).show(ctx, |ui| {
+            panel(ui.ctx()).show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 0.0;
                     for (name, value, tip) in [
@@ -45,16 +45,23 @@ impl App {
                         ("GPU", load.gpu, "Graphics load of this computer"),
                     ] {
                         // Fixed width: the bar must not move when a number gains a digit.
-                        let (rect, r) = ui.allocate_exact_size(vec2(72.0, 28.0), Sense::hover());
+                        let (rect, r) = ui.allocate_exact_size(vec2(72.0, icon::HIT), Sense::hover());
                         let value = value.map_or("–".to_owned(), |v| format!("{v}%"));
                         let (left, right) = (rect.left_center(), rect.right_center());
                         let p = ui.painter();
-                        text(p, left + vec2(6.0, 0.0), name, theme::ui_font(12.0), theme::MUTED, 30.0);
+                        text(
+                            p,
+                            left + vec2(space::S, 0.0),
+                            name,
+                            theme::ui_font(size::SMALL),
+                            theme::MUTED,
+                            30.0,
+                        );
                         p.text(
-                            right - vec2(6.0, 0.0),
+                            right - vec2(space::S, 0.0),
                             Align2::RIGHT_CENTER,
                             &value,
-                            theme::ui_font(12.0),
+                            theme::ui_font(size::SMALL),
                             theme::TEXT,
                         );
                         r.widget_info(|| {

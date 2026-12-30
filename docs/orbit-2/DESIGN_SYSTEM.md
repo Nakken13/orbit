@@ -1,6 +1,6 @@
 # Design system
 
-Direction for 2.0. The owner chose the shell, densities, signs and colors on 2026-12-23 from native renders (last section). `e02-design-tokens` puts the values in the code.
+Direction for 2.0. The owner chose the shell, densities, signs and colors on 2026-12-23 from native renders (last section). The values are in `src/theme.rs`.
 
 ## Direction
 
@@ -36,6 +36,10 @@ Muted gives 4.46 on header, 4.2 on raised and 3.7 on hover: use Secondary there.
 | Permission | `#31262F` | 7.8 | 12.4 | 5.2 |
 | Waiting | `#2F281F` | 7.9 | 12.4 | 5.2 |
 
+Added by `e02-design-tokens`, to be confirmed by the owner: buttons that end or delete something keep the red of 0.1, `#F87171`, because the state color Permission became pink. It gives 5.4 or more on every surface, but looks like Error (contrast 1.08): only its place, on a button or a menu entry, tells them apart.
+
+Tint of a group over the canvas: 5% of its accent, 10% when collapsed. Muted text is not allowed on the second.
+
 Other pairs: Typing tag, `#0B0B0C` on `#FFFFFF`, 19.7; keyboard owner against selection, 3.4. Decoration without a contrast target: grid `#242426`, border `#2A2A2E`, hover border `#414147`; a border is never the only sign of a control.
 
 Text needs 4.5:1, controls and state marks 3:1. Color is never the only sign. White rail and tag mean typing, `#8A8A94` means selected, state colors mean state only. The keyboard focus of ordinary controls is still open (`e02-control-states`): none of these three.
@@ -46,14 +50,14 @@ All sizes in this document are logical pixels.
 
 | Token | Values |
 |---|---|
-| Type | 11 caption, 12 small, 13 body, 14 strong, 16 title of a dialog or a roomy card. Minimum on screen: 11 logical px |
+| Type | 11 caption, 12 small, 13 body, 14 strong, 16 title of a dialog or a roomy card. Minimum on screen: 11 logical px. Text that follows the zoom stops at 20 |
 | Fonts | Segoe UI Variable for the interface; the user's font for terminals and code |
 | Space | 4, 8, 12, 16, 24. The density tables below have their own values: they are tokens of the card |
-| Radius | 4 control and tag, 6 terminal, bar and panel, 8 dialog |
+| Radius | 2 minimap block and scroll mark, 4 control and tag, 6 terminal, bar and panel, 8 dialog |
 | Border | 1 normal, 2 state and selection, 4 keyboard owner rail; whole physical pixels |
 | Bar | 36 high, 12 from the window edge, inner space 4 |
 | Icon | 14 in text, 16 in bars; hit area 28 at least |
-| Motion | 0 for state, 120 ms for panels, 250 ms at most for the camera; 0 when motion is reduced |
+| Motion | 0 for state, 120 ms for panels, 250 ms at most for the camera; 0 when motion is reduced. Kept from 0.1, to be confirmed by the owner: a ring that spreads once, 900 ms, from a terminal that starts to alert |
 
 ## Components
 

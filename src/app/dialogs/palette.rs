@@ -7,7 +7,7 @@ use crate::app::App;
 use crate::app::widgets::{elided, hint, panel, text};
 use crate::icons::{self, Icon};
 use crate::settings::Action;
-use crate::theme;
+use crate::theme::{self, icon, radius, size, space};
 
 pub struct Palette {
     pub(super) query: String,
@@ -35,15 +35,11 @@ impl App {
             for s in &w.sessions {
                 let st = self.status(s);
                 let branch = s.cwd.as_ref().and_then(|d| self.git.get(d)).map(|g| g.branch);
-                let place: Vec<String> = [
-                    s.project(),
-                    branch,
-                    (i != self.doc.active).then(|| w.name.clone()),
-                    Some(st.kind.label().to_owned()),
-                ]
-                .into_iter()
-                .flatten()
-                .collect();
+                let place: Vec<String> =
+                    [s.project(), branch, (i != self.doc.active).then(|| w.name.clone()), Some(st.words())]
+                        .into_iter()
+                        .flatten()
+                        .collect();
                 items.push(Item {
                     icon: st.kind.icon(),
                     color: st.kind.color(),
@@ -57,7 +53,7 @@ impl App {
             for a in Action::ALL.iter().filter(|a| !matches!(a, Action::Palette)) {
                 items.push(Item {
                     icon: Icon::ChevronRight,
-                    color: theme::MUTED,
+                    color: theme::SECONDARY,
                     label: a.label().into(),
                     detail: self.settings.shortcut(*a).map(|s| s.to_string()).unwrap_or_default(),
                     go: Go::Action(*a),
@@ -66,7 +62,7 @@ impl App {
             for (i, w) in self.doc.workspaces.iter().enumerate().filter(|(i, _)| *i != self.doc.active) {
                 items.push(Item {
                     icon: Icon::Orbit,
-                    color: theme::MUTED,
+                    color: theme::SECONDARY,
                     label: format!("Go to {}", w.name),
                     detail: "Workspace".into(),
                     go: Go::Workspace(i),
@@ -75,7 +71,7 @@ impl App {
             for (i, t) in self.doc.templates.iter().enumerate() {
                 items.push(Item {
                     icon: Icon::Grid,
-                    color: theme::MUTED,
+                    color: theme::SECONDARY,
                     label: format!("Open {}", t.name),
                     detail: "Template".into(),
                     go: Go::Template(i),
@@ -115,7 +111,7 @@ impl App {
                 egui::Modal::default_area(Id::unique("palette")).anchor(Align2::CENTER_TOP, vec2(0.0, 90.0)),
             )
             .backdrop_color(egui::Color32::from_black_alpha(90))
-            .frame(panel().inner_margin(8).corner_radius(10))
+            .frame(panel(ctx).inner_margin(space::S).corner_radius(radius::DIALOG))
             .show(ctx, |ui| {
                 ui.set_width(520.0);
                 let words = if p.sessions_only { "Search sessions" } else { "Search sessions and commands" };
@@ -125,7 +121,7 @@ impl App {
                 ScrollArea::vertical().max_height(380.0).show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 1.0;
                     if ranked.is_empty() {
-                        ui.add_space(8.0);
+                        ui.add_space(space::S);
                         ui.vertical_centered(|ui| hint(ui, "Nothing matches"));
                     }
                     for (row, (_, i)) in ranked.iter().enumerate() {
@@ -133,37 +129,40 @@ impl App {
                         let (rect, r) =
                             ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::click());
                         if row == p.cursor {
-                            ui.painter().rect_filled(rect, 6.0, theme::HOVER);
+                            ui.painter().rect_filled(rect, radius::CONTROL, theme::HOVER);
                             if up || down {
                                 r.scroll_to_me(None);
                             }
                         } else if r.hovered() {
-                            ui.painter().rect_filled(rect, 6.0, theme::RAISED);
+                            ui.painter().rect_filled(rect, radius::CONTROL, theme::RAISED);
                         }
                         let c = rect.left_center();
                         icons::draw(
                             ui.painter(),
                             it.icon,
-                            egui::Rect::from_center_size(c + vec2(18.0, 0.0), vec2(15.0, 15.0)),
+                            egui::Rect::from_center_size(
+                                c + vec2(space::L, 0.0),
+                                egui::Vec2::splat(icon::BAR),
+                            ),
                             it.color,
                         );
                         let used = text(
                             ui.painter(),
-                            c + vec2(36.0, 0.0),
+                            c + vec2(space::L + icon::BAR / 2.0 + space::M, 0.0),
                             &it.label,
-                            theme::ui_font(13.0),
+                            theme::ui_font(size::BODY),
                             theme::TEXT,
                             280.0,
                         );
                         let g = elided(
                             ui.painter(),
                             &it.detail,
-                            theme::ui_font(12.0),
-                            theme::MUTED,
+                            theme::ui_font(size::SMALL),
+                            theme::SECONDARY,
                             rect.width() - used - 60.0,
                         );
-                        let at = rect.right_center() - vec2(10.0 + g.size().x, g.size().y / 2.0);
-                        ui.painter().galley(at, g, theme::MUTED);
+                        let at = rect.right_center() - vec2(space::M + g.size().x, g.size().y / 2.0);
+                        ui.painter().galley(at, g, theme::SECONDARY);
                         r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &it.label));
                         if r.clicked() {
                             chosen = Some(*i);

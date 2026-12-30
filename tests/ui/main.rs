@@ -3,6 +3,7 @@
 
 mod canvas;
 mod keyboard;
+mod look;
 mod session;
 mod shell;
 
@@ -85,23 +86,28 @@ impl Ui {
         self.shapes = output.shapes;
     }
 
-    /// Middle of each visible text that contains `what`, from top to bottom.
-    fn texts(&self, what: &str) -> Vec<Pos2> {
-        fn visit(s: &Shape, what: &str, found: &mut Vec<Pos2>) {
+    /// Every shape with its clip rectangle, in the order of painting.
+    fn flat(&self) -> Vec<(egui::Rect, &Shape)> {
+        fn visit<'a>(clip: egui::Rect, s: &'a Shape, all: &mut Vec<(egui::Rect, &'a Shape)>) {
             match s {
-                Shape::Vec(v) => v.iter().for_each(|s| visit(s, what, found)),
-                Shape::Text(t) if t.galley.text().contains(what) => {
-                    found.push(s.visual_bounding_rect().center())
-                }
-                _ => {}
+                Shape::Vec(v) => v.iter().for_each(|s| visit(clip, s, all)),
+                s => all.push((clip, s)),
             }
         }
         let mut all = Vec::new();
-        for c in &self.shapes {
-            let mut found = Vec::new();
-            visit(&c.shape, what, &mut found);
-            all.extend(found.into_iter().filter(|p| c.clip_rect.contains(*p)));
-        }
+        self.shapes.iter().for_each(|c| visit(c.clip_rect, &c.shape, &mut all));
+        all
+    }
+
+    /// Middle of each visible text that contains `what`, from top to bottom.
+    fn texts(&self, what: &str) -> Vec<Pos2> {
+        let middle = |(clip, s): (egui::Rect, &Shape)| match s {
+            Shape::Text(t) if t.galley.text().contains(what) => {
+                Some(s.visual_bounding_rect().center()).filter(|p| clip.contains(*p))
+            }
+            _ => None,
+        };
+        let mut all: Vec<Pos2> = self.flat().into_iter().filter_map(middle).collect();
         all.sort_by(|a, b| a.y.total_cmp(&b.y));
         all
     }

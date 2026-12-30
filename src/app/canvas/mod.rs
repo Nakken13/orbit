@@ -9,7 +9,6 @@ use std::time::{Duration, Instant};
 use eframe::egui::{self, Painter, Pos2, Rect, Sense, Shape, Ui, Vec2, pos2, vec2};
 
 use super::App;
-use super::status::Kind as StatusKind;
 use crate::geometry::{self as geo, point};
 use crate::model::Session;
 use crate::terminal::NEVER;
@@ -90,10 +89,7 @@ impl App {
         let mut waiting = None::<u64>;
         for s in &sessions {
             let status = self.status(s);
-            if let (Some(since), true) =
-                (status.since_ms, status.needs_attention() || status.kind == StatusKind::Working)
-            {
-                let age = now.saturating_sub(since);
+            if let Some(age) = status.age_ms(now) {
                 waiting = Some(waiting.map_or(age, |w| w.min(age)));
             }
             let r = self.screen_rect(s.rect);

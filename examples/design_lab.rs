@@ -10,12 +10,12 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::text::{LayoutJob, TextWrapping};
 use eframe::egui::{
-    self, Align2, Color32, CornerRadius, FontId, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2, pos2,
-    vec2,
+    self, Align2, Color32, CornerRadius, FontFamily, FontId, Painter, Pos2, Rect, Shape, Stroke, StrokeKind,
+    Vec2, pos2, vec2,
 };
 use orbit::app::native_options;
 use orbit::icons::{self, Icon};
-use orbit::theme::{self, alpha, semibold, ui_font};
+use orbit::theme::{self, alpha};
 
 /// Label, physical width and height, scale. The last one is 853x480 logical, below the stated minimum.
 const SIZES: [(&str, f32, f32, f32); 3] =
@@ -41,6 +41,8 @@ const SCENES: [&str; 16] = [
 ];
 
 const OWNER: Color32 = Color32::WHITE;
+/// Permission until 2.0, almost the color of Error.
+const BEFORE: Color32 = Color32::from_rgb(0xf8, 0x71, 0x71);
 const PINK: Color32 = Color32::from_rgb(0xf6, 0xa5, 0xd8);
 const ORANGE: Color32 = Color32::from_rgb(0xff, 0x8a, 0x3d);
 const MARGIN: f32 = 12.0;
@@ -312,7 +314,7 @@ impl Look {
         match s {
             Error => theme::ERROR,
             Permission => match self.alarm {
-                Alarm::Today | Alarm::Shape => theme::APPROVAL,
+                Alarm::Today | Alarm::Shape => BEFORE,
                 Alarm::Pink => PINK,
                 Alarm::Orange => ORANGE,
             },
@@ -348,6 +350,14 @@ fn text(p: &Painter, x: f32, y: f32, s: &str, font: FontId, color: Color32, widt
     let size = g.size();
     p.galley(pos2(x, y - size.y / 2.0), g, color);
     size.x
+}
+
+fn ui_font(size: f32) -> FontId {
+    FontId::proportional(size)
+}
+
+fn semibold(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name(theme::SEMIBOLD.into()))
 }
 
 fn measure(p: &Painter, s: &str, font: FontId) -> f32 {
@@ -1164,12 +1174,6 @@ fn alerts_sheet(p: &Painter, area: Rect) {
 
 // ---- Contrast -------------------------------------------------------------------------------------
 
-fn ratio(a: Color32, b: Color32) -> f32 {
-    let l = |c: Color32| 0.2126 * linear(c.r()) + 0.7152 * linear(c.g()) + 0.0722 * linear(c.b());
-    let (a, b) = (l(a) + 0.05, l(b) + 0.05);
-    (a / b).max(b / a)
-}
-
 /// `a` of `top` over `under`, as the renderer blends it.
 fn over(top: Color32, a: f32, under: Color32) -> Color32 {
     let f = |t: u8, u: u8| (f32::from(t) * a + f32::from(u) * (1.0 - a)).round() as u8;
@@ -1191,7 +1195,7 @@ fn contrast() {
         ("Muted", theme::MUTED),
         ("Working", theme::WORKING),
         ("Waiting", theme::WAITING),
-        ("Permission today, P1", theme::APPROVAL),
+        ("Permission today, P1", BEFORE),
         ("Permission P2", PINK),
         ("Permission P3", ORANGE),
         ("Error", theme::ERROR),
@@ -1205,7 +1209,7 @@ fn contrast() {
     println!("|---|---|{}", "---|".repeat(names.len()));
     let hex = |c: Color32| format!("`#{:02X}{:02X}{:02X}`", c.r(), c.g(), c.b());
     for (name, c) in inks {
-        let row: Vec<String> = surfaces.iter().map(|s| format!("{:.1}", ratio(c, s.1))).collect();
+        let row: Vec<String> = surfaces.iter().map(|s| format!("{:.1}", theme::contrast(c, s.1))).collect();
         println!("| {name} | {} | {} |", hex(c), row.join(" | "));
     }
     println!("\nOn the 14% tint of an alert card over Terminal:");
@@ -1215,13 +1219,13 @@ fn contrast() {
         println!(
             "{name} {}: own color {:.1}, text {:.1}, secondary {:.1}",
             hex(bg),
-            ratio(c, bg),
-            ratio(theme::TEXT, bg),
-            ratio(theme::SECONDARY, bg)
+            theme::contrast(c, bg),
+            theme::contrast(theme::TEXT, bg),
+            theme::contrast(theme::SECONDARY, bg)
         );
     }
-    println!("\nTyping tag text on its fill: {:.1}", ratio(theme::CANVAS, OWNER));
-    println!("Keyboard owner against selection: {:.1}", ratio(OWNER, theme::FOCUS));
+    println!("\nTyping tag text on its fill: {:.1}", theme::contrast(theme::CANVAS, OWNER));
+    println!("Keyboard owner against selection: {:.1}", theme::contrast(OWNER, theme::FOCUS));
 }
 
 // ---- Window ---------------------------------------------------------------------------------------

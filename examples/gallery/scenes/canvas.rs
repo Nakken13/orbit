@@ -105,7 +105,7 @@ pub const SCENES: &[Scene] = &[
         build: ten,
         show: |_| fit_then(Action::Queue),
         undo: || vec![Step::run(|s| s.app.trigger(Action::Queue))],
-        shows: "Response finished",
+        shows: "Response ready",
         ..SCENE
     },
     Scene {

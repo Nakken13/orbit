@@ -6,17 +6,17 @@ mod header;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use eframe::egui::{self, Color32, Painter, Pos2, Rect, Stroke, StrokeKind, Ui, Vec2, pos2};
+use eframe::egui::{self, Color32, Painter, Pos2, Rect, StrokeKind, Ui, Vec2, pos2};
 
 use super::input::Hit;
 use crate::app::status::{Kind as StatusKind, Status, elapsed};
-use crate::app::widgets::{quantize, text};
+use crate::app::widgets::{line, state_label, text};
 use crate::app::{App, HEADER, Live, PAD};
 use crate::geometry::{self as geo, Detail, detail};
 use crate::icons;
 use crate::model::Session;
 use crate::terminal::NEVER;
-use crate::theme;
+use crate::theme::{self, border, motion, radius, size, space};
 
 impl App {
     pub(super) fn detail_of(&self, id: &str) -> Detail {
@@ -100,7 +100,7 @@ impl App {
                 });
             }
         }
-        let radius = (9.0 * z).clamp(3.0, 10.0);
+        let radius = radius::zoomed(radius::PANEL, z);
         p.rect_filled(r, radius, theme::TERMINAL);
         match level {
             Detail::Overview => self.paint_overview(p, s, r, status, now),
@@ -131,32 +131,34 @@ impl App {
         selected: bool,
         hovered: bool,
     ) {
-        let border = if status.alerting() || status.kind == StatusKind::Failed {
-            Stroke::new(2.0, status.kind.color())
+        let (width, color) = if status.alerting() || status.kind == StatusKind::Failed {
+            (border::STATE, status.kind.color())
         } else if status.needs_attention() {
-            Stroke::new(1.0, theme::alpha(status.kind.color(), 0.5))
+            (border::NORMAL, theme::alpha(status.kind.color(), 0.5))
         } else if active {
-            Stroke::new(1.5, theme::FOCUS)
+            (border::STATE, theme::FOCUS)
         } else if hovered {
-            Stroke::new(1.0, theme::BORDER_HOVER)
+            (border::NORMAL, theme::BORDER_HOVER)
         } else {
-            Stroke::new(1.0, theme::BORDER)
+            (border::NORMAL, theme::BORDER)
         };
-        p.rect_stroke(r, radius, border, StrokeKind::Inside);
+        p.rect_stroke(r, radius, line(p.ctx(), width, color), StrokeKind::Inside);
         if selected && (self.selection.len() > 1 || status.needs_attention() || !active) {
-            p.rect_stroke(r.expand(3.0), radius + 3.0, Stroke::new(1.5, theme::FOCUS), StrokeKind::Inside);
+            let ring = line(p.ctx(), border::STATE, theme::FOCUS);
+            p.rect_stroke(r.expand(space::XS), radius + space::XS, ring, StrokeKind::Inside);
         }
         // One quiet pulse when something new needs attention, then only the steady border.
         if let Some(l) = self.live.get_mut(&s.id)
             && let Some(start) = l.pulse
         {
-            let t = start.elapsed().as_secs_f32() / 0.9;
-            if t >= 1.0 || !status.alerting() || self.settings.reduced_motion {
+            let t = motion::progress(start.elapsed(), motion::PULSE, self.settings.reduced_motion);
+            if t >= 1.0 || !status.alerting() {
                 l.pulse = None;
             } else {
                 let grow = 14.0 * (1.0 - (1.0 - t).powi(3));
-                let line = Stroke::new(2.0, theme::alpha(status.kind.color(), 0.6 * (1.0 - t)));
-                p.rect_stroke(r.expand(grow), radius + grow, line, StrokeKind::Middle);
+                let color = theme::alpha(status.kind.color(), 0.6 * (1.0 - t));
+                let ring = line(p.ctx(), border::STATE, color);
+                p.rect_stroke(r.expand(grow), radius + grow, ring, StrokeKind::Middle);
                 ui.ctx().request_repaint();
             }
         }
@@ -166,8 +168,8 @@ impl App {
         if status.needs_attention() {
             p.rect_filled(
                 r.shrink(1.0),
-                4.0,
-                theme::alpha(status.kind.color(), if status.alerting() { 0.12 } else { 0.05 }),
+                radius::CONTROL,
+                theme::alpha(status.kind.color(), if status.alerting() { theme::TINT } else { 0.05 }),
             );
         }
         let color = status.kind.color();
@@ -178,16 +180,15 @@ impl App {
             return;
         }
         let p = p.with_clip_rect(r.intersect(p.clip_rect()));
-        let title = quantize((r.width() * 0.075).clamp(11.0, 17.0));
-        let small = quantize((title * 0.82).clamp(10.0, 13.0));
-        let line = title * 1.5;
+        let title = size::between(r.width() * 0.075, size::CAPTION, size::TITLE);
+        let small = size::between(title.points() * 0.82, size::CAPTION, size::BODY);
+        let (height, side) = (title.points() * 1.5, small.points());
         let mut rows: Vec<(String, egui::FontId, Color32, bool)> =
             vec![(s.name.clone(), theme::semibold(title), theme::TEXT, false)];
-        let mut label = status.kind.label().to_owned();
-        if let Some(since) = status.since_ms.filter(|_| status.needs_attention()) {
-            label = format!("{label}  {}", elapsed(now.saturating_sub(since)));
-        }
-        rows.push((label, theme::ui_font(small), color, true));
+        let time = status.age_ms(now).filter(|_| status.needs_attention()).map(elapsed);
+        let font = theme::ui_font(small);
+        let label = state_label(&p, status, time, &font, inner.width() - side - space::XS);
+        rows.push((label.unwrap_or_else(|| status.kind.label().to_owned()), font, color, true));
         let project = match (s.project(), s.cwd.as_ref().and_then(|d| self.git.get(d))) {
             (Some(p), Some(g)) => Some(format!("{p} · {}", g.branch)),
             (p, _) => p,
@@ -195,26 +196,26 @@ impl App {
         if let Some(p) = project.filter(|p| *p != s.name) {
             rows.insert(1, (p, theme::ui_font(small), theme::SECONDARY, false));
         }
-        while rows.len() > 2 && rows.len() as f32 * line > inner.height() {
+        while rows.len() > 2 && rows.len() as f32 * height > inner.height() {
             rows.remove(1);
         }
-        if rows.len() as f32 * line > inner.height() + 6.0 {
+        if rows.len() as f32 * height > inner.height() + 6.0 {
             rows.remove(0);
         }
-        let mut y = r.center().y - (rows.len() as f32 - 1.0) * line / 2.0;
+        let mut y = r.center().y - (rows.len() as f32 - 1.0) * height / 2.0;
         for (t, font, c, icon) in rows {
             let mut x = inner.left();
             if icon {
                 icons::draw(
                     &p,
                     status.kind.icon(),
-                    Rect::from_center_size(pos2(x + small / 2.0, y), Vec2::splat(small)),
+                    Rect::from_center_size(pos2(x + side / 2.0, y), Vec2::splat(side)),
                     color,
                 );
-                x += small + 5.0;
+                x += side + space::XS;
             }
             text(&p, pos2(x, y), &t, font, c, inner.right() - x);
-            y += line;
+            y += height;
         }
     }
 }

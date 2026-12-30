@@ -1,15 +1,15 @@
 //! Group frames, and what a gesture draws over the canvas.
 
-use eframe::egui::{Align2, Painter, Rect, Stroke, StrokeKind, Vec2, pos2, vec2};
+use eframe::egui::{Align2, Painter, Rect, StrokeKind, Vec2, pos2, vec2};
 
 use super::input::Gesture;
 use crate::app::App;
-use crate::app::status::Kind as StatusKind;
-use crate::app::widgets::{measure, quantize, text};
+use crate::app::status::{Kind as StatusKind, count};
+use crate::app::widgets::{line, measure, text};
 use crate::geometry::{Guide, point};
 use crate::icons;
 use crate::model::{self, GROUP_TITLE, Session};
-use crate::theme;
+use crate::theme::{self, border, icon, radius, size, space};
 
 impl App {
     pub(super) fn group_title_rect(&self, g: &model::Group) -> Rect {
@@ -31,24 +31,28 @@ impl App {
         let accent =
             g.accent.map_or(theme::SECONDARY, |a| theme::ACCENTS[usize::from(a) % theme::ACCENTS.len()]);
         let selected = self.selected_group.as_ref() == Some(&g.id);
-        let radius = (12.0 * z).clamp(4.0, 12.0);
-        p.rect_filled(r, radius, theme::alpha(accent, if g.collapsed { 0.10 } else { 0.05 }));
-        let line = if selected {
-            Stroke::new(1.5, theme::FOCUS)
+        let radius = radius::zoomed(radius::DIALOG, z);
+        p.rect_filled(
+            r,
+            radius,
+            theme::alpha(accent, if g.collapsed { theme::COLLAPSED_TINT } else { theme::GROUP_TINT }),
+        );
+        let edge = if selected {
+            line(p.ctx(), border::STATE, theme::FOCUS)
         } else {
-            Stroke::new(1.0, theme::alpha(accent, 0.45))
+            line(p.ctx(), border::NORMAL, theme::alpha(accent, 0.45))
         };
-        p.rect_stroke(r, radius, line, StrokeKind::Inside);
+        p.rect_stroke(r, radius, edge, StrokeKind::Inside);
         let title = self.group_title_rect(g);
-        let font = theme::semibold(quantize((14.0 * z).clamp(11.0, 20.0)));
+        let font = theme::semibold(size::zoomed(size::STRONG, z));
         let y = if g.collapsed { title.top() + title.height() * 0.32 } else { title.center().y };
-        let x = r.left() + (14.0 * z).clamp(6.0, 14.0);
+        let x = r.left() + (space::M * z).clamp(space::XS, space::M);
         let w = self.doc.current();
         let members: Vec<&Session> = w.members(&g.id).collect();
         let mut counts: Vec<(StatusKind, usize)> = Vec::new();
         for s in &members {
             let k = self.status(s).kind;
-            if k.priority().is_some() || k == StatusKind::Working {
+            if k.stands_out() {
                 match counts.iter_mut().find(|c| c.0 == k) {
                     Some(c) => c.1 += 1,
                     None => counts.push((k, 1)),
@@ -56,34 +60,36 @@ impl App {
             }
         }
         counts.sort_by_key(|c| c.0.priority().unwrap_or(9));
-        let used = text(p, pos2(x, y), &g.name, font, theme::TEXT, r.width() * 0.6 - 10.0);
-        let small = theme::ui_font(quantize((12.0 * z).clamp(10.0, 14.0)));
-        let count = format!("{} terminal{}", members.len(), if members.len() == 1 { "" } else { "s" });
+        let used = text(p, pos2(x, y), &g.name, font, theme::TEXT, r.width() * 0.6 - space::S);
+        let small = theme::ui_font(size::zoomed(size::SMALL, z));
+        let count = count(members.len(), "terminal");
         let mut left = if g.collapsed {
             x
         } else {
-            let at = x + used + 10.0;
-            at + text(p, pos2(at, y), &count, small.clone(), theme::MUTED, r.right() - at - 8.0) + 12.0
+            let at = x + used + space::S;
+            at + text(p, pos2(at, y), &count, small.clone(), theme::MUTED, r.right() - at - space::S)
+                + space::M
         };
         let y = if g.collapsed { title.top() + title.height() * 0.7 } else { y };
         let _ = now;
         for (k, n) in counts {
             let label = n.to_string();
-            let width = 16.0 + measure(p, &label, small.clone());
-            if left + width > r.right() - 8.0 {
+            let width = icon::TEXT + space::XS + measure(p, &label, small.clone());
+            if left + width > r.right() - space::S {
                 break;
             }
             icons::draw(
                 p,
                 k.icon(),
-                Rect::from_center_size(pos2(left + 6.0, y), Vec2::splat(12.0)),
+                Rect::from_center_size(pos2(left + icon::TEXT / 2.0, y), Vec2::splat(icon::TEXT)),
                 k.color(),
             );
-            left += 15.0;
-            left += text(p, pos2(left, y), &label, small.clone(), k.color(), 40.0) + 10.0;
+            left += icon::TEXT + space::XS;
+            left += text(p, pos2(left, y), &label, small.clone(), k.color(), 40.0) + space::S;
         }
         if g.collapsed && left < x + 1.0 {
-            text(p, pos2(x, y), &count, small, theme::MUTED, r.width() - 24.0);
+            // The stronger tint of a collapsed group leaves too little contrast for the muted color.
+            text(p, pos2(x, y), &count, small, theme::SECONDARY, r.width() - 2.0 * space::M);
         }
     }
 
@@ -102,16 +108,16 @@ impl App {
                     if r.width() > 3.0 || r.height() > 3.0 {
                         p.rect(
                             r,
-                            2.0,
+                            radius::MARK,
                             theme::alpha(theme::FOCUS, 0.10),
-                            Stroke::new(1.0, theme::FOCUS),
+                            line(p.ctx(), border::NORMAL, theme::FOCUS),
                             StrokeKind::Inside,
                         );
                     }
                 }
             }
             Gesture::Move(mv) => {
-                let line = Stroke::new(1.0, theme::alpha(theme::FINISHED, 0.8));
+                let line = line(p.ctx(), border::NORMAL, theme::alpha(theme::FINISHED, 0.8));
                 for g in &mv.guides {
                     match g {
                         Guide::Vertical(x) => {
@@ -131,16 +137,16 @@ impl App {
                     let box_ = Rect::from_center_size(at, vec2(96.0, 30.0));
                     p.rect(
                         box_,
-                        6.0,
+                        radius::CONTROL,
                         theme::RAISED,
-                        Stroke::new(1.0, theme::BORDER_HOVER),
+                        line(p.ctx(), border::NORMAL, theme::BORDER_HOVER),
                         StrokeKind::Inside,
                     );
                     p.text(
                         at,
                         Align2::CENTER_CENTER,
                         format!("{} × {}", g.cols, g.rows),
-                        theme::ui_font(13.0),
+                        theme::ui_font(size::BODY),
                         theme::TEXT,
                     );
                 }

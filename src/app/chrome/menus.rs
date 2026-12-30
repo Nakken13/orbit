@@ -1,14 +1,15 @@
 //! Context menus of the canvas, terminals and groups.
 
-use eframe::egui::{self, RichText, Sense, Stroke, Ui, Vec2};
+use eframe::egui::{self, RichText, Sense, Ui, Vec2};
 
 use crate::app::canvas::Menu;
 use crate::app::dialogs::Dialog;
+use crate::app::widgets::line;
 use crate::app::{App, Live, Start};
 use crate::geometry::{self as geo, Arrange};
 use crate::model::Kind;
 use crate::settings::Action;
-use crate::theme;
+use crate::theme::{self, border};
 
 impl App {
     pub(in crate::app) fn context_menu(&mut self, ui: &mut Ui) {
@@ -23,7 +24,7 @@ impl App {
     fn item(&mut self, ui: &mut Ui, a: Action) {
         let mut b = egui::Button::new(a.label());
         if let Some(s) = self.settings.shortcut(a) {
-            b = b.shortcut_text(RichText::new(s.to_string()).color(theme::MUTED));
+            b = b.shortcut_text(RichText::new(s.to_string()).color(theme::SECONDARY));
         }
         if ui.add(b).clicked() {
             self.actions.push(a);
@@ -131,7 +132,7 @@ impl App {
         if !running && ui.button("Start new").clicked() {
             self.start(id, Start::Fresh);
         }
-        if running && ui.button(RichText::new("End all its processes").color(theme::APPROVAL)).clicked() {
+        if running && ui.button(RichText::new("End all its processes").color(theme::DANGER)).clicked() {
             self.dialog = Some(Dialog::Kill(id.to_owned()));
         }
         self.item(ui, Action::CloseTerminal);
@@ -158,7 +159,8 @@ impl App {
                     let (rect, r) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::click());
                     ui.painter().circle_filled(rect.center(), 8.0, *c);
                     if g.accent == Some(i as u8) || r.hovered() {
-                        ui.painter().circle_stroke(rect.center(), 10.0, Stroke::new(1.0, theme::TEXT));
+                        let ring = line(ui.ctx(), border::NORMAL, theme::TEXT);
+                        ui.painter().circle_stroke(rect.center(), 10.0, ring);
                     }
                     if r.on_hover_text(format!("Accent {}", i + 1)).clicked()
                         && let Some(g) = self.doc.current_mut().group_mut(id)

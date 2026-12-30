@@ -2,21 +2,21 @@
 
 use eframe::egui::{self, Align2, Context, Popup, RichText, Ui, vec2};
 
-use super::{EDGE, floating};
+use super::floating;
 use crate::app::App;
 use crate::app::canvas::Menu;
 use crate::app::widgets::{icon_button, icon_label_button, panel};
 use crate::geometry::Arrange;
 use crate::icons::Icon;
 use crate::settings::Action;
-use crate::theme;
+use crate::theme::{self, bar, icon, space};
 
 impl App {
     pub(super) fn top_right(&mut self, ctx: &Context) {
-        floating("tools", Align2::RIGHT_TOP, vec2(-EDGE, EDGE)).show(ctx, |ui| {
-            panel().show(ui, |ui| {
+        floating("tools", Align2::RIGHT_TOP, vec2(-bar::EDGE, bar::EDGE)).show(ctx, |ui| {
+            panel(ui.ctx()).show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 2.0;
+                    ui.spacing_mut().item_spacing.x = space::XS;
                     if icon_button(ui, Icon::Search, &self.tip(Action::Palette)).clicked() {
                         self.actions.push(Action::Palette);
                     }
@@ -34,16 +34,16 @@ impl App {
     }
 
     pub(super) fn navigation(&mut self, ctx: &Context) {
-        floating("navigation", Align2::LEFT_BOTTOM, vec2(EDGE, -EDGE)).show(ctx, |ui| {
-            panel().show(ui, |ui| {
+        floating("navigation", Align2::LEFT_BOTTOM, vec2(bar::EDGE, -bar::EDGE)).show(ctx, |ui| {
+            panel(ui.ctx()).show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 2.0;
+                    ui.spacing_mut().item_spacing.x = space::XS;
                     if icon_button(ui, Icon::Minus, &self.tip(Action::ZoomOut)).clicked() {
                         self.zoom_by(0.8);
                     }
                     let zoom = format!("{:.0}%", self.doc.current().camera.zoom * 100.0);
                     let r = ui.add_sized(
-                        vec2(48.0, 28.0),
+                        vec2(48.0, icon::HIT),
                         egui::Button::new(RichText::new(zoom).color(theme::SECONDARY)).frame(false),
                     );
                     if r.on_hover_text("Zoom to 100%").clicked() {
@@ -74,19 +74,19 @@ impl App {
         if n == 0 && group.is_none() {
             return;
         }
-        floating("toolbar", Align2::CENTER_BOTTOM, vec2(0.0, -EDGE)).show(ctx, |ui| {
-            panel().show(ui, |ui| {
+        floating("toolbar", Align2::CENTER_BOTTOM, vec2(0.0, -bar::EDGE)).show(ctx, |ui| {
+            panel(ui.ctx()).show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 2.0;
+                    ui.spacing_mut().item_spacing.x = space::XS;
                     if let Some(g) = group {
                         self.group_tools(ui, &g);
                         return;
                     }
                     let ids = self.selection.clone();
                     if n > 1 {
-                        ui.add_space(8.0);
+                        ui.add_space(space::S);
                         ui.label(RichText::new(format!("{n} selected")).color(theme::SECONDARY));
-                        ui.add_space(6.0);
+                        ui.add_space(space::XS);
                         if icon_button(ui, Icon::Grid, "Arrange in a grid").clicked() {
                             self.arrange(Arrange::Grid);
                         }

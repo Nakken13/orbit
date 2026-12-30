@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use eframe::egui::Context;
 
 use super::dialogs::{Outcome, actions, modal, title};
-use super::status::elapsed;
+use super::status::{count, elapsed};
 use super::widgets::{hint, primary, secondary};
 use super::{App, Change, Save, Start};
 use crate::model::Document;
@@ -103,7 +103,6 @@ impl App {
     pub(super) fn restore_dialog(&mut self, ctx: &Context) -> Outcome {
         let Some(offer) = self.offers.first() else { return Outcome::Close };
         let age = offer.saved.elapsed().unwrap_or_default().as_millis() as u64;
-        let count = |n: usize, what: &str| format!("{n} {what}{}", if n == 1 { "" } else { "s" });
         let (heading, holds, without) = match &offer.data {
             Restored::Document(d) => (
                 "Restore your workspaces?",

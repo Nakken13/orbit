@@ -2,13 +2,13 @@
 
 use eframe::egui::{self, Align, Align2, Context, Layout, Rect, Sense, Ui, Vec2, pos2, vec2};
 
-use super::{EDGE, floating};
+use super::floating;
 use crate::app::App;
-use crate::app::status::{Attention, Kind as StatusKind, elapsed};
+use crate::app::status::{Attention, Kind as StatusKind, count, elapsed};
 use crate::app::widgets::{hint, icon_button, icon_label_button, icon_toggle, panel, text};
 use crate::icons::{self, Icon};
 use crate::settings::Action;
-use crate::theme;
+use crate::theme::{self, bar, icon, radius, size, space};
 
 impl App {
     pub(super) fn attention_bar(&mut self, ctx: &Context, queue: &[Attention]) {
@@ -29,21 +29,17 @@ impl App {
         };
         let counts = [
             (StatusKind::Working, "working", working),
-            (StatusKind::Error, "blocked", of(&[StatusKind::Error])),
+            (StatusKind::Error, "stopped by an error", of(&[StatusKind::Error])),
             (StatusKind::Permission, "need permission", of(&[StatusKind::Permission])),
             (StatusKind::Question, "waiting for you", of(&[StatusKind::Question, StatusKind::Limited])),
-            (StatusKind::Finished, "finished", of(&[StatusKind::Finished])),
+            (StatusKind::Finished, "with a response ready", of(&[StatusKind::Finished])),
         ];
         let narrow = self.view.w < 1100.0;
-        floating("attention", Align2::CENTER_TOP, vec2(0.0, EDGE)).show(ctx, |ui| {
-            panel().show(ui, |ui| {
+        floating("attention", Align2::CENTER_TOP, vec2(0.0, bar::EDGE)).show(ctx, |ui| {
+            panel(ui.ctx()).show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 2.0;
-                    let label = if narrow {
-                        total.to_string()
-                    } else {
-                        format!("{total} terminal{}", if total == 1 { "" } else { "s" })
-                    };
+                    ui.spacing_mut().item_spacing.x = space::XS;
+                    let label = if narrow { total.to_string() } else { count(total, "terminal") };
                     if icon_label_button(ui, Icon::Shell, theme::SECONDARY, &label, "Search sessions")
                         .clicked()
                     {
@@ -53,11 +49,7 @@ impl App {
                         if ids.is_empty() {
                             continue;
                         }
-                        let label = if narrow {
-                            ids.len().to_string()
-                        } else {
-                            format!("{} {}", ids.len(), short(*kind))
-                        };
+                        let label = if narrow { ids.len().to_string() } else { kind.count(ids.len()) };
                         let tip = format!("{} {words}. Click to visit the next one", ids.len());
                         if icon_label_button(ui, kind.icon(), kind.color(), &label, &tip).clicked() {
                             let at = self.active.as_ref().and_then(|a| ids.iter().position(|i| i == a));
@@ -76,17 +68,17 @@ impl App {
 
     pub(super) fn queue_panel(&mut self, ctx: &Context, queue: &[Attention]) {
         let now = self.now_ms();
-        floating("queue", Align2::CENTER_TOP, vec2(0.0, EDGE + 46.0)).show(ctx, |ui| {
-            panel().inner_margin(8).show(ui, |ui| {
+        floating("queue", Align2::CENTER_TOP, vec2(0.0, bar::EDGE + bar::HEIGHT + 10.0)).show(ctx, |ui| {
+            panel(ui.ctx()).inner_margin(space::S).show(ui, |ui| {
                 ui.set_width(460.0);
                 if queue.is_empty() {
-                    ui.add_space(6.0);
+                    ui.add_space(space::S);
                     ui.vertical_centered(|ui| hint(ui, "No session needs your attention"));
-                    ui.add_space(6.0);
+                    ui.add_space(space::S);
                     return;
                 }
                 egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 2.0;
+                    ui.spacing_mut().item_spacing.y = space::XS;
                     for a in queue {
                         self.queue_row(ui, a, now);
                     }
@@ -99,7 +91,7 @@ impl App {
         let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 46.0), Sense::click());
         let inside = ui.rect_contains_pointer(rect);
         if inside || r.has_focus() {
-            ui.painter().rect_filled(rect, 6.0, theme::RAISED);
+            ui.painter().rect_filled(rect, radius::CONTROL, theme::RAISED);
         }
         let quiet = !a.status.alerting();
         let color = if quiet { theme::alpha(a.status.kind.color(), 0.6) } else { a.status.kind.color() };
@@ -107,13 +99,13 @@ impl App {
         icons::draw(
             &p,
             a.status.kind.icon(),
-            Rect::from_center_size(pos2(rect.left() + 18.0, rect.center().y), Vec2::splat(17.0)),
+            Rect::from_center_size(pos2(rect.left() + space::L, rect.center().y), Vec2::splat(icon::BAR)),
             color,
         );
-        let x = rect.left() + 38.0;
+        let x = rect.left() + space::L + icon::BAR / 2.0 + space::M;
         let end = rect.right() - if inside { 76.0 } else { 58.0 };
         let ink = if quiet { theme::SECONDARY } else { theme::TEXT };
-        let used = text(&p, pos2(x, rect.top() + 15.0), &a.name, theme::semibold(13.0), ink, end - x);
+        let used = text(&p, pos2(x, rect.top() + 15.0), &a.name, theme::semibold(size::BODY), ink, end - x);
         let place = match &a.project {
             Some(p) if a.workspace == self.doc.active => p.clone(),
             Some(p) => format!("{p} · {}", self.doc.workspaces[a.workspace].name),
@@ -121,27 +113,27 @@ impl App {
         };
         text(
             &p,
-            pos2(x + used + 8.0, rect.top() + 15.0),
+            pos2(x + used + space::S, rect.top() + 15.0),
             &place,
-            theme::ui_font(12.0),
-            theme::MUTED,
-            end - x - used - 8.0,
+            theme::ui_font(size::SMALL),
+            theme::SECONDARY,
+            end - x - used - space::S,
         );
         text(
             &p,
             pos2(x, rect.top() + 32.0),
             &a.status.describe(),
-            theme::ui_font(12.0),
+            theme::ui_font(size::SMALL),
             theme::SECONDARY,
             end - x,
         );
         if inside {
             let mut ui = ui.new_child(
                 egui::UiBuilder::new()
-                    .max_rect(rect.shrink(8.0))
+                    .max_rect(rect.shrink(space::S))
                     .layout(Layout::right_to_left(Align::Center)),
             );
-            ui.spacing_mut().item_spacing.x = 2.0;
+            ui.spacing_mut().item_spacing.x = space::XS;
             if let Some(h) = self.hub.clone() {
                 if icon_button(&mut ui, Icon::Clock, "Snooze for 10 minutes").clicked() {
                     h.snooze(&a.id, 600_000);
@@ -150,13 +142,13 @@ impl App {
                     h.acknowledge(&a.id);
                 }
             }
-        } else if let Some(since) = a.status.since_ms {
+        } else if let Some(age) = a.status.age_ms(now) {
             p.text(
-                pos2(rect.right() - 10.0, rect.center().y),
+                pos2(rect.right() - space::M, rect.center().y),
                 Align2::RIGHT_CENTER,
-                elapsed(now.saturating_sub(since)),
-                theme::ui_font(12.0),
-                color,
+                elapsed(age),
+                theme::ui_font(size::SMALL),
+                if quiet { theme::SECONDARY } else { color },
             );
         }
         r.widget_info(|| {
@@ -170,15 +162,5 @@ impl App {
             self.queue_open = false;
             self.focus_session(&a.id);
         }
-    }
-}
-
-fn short(k: StatusKind) -> &'static str {
-    match k {
-        StatusKind::Working => "working",
-        StatusKind::Error => "blocked",
-        StatusKind::Permission => "permission",
-        StatusKind::Question => "waiting",
-        _ => "finished",
     }
 }

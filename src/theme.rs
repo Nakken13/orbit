@@ -1,10 +1,10 @@
-//! Colors, typography and egui styling.
+//! Colors, sizes, durations and egui styling. The values are those of `docs/orbit-2/DESIGN_SYSTEM.md`.
 
 use std::sync::Arc;
 
 use eframe::egui::{
-    self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, FontTweak, Margin, Stroke,
-    TextStyle, epaint::Shadow, epaint::text::VariationCoords,
+    self, Color32, FontData, FontDefinitions, FontFamily, FontId, FontTweak, Stroke, TextStyle,
+    epaint::Shadow, epaint::text::VariationCoords, style::ScrollAnimation,
 };
 
 const fn c(v: u32) -> Color32 {
@@ -24,31 +24,148 @@ pub const FOCUS: Color32 = c(0x8a8a94);
 pub const TEXT: Color32 = c(0xededef);
 /// Slightly lighter than first proposed so small text keeps a 4.5:1 contrast on every surface.
 pub const SECONDARY: Color32 = c(0x9a9aa2);
+/// Only on `CANVAS`, `TERMINAL` and `SURFACE`: the contrast is too low on the lighter ones.
 pub const MUTED: Color32 = c(0x7f7f87);
 pub const WORKING: Color32 = c(0x72b58b);
 pub const WAITING: Color32 = c(0xeab76a);
-pub const APPROVAL: Color32 = c(0xf87171);
+/// Pink, so that it cannot be taken for `ERROR`.
+pub const PERMISSION: Color32 = c(0xf6a5d8);
 pub const FINISHED: Color32 = c(0x769ff5);
 pub const LIMITED: Color32 = c(0xab91db);
 pub const ERROR: Color32 = c(0xff5f5f);
+/// Buttons that end or delete something. Not a state.
+pub const DANGER: Color32 = c(0xf87171);
 pub const SELECTION: Color32 = c(0x2f3b54);
 
 /// Muted group accents.
 pub const ACCENTS: [Color32; 6] =
     [c(0x5f7fa8), c(0x6a9478), c(0xa08457), c(0x9a6a6a), c(0x8570a5), c(0x5d9296)];
 
+/// Strength of the state color over the overview card of a session that alerts.
+pub const TINT: f32 = 0.14;
+/// Strength of the accent inside a group.
+pub const GROUP_TINT: f32 = 0.05;
+pub const COLLAPSED_TINT: f32 = 0.10;
+
 pub fn alpha(color: Color32, a: f32) -> Color32 {
     color.gamma_multiply(a.clamp(0.0, 1.0))
+}
+
+/// Contrast ratio of two opaque colors, as defined by WCAG.
+pub fn contrast(a: Color32, b: Color32) -> f32 {
+    let luminance = |c: Color32| {
+        let c = egui::Rgba::from(c);
+        0.2126 * c.r() + 0.7152 * c.g() + 0.0722 * c.b()
+    };
+    let (a, b) = (luminance(a) + 0.05, luminance(b) + 0.05);
+    a.max(b) / a.min(b)
+}
+
+/// Font sizes. Only this module makes a `Size`, so the interface cannot use another number.
+pub mod size {
+    /// In logical pixels.
+    #[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
+    pub struct Size(f32);
+
+    /// Also the smallest size on screen.
+    pub const CAPTION: Size = Size(11.0);
+    pub const SMALL: Size = Size(12.0);
+    pub const BODY: Size = Size(13.0);
+    pub const STRONG: Size = Size(14.0);
+    pub const TITLE: Size = Size(16.0);
+    /// Where text that follows the zoom of the canvas stops growing.
+    pub const LARGEST: Size = Size(20.0);
+
+    impl Size {
+        pub fn points(self) -> f32 {
+            self.0
+        }
+    }
+
+    /// Steps by half a point so zooming does not fill the glyph atlas.
+    pub fn between(points: f32, min: Size, max: Size) -> Size {
+        Size((points.clamp(min.0, max.0) * 2.0).round() / 2.0)
+    }
+
+    /// Size of text that follows the zoom of the canvas.
+    pub fn zoomed(size: Size, zoom: f32) -> Size {
+        between(size.0 * zoom, CAPTION, LARGEST)
+    }
+}
+
+/// Gaps and margins, on a grid of 4.
+pub mod space {
+    pub const XS: f32 = 4.0;
+    pub const S: f32 = 8.0;
+    pub const M: f32 = 12.0;
+    pub const L: f32 = 16.0;
+    pub const XL: f32 = 24.0;
+}
+
+pub mod radius {
+    /// Blocks of the minimap and other marks too small for a control's corner.
+    pub const MARK: f32 = 2.0;
+    pub const CONTROL: f32 = 4.0;
+    /// Also terminals and bars.
+    pub const PANEL: f32 = 6.0;
+    pub const DIALOG: f32 = 8.0;
+
+    /// Corner of a frame that follows the zoom of the canvas.
+    pub fn zoomed(radius: f32, zoom: f32) -> f32 {
+        (radius * zoom).clamp(CONTROL, DIALOG)
+    }
+}
+
+pub mod border {
+    pub const NORMAL: f32 = 1.0;
+    /// States that alert, and selection.
+    pub const STATE: f32 = 2.0;
+    /// Rail of the terminal that has the keyboard.
+    pub const OWNER: f32 = 4.0;
+
+    /// Nearest width that covers whole physical pixels, at least one.
+    pub fn whole(width: f32, pixels_per_point: f32) -> f32 {
+        (width * pixels_per_point).round().max(1.0) / pixels_per_point
+    }
+}
+
+/// Icon sizes and the area that reacts around them.
+pub mod icon {
+    pub const TEXT: f32 = 14.0;
+    pub const BAR: f32 = 16.0;
+    pub const HIT: f32 = 28.0;
+}
+
+/// Floating bars around the canvas.
+pub mod bar {
+    /// Distance to the edge of the window.
+    pub const EDGE: f32 = super::space::M;
+    pub const HEIGHT: f32 = super::icon::HIT + 2.0 * super::space::XS;
+}
+
+/// Durations in seconds. A state changes at once.
+pub mod motion {
+    use std::time::Duration;
+
+    pub const PANEL: f32 = 0.12;
+    pub const CAMERA: f32 = 0.22;
+    /// Ring that spreads once from a terminal that starts to alert.
+    pub const PULSE: f32 = 0.9;
+
+    /// Part of a movement that is done, from 0 to 1. Reduced motion goes straight to the end.
+    pub fn progress(elapsed: Duration, seconds: f32, reduced: bool) -> f32 {
+        if reduced { 1.0 } else { (elapsed.as_secs_f32() / seconds).min(1.0) }
+    }
 }
 
 pub const MONO_BOLD: &str = "mono-bold";
 pub const SEMIBOLD: &str = "semibold";
 
-pub fn ui_font(size: f32) -> FontId {
-    FontId::proportional(size)
+pub fn ui_font(size: size::Size) -> FontId {
+    FontId::proportional(size.points())
 }
-pub fn semibold(size: f32) -> FontId {
-    FontId::new(size, FontFamily::Name(SEMIBOLD.into()))
+pub fn semibold(size: size::Size) -> FontId {
+    FontId::new(size.points(), FontFamily::Name(SEMIBOLD.into()))
 }
 
 /// Memory-mapped font file, so only the pages actually read are resident.
@@ -136,15 +253,24 @@ pub fn apply(ctx: &egui::Context) {
         // Hinted, unbinned glyphs stay crisp at 100 % scaling.
         o.max_passes = std::num::NonZeroUsize::new(2).unwrap();
     });
+    restyle(ctx, ctx.pixels_per_point(), false);
+}
+
+/// Style of what egui draws. To repeat when the window gets another scale, because borders cover
+/// whole physical pixels, or when the choice of reduced motion changes.
+pub fn restyle(ctx: &egui::Context, scale: f32, reduced: bool) {
+    let edge = |color| Stroke::new(border::whole(border::NORMAL, scale), color);
     ctx.all_styles_mut(|s| {
         let v = &mut s.visuals;
         *v = egui::Visuals::dark();
         v.override_text_color = None;
+        // Placeholders of text fields, which are as dark as the canvas.
+        v.weak_text_color = Some(MUTED);
         v.panel_fill = CANVAS;
         v.window_fill = SURFACE;
-        v.window_stroke = Stroke::new(1.0, BORDER);
-        v.window_corner_radius = CornerRadius::same(10);
-        v.menu_corner_radius = CornerRadius::same(8);
+        v.window_stroke = edge(BORDER);
+        v.window_corner_radius = radius::DIALOG.into();
+        v.menu_corner_radius = radius::PANEL.into();
         let shadow = Shadow { offset: [0, 6], blur: 18, spread: 0, color: Color32::from_black_alpha(110) };
         v.window_shadow = shadow;
         v.popup_shadow = shadow;
@@ -152,10 +278,10 @@ pub fn apply(ctx: &egui::Context) {
         v.text_edit_bg_color = Some(CANVAS);
         v.faint_bg_color = RAISED;
         v.selection.bg_fill = SELECTION;
-        v.selection.stroke = Stroke::new(1.0, TEXT);
+        v.selection.stroke = edge(TEXT);
         v.hyperlink_color = FINISHED;
         let w = &mut v.widgets;
-        for (state, fill, border, text) in [
+        for (state, fill, frame, text) in [
             (&mut w.noninteractive, SURFACE, BORDER, SECONDARY),
             (&mut w.inactive, RAISED, BORDER, TEXT),
             (&mut w.hovered, HOVER, BORDER_HOVER, TEXT),
@@ -164,23 +290,27 @@ pub fn apply(ctx: &egui::Context) {
         ] {
             state.bg_fill = fill;
             state.weak_bg_fill = fill;
-            state.bg_stroke = Stroke::new(1.0, border);
-            state.fg_stroke = Stroke::new(1.0, text);
-            state.corner_radius = CornerRadius::same(6);
+            state.bg_stroke = edge(frame);
+            state.fg_stroke = Stroke::new(border::NORMAL, text);
+            state.corner_radius = radius::CONTROL.into();
             state.expansion = 0.0;
         }
-        s.spacing.item_spacing = egui::vec2(8.0, 8.0);
-        s.spacing.button_padding = egui::vec2(10.0, 5.0);
-        s.spacing.interact_size = egui::vec2(32.0, 28.0);
-        s.spacing.window_margin = Margin::same(16);
-        s.spacing.menu_margin = Margin::same(6);
-        s.animation_time = 0.12;
+        s.spacing.item_spacing = egui::Vec2::splat(space::S);
+        s.spacing.button_padding = egui::vec2(space::S, space::XS);
+        s.spacing.interact_size = egui::vec2(32.0, icon::HIT);
+        s.spacing.window_margin = space::L.into();
+        s.spacing.menu_margin = space::XS.into();
+        (s.animation_time, s.scroll_animation) = if reduced {
+            (0.0, ScrollAnimation::none())
+        } else {
+            (motion::PANEL, ScrollAnimation::default())
+        };
         s.text_styles = [
-            (TextStyle::Small, ui_font(11.5)),
-            (TextStyle::Body, ui_font(13.0)),
-            (TextStyle::Button, ui_font(13.0)),
-            (TextStyle::Heading, semibold(15.0)),
-            (TextStyle::Monospace, FontId::monospace(12.5)),
+            (TextStyle::Small, ui_font(size::SMALL)),
+            (TextStyle::Body, ui_font(size::BODY)),
+            (TextStyle::Button, ui_font(size::BODY)),
+            (TextStyle::Heading, semibold(size::TITLE)),
+            (TextStyle::Monospace, FontId::monospace(size::BODY.points())),
         ]
         .into();
     });
@@ -188,24 +318,190 @@ pub fn apply(ctx: &egui::Context) {
 
 #[cfg(test)]
 mod tests {
+    use std::path::{Path, PathBuf};
+
     use super::*;
 
-    fn luminance(c: Color32) -> f32 {
-        let f = |v: u8| {
-            let v = f32::from(v) / 255.0;
-            if v <= 0.03928 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
-        };
-        0.2126 * f(c.r()) + 0.7152 * f(c.g()) + 0.0722 * f(c.b())
+    const SURFACES: [Color32; 6] = [CANVAS, TERMINAL, SURFACE, HEADER, RAISED, HOVER];
+    const STATES: [Color32; 6] = [WORKING, WAITING, PERMISSION, ERROR, FINISHED, LIMITED];
+
+    fn readable(text: Color32, surface: Color32) {
+        let ratio = contrast(text, surface);
+        assert!(ratio >= 4.5, "{text:?} on {surface:?}: {ratio:.2}");
     }
 
     #[test]
-    fn text_and_status_colors_meet_wcag_aa() {
-        for fg in [TEXT, SECONDARY, MUTED, WORKING, WAITING, APPROVAL, FINISHED, LIMITED, ERROR] {
-            for bg in [CANVAS, TERMINAL, HEADER, SURFACE, RAISED] {
-                let ratio = (luminance(fg) + 0.05) / (luminance(bg) + 0.05);
-                let min = if fg == MUTED { 4.1 } else { 4.5 };
-                assert!(ratio >= min, "{fg:?} on {bg:?}: {ratio:.2}");
+    fn text_is_readable_on_every_surface_it_may_use() {
+        for surface in SURFACES {
+            for text in [TEXT, SECONDARY, DANGER].into_iter().chain(STATES) {
+                readable(text, surface);
             }
         }
+        // Muted is only for the three darkest surfaces. `tests/ui` checks what is drawn.
+        for surface in [CANVAS, TERMINAL, SURFACE] {
+            readable(MUTED, surface);
+        }
+        readable(CANVAS, TEXT);
+        readable(TEXT, SELECTION);
+    }
+
+    #[test]
+    fn text_is_readable_on_tinted_cards_and_groups() {
+        for state in STATES {
+            let card = TERMINAL.blend(alpha(state, TINT));
+            for text in [TEXT, SECONDARY, state] {
+                readable(text, card);
+            }
+        }
+        for accent in ACCENTS.into_iter().chain([SECONDARY]) {
+            let (open, collapsed) =
+                (CANVAS.blend(alpha(accent, GROUP_TINT)), CANVAS.blend(alpha(accent, COLLAPSED_TINT)));
+            readable(MUTED, open);
+            for text in [TEXT, SECONDARY].into_iter().chain(STATES) {
+                readable(text, open);
+                readable(text, collapsed);
+            }
+        }
+    }
+
+    #[test]
+    fn permission_and_error_differ_in_lightness_and_hue() {
+        assert!(contrast(PERMISSION, ERROR) >= 1.5, "{:.2}", contrast(PERMISSION, ERROR));
+        assert!(PERMISSION.b() > PERMISSION.g() && ERROR.b() == ERROR.g(), "pink against red");
+    }
+
+    #[test]
+    fn borders_cover_whole_physical_pixels() {
+        assert_eq!(border::whole(border::NORMAL, 1.0), 1.0);
+        for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
+            for width in [border::NORMAL, border::STATE, border::OWNER] {
+                let pixels = border::whole(width, scale) * scale;
+                assert!((pixels - pixels.round()).abs() < 1e-3 && pixels >= 1.0, "{width} at {scale}");
+            }
+        }
+    }
+
+    #[test]
+    fn text_on_the_canvas_never_gets_smaller_than_a_caption() {
+        assert_eq!(size::zoomed(size::BODY, 1.0), size::BODY);
+        assert_eq!(size::zoomed(size::SMALL, 0.1), size::CAPTION);
+        assert_eq!(size::zoomed(size::BODY, 100.0), size::LARGEST);
+    }
+
+    #[test]
+    fn movements_end_on_time_or_at_once() {
+        let progress =
+            |ms, reduced| motion::progress(std::time::Duration::from_millis(ms), motion::CAMERA, reduced);
+        assert_eq!((progress(0, false), progress(110, false), progress(9000, false)), (0.0, 0.5, 1.0));
+        assert_eq!(progress(0, true), 1.0);
+        const { assert!(motion::PANEL <= motion::CAMERA && motion::CAMERA <= 0.25) };
+    }
+
+    /// Calls that take a corner radius or a border width, and which argument it is. The type `Size`
+    /// already keeps numbers out of `ui_font` and `semibold`.
+    const SIZED: &[(&str, usize)] = &[
+        ("corner_radius(", 0),
+        ("CornerRadius::same(", 0),
+        ("rect_filled(", 1),
+        ("rect_stroke(", 1),
+        (".rect(", 1),
+        ("line(", 1),
+        (".size(", 0),
+    ];
+    /// Ways around the fonts of this module and the whole pixels of `widgets::line`.
+    const BANNED: &[&str] = &["FontId::", "Stroke::new("];
+
+    /// Arguments of a call, from just after its opening bracket.
+    fn arguments(source: &str) -> Vec<&str> {
+        let (mut depth, mut start, mut found) = (0, 0, Vec::new());
+        for (i, c) in source.char_indices() {
+            match c {
+                '(' | '[' | '{' => depth += 1,
+                ')' | ']' | '}' if depth == 0 => {
+                    found.push(&source[start..i]);
+                    break;
+                }
+                ')' | ']' | '}' => depth -= 1,
+                ',' if depth == 0 => {
+                    found.push(&source[start..i]);
+                    start = i + 1;
+                }
+                _ => {}
+            }
+        }
+        found
+    }
+
+    /// A number other than zero, which means a square corner.
+    fn has_number(expression: &str) -> bool {
+        expression
+            .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '.'))
+            .filter(|w| w.starts_with(|c: char| c.is_ascii_digit()))
+            .any(|w| w.trim_end_matches('.').parse::<f32>() != Ok(0.0))
+    }
+
+    fn literals(source: &str) -> Vec<String> {
+        let mut found = Vec::new();
+        for (call, position) in SIZED {
+            for (at, _) in source.match_indices(call) {
+                // `outline(` is not `line(`.
+                let within = source[..at].ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_');
+                if within && !call.starts_with('.') {
+                    continue;
+                }
+                let value = arguments(&source[at + call.len()..]).get(*position).copied().unwrap_or("");
+                if has_number(value) {
+                    found.push(format!("{call}..{}", value.trim()));
+                }
+            }
+        }
+        found.extend(BANNED.iter().filter(|b| source.contains(**b)).map(|b| (*b).to_owned()));
+        for (at, _) in source.match_indices("let radius =") {
+            let value = source[at..].split(';').next().unwrap_or_default();
+            if has_number(value) {
+                found.push(value.to_owned());
+            }
+        }
+        found
+    }
+
+    #[test]
+    fn the_search_for_literals_finds_them() {
+        assert_eq!(literals("egui::FontId::proportional(x); a.size().x; t.size(9.0)").len(), 2);
+        assert_eq!(literals("p.rect_filled(r.shrink(1.0), 0.0, c); p.rect_stroke(r, 6.0, s)").len(), 1);
+        assert_eq!(
+            literals("let radius = (9.0 * z).clamp(a, b); p.rect_filled(r, radius::PANEL, c)").len(),
+            1
+        );
+        assert_eq!(literals("line(p.ctx(), 1.5, c); line(ctx, border::STATE, c); outline(a, 2.0)").len(), 1);
+        assert_eq!(literals("Stroke::new(border::NORMAL, c); Stroke::NONE").len(), 1);
+    }
+
+    #[test]
+    fn the_interface_takes_its_sizes_from_the_tokens() {
+        fn sources(dir: &Path, all: &mut Vec<PathBuf>) {
+            for e in std::fs::read_dir(dir).unwrap() {
+                let path = e.unwrap().path();
+                if path.is_dir() {
+                    sources(&path, all);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    all.push(path);
+                }
+            }
+        }
+        let mut files = Vec::new();
+        sources(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app"), &mut files);
+        assert!(files.len() > 30, "{} files", files.len());
+        let found: Vec<String> = files
+            .iter()
+            .flat_map(|f| {
+                let source = std::fs::read_to_string(f).unwrap();
+                let source = source.split("#[cfg(test)]").next().unwrap_or_default();
+                // The one place that makes strokes.
+                let source = source.replace("Stroke::new(border::whole(", "");
+                literals(&source).into_iter().map(move |l| format!("{}: {l}", f.display()))
+            })
+            .collect();
+        assert!(found.is_empty(), "{} literals\n{}", found.len(), found.join("\n"));
     }
 }

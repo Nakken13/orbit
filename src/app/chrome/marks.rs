@@ -1,13 +1,12 @@
 //! Marks at the window edge for sessions out of view.
 
-use eframe::egui::{
-    self, Align2, Area, Context, Id, Order, Rect, Sense, Stroke, StrokeKind, Vec2, pos2, vec2,
-};
+use eframe::egui::{self, Align2, Area, Context, Id, Order, Rect, Sense, StrokeKind, Vec2, pos2, vec2};
 
 use crate::app::App;
 use crate::app::status::Attention;
+use crate::app::widgets::line;
 use crate::icons;
-use crate::theme;
+use crate::theme::{self, border, icon, radius, size};
 
 impl App {
     /// Chips at the window edge pointing to alerting terminals outside the view.
@@ -51,20 +50,24 @@ impl App {
                 .fade_in(false)
                 .show(ctx, |ui| {
                     let width = if n > 1 { 62.0 } else { 48.0 };
-                    let (rect, r) = ui.allocate_exact_size(vec2(width, 28.0), Sense::click());
+                    let (rect, r) = ui.allocate_exact_size(vec2(width, icon::HIT), Sense::click());
                     let color = a.status.kind.color();
                     let p = ui.painter();
+                    let line = line(ctx, border::STATE, color);
                     p.rect(
                         rect,
-                        8.0,
+                        radius::PANEL,
                         if r.hovered() { theme::HOVER } else { theme::RAISED },
-                        Stroke::new(1.5, color),
+                        line,
                         StrokeKind::Inside,
                     );
                     icons::draw(
                         p,
                         a.status.kind.icon(),
-                        Rect::from_center_size(pos2(rect.left() + 15.0, rect.center().y), Vec2::splat(14.0)),
+                        Rect::from_center_size(
+                            pos2(rect.left() + 15.0, rect.center().y),
+                            Vec2::splat(icon::TEXT),
+                        ),
                         color,
                     );
                     if n > 1 {
@@ -72,14 +75,13 @@ impl App {
                             pos2(rect.left() + 31.0, rect.center().y),
                             Align2::CENTER_CENTER,
                             n,
-                            theme::semibold(12.0),
+                            theme::semibold(size::SMALL),
                             theme::TEXT,
                         );
                     }
                     let c = pos2(rect.right() - 14.0, rect.center().y);
                     let dir = Vec2::angled(angle);
                     let side = dir.rot90();
-                    let line = Stroke::new(1.6, color);
                     p.line_segment([c - dir * 6.0, c + dir * 5.0], line);
                     p.add(egui::Shape::line(
                         vec![c + dir + side * 4.0, c + dir * 5.0, c + dir - side * 4.0],

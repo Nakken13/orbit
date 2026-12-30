@@ -39,10 +39,10 @@ impl Kind {
             Self::Working => "Working",
             Self::Permission => "Permission",
             Self::Question => "Waiting for you",
-            Self::Finished => "Finished",
+            Self::Finished => "Response ready",
             Self::Idle => "Idle",
             Self::Limited => "Rate limited",
-            Self::Error => "Blocked",
+            Self::Error => "Error",
             Self::Unknown => "Unknown",
         }
     }
@@ -50,7 +50,7 @@ impl Kind {
     pub fn color(self) -> Color32 {
         match self {
             Self::Working => theme::WORKING,
-            Self::Permission => theme::APPROVAL,
+            Self::Permission => theme::PERMISSION,
             Self::Question => theme::WAITING,
             Self::Finished => theme::FINISHED,
             Self::Limited => theme::LIMITED,
@@ -82,6 +82,22 @@ impl Kind {
             Self::Limited => Some(3),
             Self::Finished => Some(4),
             _ => None,
+        }
+    }
+
+    /// Shown in its own color and with its age.
+    pub fn stands_out(self) -> bool {
+        self.priority().is_some() || self == Self::Working
+    }
+
+    /// `n` sessions in this state.
+    pub fn count(self, n: usize) -> String {
+        match self {
+            Self::Error => count(n, "error"),
+            Self::Permission => count(n, "permission"),
+            Self::Question => format!("{n} waiting"),
+            Self::Finished => count(n, "response"),
+            _ => format!("{n} {}", self.label().to_lowercase()),
         }
     }
 }
@@ -128,7 +144,7 @@ impl Status {
         };
         Self {
             kind,
-            reason: s.reason.clone(),
+            reason: wording(&s.reason).to_owned(),
             since_ms: Some(s.since_ms),
             acknowledged: v.acknowledged,
             snoozed: v.snoozed,
@@ -141,20 +157,36 @@ impl Status {
         self.kind.priority().is_some()
     }
 
+    /// Time since a state that stands out began.
+    pub fn age_ms(&self, now_ms: u64) -> Option<u64> {
+        self.since_ms.filter(|_| self.kind.stands_out()).map(|since| now_ms.saturating_sub(since))
+    }
+
     /// Still asking loudly: neither acknowledged nor snoozed.
     pub fn alerting(&self) -> bool {
         self.needs_attention() && !self.acknowledged && !self.snoozed
     }
 
+    /// The label, or for an error what caused it.
+    pub fn words(&self) -> String {
+        if self.kind == Kind::Error { self.with_reason() } else { self.kind.label().to_owned() }
+    }
+
+    fn with_reason(&self) -> String {
+        let label = self.kind.label();
+        let first = label.split(' ').next().unwrap_or_default().to_lowercase();
+        if self.reason.is_empty() {
+            label.to_owned()
+        } else if self.reason.to_lowercase().contains(&first) {
+            self.reason.clone()
+        } else {
+            format!("{label}: {}", self.reason)
+        }
+    }
+
     /// Sentence for tooltips and assistive text.
     pub fn describe(&self) -> String {
-        let mut s = self.kind.label().to_owned();
-        let first = s.split(' ').next().unwrap_or_default().to_lowercase();
-        if self.reason.to_lowercase().contains(&first) {
-            s.clone_from(&self.reason);
-        } else if !self.reason.is_empty() {
-            s = format!("{s}: {}", self.reason);
-        }
+        let mut s = self.with_reason();
         if self.inferred {
             s.push_str(" (inferred)");
         }
@@ -165,6 +197,18 @@ impl Status {
         }
         s
     }
+}
+
+/// A reason of the state tracker in the words of the interface, also for notifications.
+pub fn wording(reason: &str) -> &str {
+    match reason {
+        "Response finished" => Kind::Finished.label(),
+        r => r,
+    }
+}
+
+pub fn count(n: usize, what: &str) -> String {
+    format!("{n} {what}{}", if n == 1 { "" } else { "s" })
 }
 
 pub fn elapsed(ms: u64) -> String {
@@ -186,7 +230,7 @@ pub struct Attention {
     pub status: Status,
 }
 
-/// Errors, permissions, questions, other waits, finished; the longest waiting first within each.
+/// Errors, permissions, questions, other waits, responses; the longest waiting first within each.
 pub fn sort_queue(queue: &mut [Attention]) {
     queue.sort_by_key(|a| (a.status.kind.priority(), a.status.since_ms, a.id.clone()));
 }
@@ -234,6 +278,33 @@ mod tests {
         assert_eq!(next(Some("c")), Some("a"));
         assert_eq!(next(Some("elsewhere")), Some("a"));
         assert!(next_alert(&q[1..2], None).is_none());
+    }
+
+    #[test]
+    fn an_error_is_named_with_its_cause() {
+        let words = |kind, reason: &str| Status::plain(kind, reason).words();
+        assert_eq!(words(Kind::Error, "Sign-in failed"), "Error: Sign-in failed");
+        assert_eq!(words(Kind::Error, "Claude service error"), "Claude service error");
+        assert_eq!(words(Kind::Error, ""), "Error");
+        assert_eq!(words(Kind::Permission, "Permission for Bash"), "Permission");
+    }
+
+    #[test]
+    fn a_response_is_ready_not_finished() {
+        assert_eq!(Kind::Finished.label(), "Response ready");
+        assert_eq!(wording("Response finished"), "Response ready");
+        assert_eq!(wording("Permission for Bash"), "Permission for Bash");
+    }
+
+    #[test]
+    fn counts_agree_with_their_word() {
+        assert_eq!(Kind::Error.count(1), "1 error");
+        assert_eq!(Kind::Error.count(2), "2 errors");
+        assert_eq!(Kind::Permission.count(2), "2 permissions");
+        assert_eq!(Kind::Finished.count(3), "3 responses");
+        assert_eq!(Kind::Question.count(2), "2 waiting");
+        assert_eq!(Kind::Limited.count(2), "2 rate limited");
+        assert_eq!(Kind::Working.count(1), "1 working");
     }
 
     #[test]

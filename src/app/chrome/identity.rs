@@ -2,19 +2,19 @@
 
 use eframe::egui::{Align2, Context, Popup, Ui, vec2};
 
-use super::{EDGE, floating};
+use super::floating;
 use crate::app::App;
 use crate::app::dialogs::{Dialog, Naming};
 use crate::app::widgets::{icon_label_button, panel};
 use crate::icons::Icon;
-use crate::theme;
+use crate::theme::{self, bar, space};
 
 impl App {
     pub(super) fn identity(&mut self, ctx: &Context) {
-        floating("identity", Align2::LEFT_TOP, vec2(EDGE, EDGE)).show(ctx, |ui| {
-            panel().show(ui, |ui| {
+        floating("identity", Align2::LEFT_TOP, vec2(bar::EDGE, bar::EDGE)).show(ctx, |ui| {
+            panel(ui.ctx()).show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 2.0;
+                    ui.spacing_mut().item_spacing.x = space::XS;
                     let name = self.doc.current().name.clone();
                     let r = icon_label_button(ui, Icon::Orbit, theme::TEXT, &name, "Switch workspace");
                     Popup::menu(&r).show(|ui| self.workspace_menu(ui));

@@ -10,11 +10,11 @@ mod paste;
 mod settings;
 mod worktree;
 
-use eframe::egui::{self, Align, Context, Id, Layout, RichText, TextEdit, Ui, vec2};
+use eframe::egui::{self, Align, Context, Id, Layout, RichText, TextEdit, Ui, Vec2, vec2};
 
 use super::widgets::{hint, panel};
 use super::{App, Msg};
-use crate::theme;
+use crate::theme::{self, icon, radius, size, space};
 use new_terminal::New;
 use palette::Palette;
 use worktree::Trees;
@@ -23,6 +23,11 @@ pub use diagnostics::Diagnostics;
 pub use find::Find;
 pub use name::Naming;
 pub use settings::{Choice, Tab};
+
+/// Between the border of a text field and its text.
+const FIELD_MARGIN: Vec2 = vec2(space::S, 6.0);
+/// Column of the labels before the fields.
+const LABEL: Vec2 = vec2(96.0, icon::HIT);
 
 pub enum Dialog {
     New(Box<New>),
@@ -57,7 +62,7 @@ pub(super) enum Outcome {
 pub(super) fn modal<R>(ctx: &Context, width: f32, f: impl FnOnce(&mut Ui) -> R) -> (R, bool) {
     let r = egui::Modal::new(Id::unique("dialog"))
         .backdrop_color(egui::Color32::from_black_alpha(120))
-        .frame(panel().inner_margin(18).corner_radius(10))
+        .frame(panel(ctx).inner_margin(space::L).corner_radius(radius::DIALOG))
         .show(ctx, |ui| {
             ui.set_width(width);
             f(ui)
@@ -67,14 +72,14 @@ pub(super) fn modal<R>(ctx: &Context, width: f32, f: impl FnOnce(&mut Ui) -> R) 
 }
 
 pub(super) fn title(ui: &mut Ui, t: &str) {
-    ui.label(RichText::new(t).font(theme::semibold(16.0)).color(theme::TEXT));
-    ui.add_space(4.0);
+    ui.label(RichText::new(t).font(theme::semibold(size::TITLE)).color(theme::TEXT));
+    ui.add_space(space::XS);
 }
 
 fn field(ui: &mut Ui, label: &str, f: impl FnOnce(&mut Ui)) {
     ui.horizontal(|ui| {
-        ui.allocate_ui_with_layout(vec2(96.0, 28.0), Layout::left_to_right(Align::Center), |ui| {
-            ui.set_min_width(96.0);
+        ui.allocate_ui_with_layout(LABEL, Layout::left_to_right(Align::Center), |ui| {
+            ui.set_min_width(LABEL.x);
             ui.label(RichText::new(label).color(theme::SECONDARY));
         });
         f(ui);
@@ -82,12 +87,12 @@ fn field(ui: &mut Ui, label: &str, f: impl FnOnce(&mut Ui)) {
 }
 
 pub(super) fn actions(ui: &mut Ui, f: impl FnOnce(&mut Ui)) {
-    ui.add_space(10.0);
+    ui.add_space(space::M);
     ui.with_layout(Layout::right_to_left(Align::Center), f);
 }
 
 fn input(value: &mut String) -> TextEdit<'_> {
-    TextEdit::singleline(value).margin(vec2(8.0, 6.0))
+    TextEdit::singleline(value).margin(FIELD_MARGIN)
 }
 
 /// Text field that takes the keyboard when its dialog opens.

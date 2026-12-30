@@ -7,7 +7,7 @@ use crate::app::widgets::{hint, primary};
 use crate::app::{App, CliState};
 use crate::icons::{self, Icon};
 use crate::settings::Action;
-use crate::theme;
+use crate::theme::{self, size, space};
 
 impl App {
     pub(super) fn empty_state(&mut self, ctx: &Context) {
@@ -16,10 +16,10 @@ impl App {
                 ui.set_width(420.0);
                 let (r, _) = ui.allocate_exact_size(Vec2::splat(36.0), Sense::hover());
                 icons::draw(ui.painter(), Icon::Orbit, r, theme::SECONDARY);
-                ui.add_space(6.0);
-                ui.label(RichText::new("Open your first terminal").font(theme::semibold(19.0)).color(theme::TEXT));
+                ui.add_space(space::S);
+                ui.label(RichText::new("Open your first terminal").font(theme::semibold(size::TITLE)).color(theme::TEXT));
                 ui.label(RichText::new("Place Claude Code sessions and shells side by side, then zoom out to see which ones need you.").color(theme::SECONDARY));
-                ui.add_space(10.0);
+                ui.add_space(space::M);
                 if primary(ui, true, "New terminal").clicked() {
                     self.actions.push(Action::NewTerminal);
                 }
@@ -27,7 +27,7 @@ impl App {
                     hint(ui, s.to_string());
                 }
                 if matches!(self.cli, CliState::Missing) {
-                    ui.add_space(8.0);
+                    ui.add_space(space::S);
                     ui.label(RichText::new("Claude Code was not found on this computer. Shells still work.").color(theme::WAITING));
                 }
             });

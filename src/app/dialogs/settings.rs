@@ -1,15 +1,15 @@
 //! Settings.
 
-use eframe::egui::{self, Align, Event, Key, Layout, RichText, ScrollArea, Sense, Ui, vec2};
+use eframe::egui::{self, Align, Event, Key, Layout, RichText, ScrollArea, Sense, Ui, Vec2, vec2};
 
 use super::{Outcome, actions, field, input, modal, title};
 use crate::app::status::Kind as StatusKind;
-use crate::app::widgets::{hint, primary};
+use crate::app::widgets::{hint, note, primary};
 use crate::app::{App, CliState};
 use crate::icons;
 use crate::model::Kind;
 use crate::settings::{Action, Context, Shortcut};
-use crate::theme;
+use crate::theme::{self, icon, space};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
@@ -110,7 +110,7 @@ impl App {
             ui,
             "Runs git status in the background for your session folders. Repositories whose configuration can start programs are skipped.",
         );
-        ui.add_space(8.0);
+        ui.add_space(space::S);
         ui.label(RichText::new("Claude Code").color(theme::TEXT));
         match &self.cli {
             CliState::Searching => hint(ui, "Looking for Claude Code"),
@@ -182,9 +182,9 @@ impl App {
     fn attention_tab(&mut self, ui: &mut Ui) {
         ui.label("Windows notifications, only while Orbit is in the background:");
         ui.checkbox(&mut self.settings.notify_actions, "Permissions, questions and errors");
-        ui.checkbox(&mut self.settings.notify_finished, "Finished responses");
+        ui.checkbox(&mut self.settings.notify_finished, "Responses ready");
         hint(ui, "Notifications contain the session name and the reason, never terminal content.");
-        ui.add_space(8.0);
+        ui.add_space(space::S);
         for k in [
             StatusKind::Error,
             StatusKind::Permission,
@@ -196,8 +196,8 @@ impl App {
             StatusKind::Unknown,
         ] {
             ui.horizontal(|ui| {
-                let (r, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
-                icons::draw(ui.painter(), k.icon(), r.shrink(1.0), k.color());
+                let (r, _) = ui.allocate_exact_size(Vec2::splat(icon::BAR), Sense::hover());
+                icons::draw(ui.painter(), k.icon(), r, k.color());
                 ui.label(RichText::new(k.label()).color(theme::TEXT));
             });
         }
@@ -239,10 +239,10 @@ impl App {
                 }
                 let limited = |s: Option<Shortcut>| s.is_some_and(|s| !s.works_in_terminal());
                 if a.context() == Context::Canvas {
-                    ui.label(RichText::new("Canvas only").color(theme::MUTED).size(12.0))
+                    note(ui, "Canvas only", theme::MUTED)
                         .on_hover_text("Acts when you are not typing in a terminal or a field.");
                 } else if limited(shortcut) && !limited(default) {
-                    ui.label(RichText::new("Not while typing").color(theme::WAITING).size(12.0))
+                    note(ui, "Not while typing", theme::WAITING)
                         .on_hover_text("Terminals keep plain Ctrl and Alt combinations. Use Ctrl+Shift.");
                 }
             });
@@ -251,7 +251,7 @@ impl App {
                 _ => self.settings.wanted(a).zip(self.settings.taken_by(a)),
             };
             if let Some((s, owner)) = conflict {
-                ui.label(RichText::new(belongs(s, owner)).color(theme::WAITING).size(12.0));
+                note(ui, belongs(s, owner), theme::WAITING);
             }
         }
         if ui.button("Restore defaults").clicked() {

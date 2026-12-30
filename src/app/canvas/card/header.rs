@@ -1,15 +1,15 @@
 //! Header of a terminal frame and its buttons.
 
-use eframe::egui::{self, Painter, Rect, Sense, Stroke, Ui, Vec2, pos2, vec2};
+use eframe::egui::{self, Painter, Rect, Sense, Ui, Vec2, pos2, vec2};
 
 use crate::app::canvas::Menu;
 use crate::app::canvas::input::Hit;
 use crate::app::status::Status;
-use crate::app::widgets::{quantize, status_pill, text};
+use crate::app::widgets::{line, status_pill, text};
 use crate::app::{App, HEADER};
 use crate::icons::{self, Icon};
 use crate::model::Session;
-use crate::theme;
+use crate::theme::{self, border, icon, radius, size, space};
 
 impl App {
     #[allow(clippy::too_many_arguments)]
@@ -28,23 +28,23 @@ impl App {
     ) {
         let scale = (h / HEADER as f32).clamp(0.8, 1.6);
         let header = Rect::from_min_size(r.min, vec2(r.width(), h));
-        let radius = (9.0 * self.zoom()).clamp(3.0, 10.0) as u8;
-        let corners = egui::CornerRadius { nw: radius, ne: radius, sw: 0, se: 0 };
+        let corners =
+            egui::CornerRadius { sw: 0, se: 0, ..radius::zoomed(radius::PANEL, self.zoom()).into() };
         p.rect_filled(header, corners, if active { theme::RAISED } else { theme::HEADER });
-        p.hline(header.x_range(), header.bottom(), Stroke::new(1.0, theme::BORDER));
+        p.hline(header.x_range(), header.bottom(), line(p.ctx(), border::NORMAL, theme::BORDER));
         let p = p.with_clip_rect(header.intersect(p.clip_rect()));
         let y = header.center().y;
-        let mut right = header.right() - 10.0 * scale;
+        let mut right = header.right() - space::S * scale;
         if hovered {
             let size = 22.0 * scale;
             for (icon, tip) in [(Icon::Close, "Close terminal"), (Icon::More, "More actions")] {
-                let b = Rect::from_center_size(pos2(right - size / 2.0 + 4.0, y), Vec2::splat(size));
+                let b = Rect::from_center_size(pos2(right - size / 2.0 + space::XS, y), Vec2::splat(size));
                 let resp = self.frame_button(ui, b, &s.id, tip);
                 let tint = if resp.hovered() { theme::TEXT } else { theme::SECONDARY };
                 if resp.hovered() {
-                    p.rect_filled(b, 5.0, theme::HOVER);
+                    p.rect_filled(b, radius::CONTROL, theme::HOVER);
                 }
-                icons::draw(&p, icon, b.shrink(4.0 * scale), tint);
+                icons::draw(&p, icon, b.shrink(space::XS * scale), tint);
                 if resp.clicked() {
                     if icon == Icon::Close {
                         self.request_close(vec![s.id.clone()]);
@@ -59,7 +59,7 @@ impl App {
                 resp.on_hover_text(tip);
                 right -= size + 2.0;
             }
-            right -= 4.0;
+            right -= space::XS;
         }
         let used = status_pill(
             &p,
@@ -75,26 +75,27 @@ impl App {
             let id = ui.scope_id().with(("status", &s.id));
             ui.interact(pill.intersect(p.clip_rect()), id, Sense::hover()).on_hover_text(status.describe());
         }
-        right -= used + 12.0;
+        right -= used + space::M;
         if shared {
-            let b = Rect::from_center_size(pos2(right - 7.0, y), Vec2::splat(14.0 * scale));
+            let b =
+                Rect::from_center_size(pos2(right - icon::TEXT / 2.0, y), Vec2::splat(icon::TEXT * scale));
             icons::draw(&p, Icon::Layers, b, theme::WAITING);
             ui.interact(b, ui.scope_id().with(("shared", &s.id)), Sense::hover()).on_hover_text(
                 "Another agent is working in the same Git working tree. Their edits can collide.",
             );
             right -= 24.0;
         }
-        let mut x = header.left() + 10.0 * scale;
+        let mut x = header.left() + space::S * scale;
         let icon = if s.kind.is_claude() { Icon::Claude } else { Icon::Shell };
         icons::draw(
             &p,
             icon,
-            Rect::from_center_size(pos2(x + 7.0 * scale, y), Vec2::splat(14.0 * scale)),
+            Rect::from_center_size(pos2(x + icon::TEXT / 2.0 * scale, y), Vec2::splat(icon::TEXT * scale)),
             theme::SECONDARY,
         );
-        x += 21.0 * scale;
-        let size = quantize(13.0 * scale);
-        x += text(&p, pos2(x, y), &s.name, theme::semibold(size), theme::TEXT, right - x) + 8.0;
+        x += (icon::TEXT + space::S) * scale;
+        let name = theme::semibold(size::zoomed(size::BODY, scale));
+        x += text(&p, pos2(x, y), &s.name, name, theme::TEXT, right - x) + space::S;
         let git = s.cwd.as_ref().and_then(|d| self.git.get(d));
         let mut detail = s.project().filter(|p| *p != s.name).unwrap_or_default();
         if let Some(g) = git {
@@ -107,7 +108,8 @@ impl App {
             }
         }
         if right - x > 40.0 {
-            text(&p, pos2(x, y), &detail, theme::ui_font(quantize(12.0 * scale)), theme::MUTED, right - x);
+            let font = theme::ui_font(size::zoomed(size::SMALL, scale));
+            text(&p, pos2(x, y), &detail, font, theme::SECONDARY, right - x);
         }
     }
 

@@ -9,4 +9,8 @@
 6. **Camera and PTY size are independent**. Zoom scales meshes; only frame size changes the grid.
 7. **Restored sessions wait for a click**. Reopening must not start ten agents.
 8. **Git metadata read from files**. Avoids processes and repository-configured programs.
-9. **SECONDARY and MUTED are lighter than in the brief**, for text contrast.
+9. **SECONDARY and MUTED are lighter than in the brief**, for text contrast. MUTED still falls below 4.5:1 on the
+   lighter surfaces, so it is used only on canvas, terminal and surface; tests check both.
+10. **Permission is pink, and buttons that end something have a red of their own**. The two reds of
+   Permission and Error had a contrast of 1.08. Error, Permission and Rate limited also have a shape
+   in the minimap, drawn inside the block: a clip would cost one draw call each.

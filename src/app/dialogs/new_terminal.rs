@@ -2,14 +2,15 @@
 
 use std::path::{Path, PathBuf};
 
-use eframe::egui::{self, Align, Context, Key, Layout, RichText, ScrollArea, TextEdit, Ui, vec2};
+use eframe::egui::{self, Align, Context, Key, Layout, RichText, ScrollArea, TextEdit, Ui};
 
-use super::{Dialog, Outcome, actions, autofocus, field, input, modal, title};
-use crate::app::widgets::{hint, icon_button, primary, secondary};
+use super::{Dialog, FIELD_MARGIN, LABEL, Outcome, actions, autofocus, field, input, modal, title};
+use crate::app::widgets::{hint, icon_button, note, primary, secondary};
 use crate::app::{App, CliState, Live, Msg, Start};
+use crate::geometry as geo;
 use crate::icons::Icon;
 use crate::model::{Kind, Session};
-use crate::{geometry as geo, theme};
+use crate::theme::{self, space};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Choice {
@@ -140,8 +141,8 @@ impl App {
         let mut remove = None;
         // Unlike `field`, the label stays level with the first of several rows.
         ui.horizontal_top(|ui| {
-            ui.allocate_ui_with_layout(vec2(96.0, 28.0), Layout::left_to_right(Align::Center), |ui| {
-                ui.set_min_size(vec2(96.0, 28.0));
+            ui.allocate_ui_with_layout(LABEL, Layout::left_to_right(Align::Center), |ui| {
+                ui.set_min_size(LABEL);
                 ui.label(RichText::new("Favorites").color(theme::SECONDARY));
             });
             // The row is one line high, so the area must claim the height of three by itself.
@@ -155,7 +156,7 @@ impl App {
                         if label.chars().count() > 36 {
                             label = label.chars().take(35).chain(['…']).collect();
                         }
-                        let color = if missing { theme::MUTED } else { theme::TEXT };
+                        let color = if missing { theme::SECONDARY } else { theme::TEXT };
                         let r = ui.add(
                             egui::Button::new(RichText::new(label).color(color))
                                 .wrap_mode(egui::TextWrapMode::Extend),
@@ -211,7 +212,7 @@ impl App {
                     }
                 }
             });
-            ui.add_space(6.0);
+            ui.add_space(space::S);
             let suggested = Path::new(n.folder.trim())
                 .file_name()
                 .map_or("Terminal".into(), |f| f.to_string_lossy().into_owned());
@@ -252,7 +253,7 @@ impl App {
                                 .hint_text("One per line")
                                 .desired_rows(2)
                                 .desired_width(330.0)
-                                .margin(vec2(8.0, 6.0)),
+                                .margin(FIELD_MARGIN),
                         )
                         .has_focus();
                 });
@@ -269,14 +270,9 @@ impl App {
                     ui.selectable_value(&mut n.begin, Begin::Pick, "Choose existing");
                 });
                 if let Some(count) = self.agents_in(Path::new(n.folder.trim())) {
-                    ui.label(
-                        RichText::new(format!(
-                            "{count} running {} this working tree. A Git worktree avoids colliding edits.",
-                            if count == 1 { "agent already uses" } else { "agents already use" }
-                        ))
-                        .color(theme::WAITING)
-                        .size(12.0),
-                    );
+                    let agents = if count == 1 { "agent already uses" } else { "agents already use" };
+                    let advice = "A Git worktree avoids colliding edits.";
+                    note(ui, format!("{count} running {agents} this working tree. {advice}"), theme::WAITING);
                 }
             }
             if ui
@@ -320,7 +316,7 @@ impl App {
                                 .hint_text("NAME=value, one per line")
                                 .desired_rows(2)
                                 .desired_width(330.0)
-                                .margin(vec2(8.0, 6.0)),
+                                .margin(FIELD_MARGIN),
                         )
                         .has_focus();
                 });

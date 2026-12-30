@@ -7,6 +7,7 @@ use eframe::egui;
 use super::{App, Flight, canvas};
 use crate::geometry::{self as geo, Camera, point};
 use crate::model;
+use crate::theme::motion;
 
 impl App {
     #[doc(hidden)]
@@ -111,9 +112,8 @@ impl App {
     pub(super) fn step_camera(&mut self, dt: f32) {
         let view = point(self.view.w, self.view.h);
         if let Some(f) = &self.flight {
-            let duration = if self.settings.reduced_motion { 0.0 } else { 0.22 };
-            let t = if duration == 0.0 { 1.0 } else { f.start.elapsed().as_secs_f64() / duration };
-            let eased = 1.0 - (1.0 - t.min(1.0)).powi(3);
+            let t = motion::progress(f.start.elapsed(), motion::CAMERA, self.settings.reduced_motion);
+            let eased = 1.0 - (1.0 - f64::from(t)).powi(3);
             self.doc.current_mut().camera = Camera::lerp(f.from, f.to, eased, view);
             if t >= 1.0 {
                 self.flight = None;

@@ -184,6 +184,8 @@ pub struct App {
     /// Stands in for the system clipboard in tests, which must not touch the user's own.
     #[doc(hidden)]
     pub test_clipboard: Option<String>,
+    /// Scale and reduced motion of the style in use.
+    style: Option<(f32, bool)>,
     frame_times: Vec<f32>,
     pub frames: u64,
 }
@@ -213,7 +215,7 @@ impl App {
         theme::apply(ctx);
         let waker = Arc::new(UiWaker(ctx.clone()));
         let hub = Hub::start(waker.clone(), |title, body, id| {
-            let _ = crate::platform::notify::toast(title, body, id);
+            let _ = crate::platform::notify::toast(title, status::wording(body), id);
         })
         .ok();
         if hub.is_none() {
@@ -269,6 +271,7 @@ impl App {
             allow_close: false,
             clipboard: None,
             test_clipboard: None,
+            style: None,
             frame_times: Vec::new(),
             frames: 0,
         };
@@ -510,6 +513,11 @@ impl eframe::App for App {
                 }
             }
             return;
+        }
+        let style = (ctx.pixels_per_point(), self.settings.reduced_motion);
+        if self.style != Some(style) {
+            theme::restyle(&ctx, style.0, style.1);
+            self.style = Some(style);
         }
         self.glyphs.begin_frame(&ctx);
         let area = ui.max_rect();
