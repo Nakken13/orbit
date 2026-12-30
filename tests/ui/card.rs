@@ -140,7 +140,7 @@ mod detail {
         assert_ne!(level(&ui, &a), Detail::Interactive, "7.1 pixels cannot be read");
     }
 
-    /// Otherwise what is typed next would be taken for shortcuts of the canvas.
+    /// Otherwise what is typed next would be lost, or act on the canvas for a key with a shortcut.
     #[test]
     fn a_terminal_brought_into_view_takes_typing_in_small_text() {
         let mut ui = Ui::new();

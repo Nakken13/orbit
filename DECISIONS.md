@@ -23,7 +23,7 @@
    cannot bring back animations that Windows turned off.
 14. **A terminal is interactive from 11 px cells, not from a zoom**. The same zoom is readable or not according
    to the font and the display scale. For the active terminal 8 px are enough when it is new, typed in or
-   brought into view by the camera: otherwise the next letters would be shortcuts of the canvas. A preview
-   needs cells of 6 points, 35% zoom with the default font as before: by the size of the card alone, previews
-   would replace the overviews that name the state and its duration. Points, because the text of both has a
-   fixed size in points.
+   brought into view by the camera: otherwise what is typed next would be lost, or act on the canvas for a
+   single key that has a shortcut (F2, or one that the user assigned). A preview needs cells of 6 points, 35%
+   zoom with the default font as before: by the size of the card alone, previews would replace the overviews
+   that name the state and its duration. Points, because the text of both has a fixed size in points.
