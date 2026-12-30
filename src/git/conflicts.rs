@@ -80,7 +80,9 @@ pub struct Place {
 impl Place {
     /// `None` outside any repository. Reads files: never call it during a frame.
     pub fn of(dir: &Path) -> Option<Self> {
-        // Git starts from the real folder too, not from the link that leads to it.
+        // Git starts from the real folder too, not from the link that leads to it. A folder that is gone
+        // belongs where the nearest one that is left does.
+        let dir = dir.ancestors().find(|folder| folder.exists())?;
         let dir = dir.canonicalize().map_or_else(|_| dir.to_owned(), |real| plain(&real));
         let root = root_of(&dir)?;
         let dirs = git_dirs(root);
@@ -302,8 +304,9 @@ mod tests {
         let root = temp.repository("demo");
         let link = temp.0.join("link");
         temp.junction(&link, &root);
-        let upper = PathBuf::from(root.to_str().unwrap().to_uppercase());
-        for other in [root.clone(), root.join("sub"), upper, link.join("sub")] {
+        let upper = PathBuf::from(root.to_str().unwrap().to_ascii_uppercase());
+        // The last one can have been deleted since the session was opened in it.
+        for other in [root.clone(), root.join("sub"), upper, link.join("sub"), link.join("gone")] {
             let found = conflicts(vec![session("a", &root), session("b", &other)]);
             let expected = Conflict {
                 level: Level::SameTree,
