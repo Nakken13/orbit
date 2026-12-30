@@ -10,7 +10,6 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use super::normalize;
 use super::run::{Error, Output, command, limited, pinned};
 use super::trust::{git_dirs, is_exact, is_harmless, is_inert, is_link, is_symbolic, links, root_of};
 
@@ -295,9 +294,11 @@ fn leads_away(folder: &Path, modules: &Path) -> bool {
     if is_missing("objects") || is_missing("refs") {
         return false;
     }
-    // Git may turn to `modules` when it cannot use what it finds in the folder.
-    let plain = |path: &Path| std::path::absolute(path).map(|p| normalize(&p)).ok();
-    let is_kept_there = || plain(modules).is_some_and(|m| plain(&dir).is_some_and(|d| d.starts_with(m)));
+    // Git may turn to `modules` when it cannot use what it finds in the folder. Real paths are compared,
+    // because Windows has several spellings for one folder. This follows no link inside the repository:
+    // `check_index` and `links` refused those on the way to `dir`, and `is_inert` one in place of `modules`.
+    let real = |path: &Path| path.canonicalize().ok();
+    let is_kept_there = || real(modules).is_some_and(|m| real(&dir).is_some_and(|d| d.starts_with(m)));
     let has_second_place = std::fs::symlink_metadata(modules).is_ok() && !is_kept_there();
     has_second_place || !is_harmless(&(dir, common))
 }

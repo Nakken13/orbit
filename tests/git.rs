@@ -63,6 +63,19 @@ impl Repo {
         self.git(&["commit", "-q", "--allow-empty", "-m", message]);
     }
 
+    /// Records `sub` as a submodule that was not fetched.
+    fn record_submodule(&self) {
+        let hash = self.git(&["rev-parse", "HEAD"]);
+        self.git(&["update-index", "--add", "--cacheinfo", &format!("160000,{hash},sub")]);
+    }
+
+    /// Gives `sub` its repository, in the place of submodules.
+    fn fetch_submodule(&self) {
+        std::fs::create_dir_all(self.root.join("sub")).unwrap();
+        std::fs::create_dir_all(self.root.join(".git/modules")).unwrap();
+        git(&self.root.join("sub"), &["init", "-q", "--separate-git-dir", "../.git/modules/sub"]);
+    }
+
     fn changes(&self) -> Changes {
         query::changes(&self.root).unwrap()
     }
@@ -84,15 +97,18 @@ impl Drop for Repo {
 }
 
 /// Git as a user would run it, but without the settings of this computer.
-fn git(dir: &Path, args: &[&str]) -> String {
-    let out = Command::new("git")
-        .args(["-c", "user.name=Ada", "-c", "user.email=ada@example.invalid"])
+fn command(dir: &Path, args: &[&str]) -> Command {
+    let mut cmd = Command::new("git");
+    cmd.args(["-c", "user.name=Ada", "-c", "user.email=ada@example.invalid"])
         .args(args)
         .current_dir(dir)
         .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "NUL")
-        .output()
-        .unwrap();
+        .env("GIT_CONFIG_GLOBAL", "NUL");
+    cmd
+}
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = command(dir, args).output().unwrap();
     assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
     String::from_utf8_lossy(&out.stdout).trim().to_owned()
 }
@@ -366,8 +382,8 @@ fn a_conflict_shows_both_sides() {
     repo.commit("side", &[("a.txt", "theirs\n")]);
     repo.git(&["checkout", "-q", "main"]);
     repo.commit("main", &[("a.txt", "ours\n")]);
-    let merge = Command::new("git").args(["merge", "side"]).current_dir(&repo.root).output().unwrap();
-    assert!(!merge.status.success());
+    let merge = command(&repo.root, &["merge", "side"]).output().unwrap();
+    assert_eq!(merge.status.code(), Some(1), "a conflict, not a failure of Git: {merge:?}");
     assert_eq!(repo.change("a.txt").kind, Kind::Conflicted);
     let lines = shown(&repo.diff("a.txt"));
     assert!(lines.iter().any(|l| l.ends_with("theirs")), "{lines:?}");
@@ -396,11 +412,8 @@ fn the_log_holds_the_last_commits() {
     };
     let stream = repo.base.join("stream");
     std::fs::write(&stream, (0..=query::COMMITS).map(commit).collect::<String>()).unwrap();
-    let import = Command::new("git")
-        .args(["fast-import", "--quiet"])
-        .current_dir(&repo.root)
-        .stdin(std::fs::File::open(stream).unwrap())
-        .status();
+    let import =
+        command(&repo.root, &["fast-import", "--quiet"]).stdin(std::fs::File::open(stream).unwrap()).status();
     assert!(import.unwrap().success());
     let log = query::log(&repo.root).unwrap();
     assert_eq!((log.items.len(), log.truncated), (50, false));
@@ -590,8 +603,7 @@ fn a_repository_cannot_start_the_programs_of_the_user() {
 
     // Without protection, these settings do start programs.
     for args in [&["status"][..], &["diff", "HEAD"], &["diff", "--no-ext-diff", "HEAD"], &["log", "-1"]] {
-        let mut run = Command::new("git");
-        run.args(args).current_dir(&repo.root).env("GIT_CONFIG_GLOBAL", &settings).output().unwrap();
+        command(&repo.root, args).env("GIT_CONFIG_GLOBAL", &settings).output().unwrap();
     }
     let started = std::fs::read_to_string(&marker).unwrap();
     for name in ["clean", "external", "textconv", "nested", "--"] {
@@ -696,15 +708,12 @@ fn dirty(root: &Path) -> Option<bool> {
 fn a_submodule_cannot_lead_outside_the_computer() {
     let repo = Repo::with(&[("a.txt", "one\n")]);
     repo.write("a.txt", "two\n");
-    let hash = repo.git(&["rev-parse", "HEAD"]);
-    repo.git(&["update-index", "--add", "--cacheinfo", &format!("160000,{hash},sub")]);
+    repo.record_submodule();
     let edited = repo.change("a.txt");
     assert_eq!(dirty(&repo.root), Some(true), "a submodule that was not fetched is harmless");
 
     // A regular submodule.
-    std::fs::create_dir_all(repo.root.join("sub")).unwrap();
-    std::fs::create_dir_all(repo.root.join(".git/modules")).unwrap();
-    git(&repo.root.join("sub"), &["init", "-q", "--separate-git-dir", "../.git/modules/sub"]);
+    repo.fetch_submodule();
     assert_eq!(repo.change("a.txt"), edited);
 
     // One whose repository was moved away: Git sees an ordinary folder.
@@ -717,6 +726,30 @@ fn a_submodule_cannot_lead_outside_the_computer() {
     assert_eq!(query::diff(&repo.root, &edited), Err(Error::Untrusted));
     assert_eq!(dirty(&repo.root), None);
     assert!(!trap.sprung());
+}
+
+/// Windows has several spellings for one folder: letter case, short names such as `RUNNER~1`, and links.
+#[test]
+fn a_submodule_is_judged_by_its_place_and_not_by_its_spelling() {
+    let repo = Repo::with(&[("a.txt", "one\n")]);
+    repo.record_submodule();
+    repo.fetch_submodule();
+    let other = repo.base.join("DEMO");
+    let door = repo.base.join("door");
+    junction(&door, &repo.root.display().to_string());
+    let expected = repo.changes();
+    for root in [&other, &door] {
+        assert_eq!(query::changes(root).as_ref(), Ok(&expected), "{root:?}");
+    }
+    repo.write("sub/.git", "gitdir: ../.GIT/Modules/SUB\n");
+    assert_eq!(query::changes(&repo.root).as_ref(), Ok(&expected));
+
+    // Beside the place of submodules, where a longer name starts in the same way.
+    std::fs::rename(repo.root.join(".git/modules/sub"), repo.root.join(".git/modules2")).unwrap();
+    repo.write("sub/.git", "gitdir: ../.git/modules2\n");
+    for root in [&repo.root, &other, &door] {
+        assert_eq!(query::changes(root), Err(Error::Untrusted), "{root:?}");
+    }
 }
 
 /// The cache does this on its own for every session.
@@ -843,8 +876,7 @@ fn a_link_in_place_of_a_folder_cannot_lead_outside_the_computer() {
     std::fs::remove_dir(repo.root.join("kept")).unwrap();
 
     // On the way to the repository of a submodule, and inside the repository itself.
-    let hash = repo.git(&["rev-parse", "HEAD"]);
-    repo.git(&["update-index", "--add", "--cacheinfo", &format!("160000,{hash},sub")]);
+    repo.record_submodule();
     let trap = Trap::behind(&repo.root.join("way"), "HEAD");
     repo.write("sub/.git", "gitdir: ../way\n");
     assert_eq!(query::changes(&repo.root), Err(Error::Untrusted));
@@ -970,6 +1002,7 @@ fn a_link_inside_the_git_directory_is_never_followed() {
     link(".git/refs/remotes/origin/deep", None);
     link(".git/objects/info", Some("alternates"));
     link(".git/objects/pack", None);
+    link(".git/modules", Some("x"));
     link(".git/objects/info/commit-graphs", None);
     link(".git/logs/refs/deep", None);
     link(".git/sequencer/deep", None);
