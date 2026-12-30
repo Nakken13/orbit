@@ -6,7 +6,7 @@ use eframe::egui::{Color32, Sense, Ui, pos2, vec2};
 
 use crate::app::App;
 use crate::app::widgets::{hint, text};
-use crate::platform::process::{Usage, own_usage, pid_usage};
+use crate::platform::process::{Usage, load_percent, own_usage, pid_usage};
 use crate::theme::{self, icon, size, space};
 
 /// Sampled only while the view is open.
@@ -65,13 +65,10 @@ impl App {
     }
 
     fn sample(&mut self) {
-        let cores = std::thread::available_parallelism().map_or(1, usize::from) as f32;
         let now = Instant::now();
         let old = self.diagnostics.take();
-        let span = old.as_ref().map(|o| now.duration_since(o.at).as_secs_f32().max(0.1));
-        let percent = |new: u64, old: u64| {
-            span.map_or(0.0, |s| new.saturating_sub(old) as f32 / 1e7 / s / cores * 100.0)
-        };
+        let span = old.as_ref().map(|o| now.duration_since(o.at));
+        let percent = |new: u64, old: u64| span.map_or(0.0, |s| load_percent(new.saturating_sub(old), s));
         let own = own_usage();
         let mut children = Vec::new();
         for s in self.doc.workspaces.iter().flat_map(|w| &w.sessions) {

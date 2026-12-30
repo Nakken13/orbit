@@ -2,6 +2,7 @@
 
 use std::mem::{size_of, zeroed};
 use std::ptr::{null, null_mut};
+use std::time::Duration;
 
 use windows_sys::Win32::Foundation::FILETIME;
 use windows_sys::Win32::System::JobObjects::*;
@@ -119,6 +120,12 @@ fn usage_of(h: windows_sys::Win32::Foundation::HANDLE) -> Usage {
 pub fn own_usage() -> Usage {
     // SAFETY: pseudo handle, never closed.
     usage_of(unsafe { GetCurrentProcess() })
+}
+
+/// Percentage of the whole computer that this processor time is, over a span of real time.
+pub fn load_percent(cpu_time: u64, span: Duration) -> f32 {
+    let cores = std::thread::available_parallelism().map_or(1, usize::from) as f32;
+    cpu_time as f32 / 1e7 / span.as_secs_f32().max(0.1) / cores * 100.0
 }
 
 pub fn pid_usage(pid: u32) -> Option<Usage> {

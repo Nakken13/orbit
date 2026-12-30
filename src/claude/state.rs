@@ -131,6 +131,7 @@ pub struct Tracker {
     base_at: u64,
     base_since_ms: u64,
     base_reason: String,
+    base_confidence: Confidence,
     background: bool,
     session: Option<String>,
     retired: VecDeque<String>,
@@ -191,6 +192,7 @@ impl Tracker {
             } else {
                 "This Claude Code version does not report its state".into()
             },
+            base_confidence: Confidence::Reported,
             background: false,
             session: expected,
             retired: VecDeque::new(),
@@ -250,6 +252,7 @@ impl Tracker {
         }
         self.base = state;
         self.base_reason = reason;
+        self.base_confidence = Confidence::Reported;
         self.base_at = self.base_at.max(at);
     }
 
@@ -797,7 +800,8 @@ impl Tracker {
     pub fn seen(&mut self, now_ms: u64) -> bool {
         if self.base == AgentState::ResponseFinished && self.pending.is_empty() {
             self.base = AgentState::Idle;
-            self.base_reason.clear();
+            self.base_reason = "Response seen".into();
+            self.base_confidence = Confidence::Inferred;
             self.base_since_ms = now_ms;
             return true;
         }
@@ -841,7 +845,7 @@ impl Tracker {
             None if answered => {
                 (AgentState::Working, Confidence::Inferred, self.base_since_ms, "Permission answered".into())
             }
-            None => (self.base, Confidence::Reported, self.base_since_ms, self.base_reason.clone()),
+            None => (self.base, self.base_confidence, self.base_since_ms, self.base_reason.clone()),
         };
         Snapshot {
             state,
@@ -1174,6 +1178,15 @@ mod tests {
         s.ev("Stop", |_| {});
         assert!(s.t.seen(0));
         assert_eq!(s.state(), Idle);
+        // Claude Code said nothing of the sort.
+        let seen = s.t.snapshot();
+        assert_eq!((seen.confidence, seen.reason.as_str()), (Confidence::Inferred, "Response seen"));
+        s.ev("UserPromptSubmit", |_| {});
+        let next = s.t.snapshot();
+        assert_eq!((next.state, next.confidence, next.reason.as_str()), (Working, Confidence::Reported, ""));
+        // The same state, this time told by Claude Code.
+        assert_eq!(s.note("idle_prompt"), Idle);
+        assert_eq!(s.t.snapshot().confidence, Confidence::Reported);
     }
 
     #[test]

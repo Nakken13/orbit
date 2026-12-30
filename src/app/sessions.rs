@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
@@ -18,6 +18,8 @@ use crate::platform::shell::resolve;
 use crate::pty;
 use crate::terminal::render::MeshCache;
 use crate::terminal::{GridSize, Terminal, Waker};
+
+const NO_FOLDER: &str = "This terminal has no folder to open";
 
 impl App {
     /// Logical grid for a frame of this world size. Independent of camera and display scale.
@@ -259,6 +261,19 @@ impl App {
             .collect();
         status::sort_queue(&mut q);
         q
+    }
+
+    pub(super) fn open_folder(&mut self, id: &str) {
+        let dir = self.doc.current().session(id).and_then(|s| s.cwd.clone());
+        if !dir.is_some_and(|d| crate::platform::shell::open_directory(&d)) {
+            self.error(NO_FOLDER);
+        }
+    }
+
+    pub(super) fn open_in_vscode(&mut self, dir: &Path) {
+        if !crate::platform::shell::open_in_vscode(dir) {
+            self.error(if dir.is_dir() { "VS Code was not found" } else { NO_FOLDER });
+        }
     }
 
     pub(super) fn request_close(&mut self, ids: Vec<String>) {

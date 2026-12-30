@@ -4,12 +4,13 @@ mod card;
 mod frames;
 mod input;
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use eframe::egui::{self, Painter, Pos2, Rect, Sense, Shape, Ui, Vec2, pos2, vec2};
 
 use super::App;
 use super::controls::context_menu;
+use super::widgets::next_age;
 use crate::geometry::{self as geo, point};
 use crate::model::Session;
 use crate::terminal::NEVER;
@@ -110,9 +111,7 @@ impl App {
             }
         }
         if let Some(age) = waiting {
-            // Waiting times are shown in seconds for a minute, then in minutes.
-            let next = if age < 60_000 { 1000 - age % 1000 } else { 15_000 };
-            ui.ctx().request_repaint_after(Duration::from_millis(next));
+            ui.ctx().request_repaint_after(next_age(age));
         }
         self.paint_gesture(&p, area);
     }

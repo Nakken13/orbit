@@ -35,7 +35,7 @@ impl App {
             (StatusKind::Question, "waiting for you", of(&[StatusKind::Question, StatusKind::Limited])),
             (StatusKind::Finished, "with a response ready", of(&[StatusKind::Finished])),
         ];
-        let narrow = self.view.w < 1100.0;
+        let narrow = ctx.content_rect().width() < 1100.0;
         floating("attention", Align2::CENTER_TOP, vec2(0.0, bar::EDGE)).show(ctx, |ui| {
             panel(ui.ctx()).show(ui, |ui| {
                 ui.horizontal(|ui| {

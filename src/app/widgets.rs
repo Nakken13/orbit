@@ -1,11 +1,12 @@
 //! Small painting helpers shared by the canvas and the floating chrome.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use eframe::egui::text::{LayoutJob, TextWrapping};
 use eframe::egui::{
     self, Align2, Color32, Context, FontId, Frame, Galley, Painter, Pos2, Rect, Response, Stroke, Ui, Vec2,
-    pos2,
+    pos2, vec2,
 };
 
 use super::status::{Status, elapsed};
@@ -54,6 +55,17 @@ pub fn note(ui: &mut Ui, text: impl Into<String>, color: Color32) -> Response {
 
 pub fn hint(ui: &mut Ui, text: impl Into<String>) {
     note(ui, text, theme::MUTED);
+}
+
+/// An icon in a line of text. `left` is the middle of its left side.
+pub fn sign(p: &Painter, left: Pos2, icon: icons::Icon, color: Color32) {
+    let middle = left + vec2(icon::TEXT / 2.0, 0.0);
+    icons::draw(p, icon, Rect::from_center_size(middle, Vec2::splat(icon::TEXT)), color);
+}
+
+/// How long an age stays the same on screen: it is shown in seconds for a minute, then in minutes.
+pub fn next_age(age_ms: u64) -> Duration {
+    Duration::from_millis(if age_ms < 60_000 { 1000 - age_ms % 1000 } else { 15_000 })
 }
 
 /// State and waiting time. When they do not fit, the cause of an error goes first, then the time.

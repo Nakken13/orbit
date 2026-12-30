@@ -145,11 +145,4 @@ impl App {
         }
         menu(&r, |ui| self.context_menu(ui));
     }
-
-    pub(super) fn open_folder(&mut self, id: &str) {
-        let dir = self.doc.current().session(id).and_then(|s| s.cwd.clone());
-        if !dir.is_some_and(|d| crate::platform::shell::open_directory(&d)) {
-            self.error("This terminal has no folder to open");
-        }
-    }
 }
