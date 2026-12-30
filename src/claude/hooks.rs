@@ -80,7 +80,7 @@ fn query_version(launch: &Resolved) -> Option<Version> {
 
 /// Events Orbit subscribes to, with the version that introduced the newer ones. `EVENTS.md` gives the
 /// decision for every documented event, including those that must never be added here.
-const EVENTS: &[(&str, Version)] = &[
+pub(super) const EVENTS: &[(&str, Version)] = &[
     ("SessionStart", Version(0, 0, 0)),
     ("UserPromptSubmit", Version(0, 0, 0)),
     ("PreToolUse", Version(0, 0, 0)),

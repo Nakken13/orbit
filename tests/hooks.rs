@@ -7,6 +7,9 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
+use orbit::claude::activity::{Activity, ActivityKind};
+use orbit::claude::bridge::{ENV_TERMINAL, ENV_TOKEN, HookEvent, LIFETIME};
+use orbit::claude::feed::{Cursor, EventKind, Feed};
 use orbit::claude::policy::Locations;
 use orbit::claude::server::Hub;
 use orbit::claude::state::AgentState;
@@ -182,6 +185,100 @@ fn every_concurrent_event_arrives() {
     assert_eq!(hub.accepted.load(Ordering::Relaxed), 12);
 }
 
+/// An event as the pipe delivers it, without the time and the risks of a program that sends it.
+fn event(env: &[(String, String)], name: &str, at: u64, tool: &str) -> HookEvent {
+    let value = |key: &str| env.iter().find(|(k, _)| k == key).unwrap().1.clone();
+    HookEvent {
+        terminal: value(ENV_TERMINAL),
+        token: value(ENV_TOKEN),
+        at,
+        event: name.into(),
+        session: "s".into(),
+        tool: Some(tool.into()),
+        tool_use: (name != "PermissionRequest").then(|| at.to_string()),
+        ..Default::default()
+    }
+}
+
+/// What this reader has not seen yet.
+fn told(hub: &Hub, cursor: &mut Cursor) -> Vec<EventKind> {
+    hub.feed.read(cursor, Duration::ZERO).reports.into_iter().map(|r| r.event.kind).collect()
+}
+
+#[test]
+fn hooks_never_wait_for_a_reader() {
+    let hub = Hub::start(Arc::new(Quiet), |_, _, _| {}).unwrap();
+    let env = hub.register("t", "T", Some("s".into()), true);
+    let total = Feed::CAPACITY as u64 + 500;
+    for at in 1..=total {
+        assert!(hub.accept(&event(&env, "PreToolUse", at, "Read"), None));
+    }
+    let batch = hub.feed.read(&mut Cursor::default(), Duration::ZERO);
+    assert_eq!((batch.lost, batch.reports.len()), (500, Feed::CAPACITY));
+    let last = batch.reports.last().unwrap();
+    assert_eq!((last.terminal.as_str(), last.event.at), ("t", total));
+}
+
+#[test]
+fn the_end_of_a_program_is_told_once_and_only_for_its_own_run() {
+    let hub = Hub::start(Arc::new(Quiet), |_, _, _| {}).unwrap();
+    let mut cursor = Cursor::default();
+    let mut told = || told(&hub, &mut cursor);
+    let token = |env: &[(String, String)]| event(env, "", 0, "").token;
+    let begin = |env: &[(String, String)]| {
+        hub.accept(&event(env, "UserPromptSubmit", 1, ""), None);
+        hub.accept(&event(env, "PreToolUse", 2, "Bash"), None);
+    };
+    let old = hub.register("t", "T", Some("s".into()), true);
+    begin(&old);
+    assert_eq!(told(), [EventKind::PromptSubmitted, EventKind::ToolStarted("Bash".into())]);
+    let new = hub.register("t", "T", Some("s".into()), true);
+    assert_eq!(told(), [EventKind::Exited], "replaced by a restart");
+    begin(&new);
+    told();
+    hub.exited("t", &token(&old));
+    assert_eq!(told(), [], "the replaced program may end later");
+    assert!(hub.view("t").unwrap().snapshot.detail.activity.is_some());
+    hub.exited("t", &token(&new));
+    hub.exited("t", &token(&new));
+    assert_eq!(told(), [EventKind::Exited]);
+    let shown = hub.view("t").unwrap().snapshot;
+    // A conversation is only saved for resuming while its last state shows that it began.
+    assert_eq!((shown.detail.activity, shown.state), (None, AgentState::Working));
+    hub.remove("t");
+    assert_eq!(told(), [], "already told");
+
+    let asking = hub.register("u", "U", Some("s".into()), true);
+    hub.accept(&event(&asking, "PermissionRequest", 1, "Bash"), None);
+    told();
+    hub.remove("u");
+    assert_eq!(told(), [EventKind::Exited], "closing the terminal ends its request");
+    hub.register("v", "V", Some("s".into()), true);
+    hub.remove("v");
+    assert_eq!(told(), [], "never heard of");
+}
+
+#[test]
+fn only_a_new_state_is_drawn_at_once() {
+    #[derive(Default)]
+    struct Delays(Mutex<Vec<Duration>>);
+    impl Waker for Delays {
+        fn wake(&self, delay: Duration) {
+            self.0.lock().push(delay);
+        }
+    }
+    let delays = Arc::new(Delays::default());
+    let hub = Hub::start(delays.clone(), |_, _, _| {}).unwrap();
+    let env = hub.register("t", "T", Some("s".into()), true);
+    let wakes = |name: &str, at: u64| {
+        hub.accept(&event(&env, name, at, "Bash"), None);
+        std::mem::take(&mut *delays.0.lock())
+    };
+    assert_eq!(wakes("UserPromptSubmit", 1), [Duration::ZERO]);
+    assert_eq!(wakes("PreToolUse", 2), [Duration::from_secs(1)]);
+    assert_eq!(wakes("PermissionRequest", 3), [Duration::ZERO]);
+}
+
 /// Fake sessions that play a script, seen from Orbit: terminal, real hooks, state.
 mod scripted {
     use std::path::{Path, PathBuf};
@@ -208,18 +305,29 @@ mod scripted {
     struct Journal {
         hub: OnceLock<Arc<Hub>>,
         states: Mutex<Vec<String>>,
+        /// Each activity shown, or none, and since when.
+        activities: Mutex<Vec<(u64, Option<Activity>)>>,
     }
 
     impl Waker for Journal {
         fn wake(&self, _: Duration) {
-            let Some(view) = self.hub.get().and_then(|h| h.view("t")) else { return };
+            let Some(hub) = self.hub.get() else { return };
+            let Some(view) = hub.view("t") else { return };
             let s = view.snapshot;
+            let mut activities = self.activities.lock();
+            if activities.last().map(|a| &a.1) != Some(&s.detail.activity) {
+                activities.push((hub.now_ms(), s.detail.activity.clone()));
+            }
+            drop(activities);
             let mut text = format!("{:?}", s.state);
             if !s.reason.is_empty() {
                 text += &format!(": {}", s.reason);
             }
             if s.subagents > 0 {
                 text += &format!(" +{}", s.subagents);
+            }
+            if let Some(a) = &s.detail.activity {
+                text += &format!(" ({:?})", a.kind);
             }
             let mut states = self.states.lock();
             if states.last() != Some(&text) {
@@ -290,10 +398,12 @@ mod scripted {
             env.insert("ORBIT_FIXTURE_HOME".into(), Some(dir.display().to_string()));
             let settings = write_settings(dir, Path::new(HOOK), Version(2, 1, 357)).unwrap();
             let launch = Launch { settings: Some(&settings), conversation, model: None, effort: None };
+            let (h, token) = (hub.clone(), env[ENV_TOKEN].clone().unwrap());
             let command =
                 Command { program: FIXTURE.into(), args: arguments(&launch).unwrap(), cwd: None, env };
             let size = GridSize { cols: 100, rows: 30 };
-            let terminal = Terminal::spawn(&command, size, 100, Arc::new(Quiet), |_| {}).unwrap();
+            let exited = move |_| h.exited("t", &token);
+            let terminal = Terminal::spawn(&command, size, 100, Arc::new(Quiet), exited).unwrap();
             hub.set_owner("t", terminal.pty().owner_check());
             Self { journal, hub, terminal }
         }
@@ -336,6 +446,11 @@ mod scripted {
             Ok(self.terminal.pty().exit_code())
         }
 
+        /// Everything told since the start.
+        fn told(&self) -> Vec<EventKind> {
+            told(&self.hub, &mut Cursor::default())
+        }
+
         fn press(&self, keys: &str) {
             self.terminal.send(keys.as_bytes()).unwrap();
         }
@@ -365,19 +480,39 @@ mod scripted {
 
     #[test]
     fn permission_approved() {
-        let steps = [("Ready", ""), ("Working", ""), (APPROVAL, "1"), ("Working", ""), (FINISHED, "")];
+        let steps = [
+            ("Ready", ""),
+            ("Working", ""),
+            ("Working (Running)", ""),
+            (APPROVAL, "1"),
+            ("Working", ""),
+            (FINISHED, ""),
+        ];
         ten_times("permission", &steps, at_the_prompt);
     }
 
     #[test]
     fn permission_refused_with_a_comment() {
-        let steps = [("Ready", ""), ("Working", ""), (APPROVAL, "3"), ("Working", ""), (FINISHED, "")];
+        let steps = [
+            ("Ready", ""),
+            ("Working", ""),
+            ("Working (Running)", ""),
+            (APPROVAL, "3"),
+            ("Working", ""),
+            (FINISHED, ""),
+        ];
         ten_times("permission", &steps, at_the_prompt);
     }
 
     #[test]
     fn permission_refused_with_escape() {
-        let steps = [("Ready", ""), ("Working", ""), (APPROVAL, "\x1b"), ("Ready: Interrupted", "")];
+        let steps = [
+            ("Ready", ""),
+            ("Working", ""),
+            ("Working (Running)", ""),
+            (APPROVAL, "\x1b"),
+            ("Ready: Interrupted", ""),
+        ];
         ten_times("permission", &steps, at_the_prompt);
     }
 
@@ -393,6 +528,7 @@ mod scripted {
         let steps = [
             ("Ready", ""),
             ("Working", ""),
+            ("Working (Running)", ""),
             (APPROVAL, "1"),
             ("AwaitingPermission: Permission for Edit", "1"),
             ("Working", ""),
@@ -434,21 +570,26 @@ mod scripted {
 
     #[test]
     fn killed() {
-        ten_times("killed", &[("Ready", ""), ("Working", "")], |play| {
+        ten_times("killed", &[("Ready", ""), ("Working", ""), ("Working (Running)", "")], |play| {
             assert_eq!(play.exits()?, Some(1));
-            Ok(())
+            // Without any event of its own: Orbit saw the process end.
+            play.until("exit event", || play.told().last() == Some(&EventKind::Exited))
         });
     }
 
     #[test]
     fn missing_stop() {
-        ten_times("missing-stop", &[("Ready", ""), ("Working", ""), ("Idle", "")], at_the_prompt);
+        let steps =
+            [("Ready", ""), ("Working", ""), ("Working (Reading)", ""), ("Working", ""), ("Idle", "")];
+        ten_times("missing-stop", &steps, at_the_prompt);
     }
 
     #[test]
     fn duplicated_and_reordered_events() {
         // The request overtaken by its own result never shows.
-        ten_times("disorder", &[("Ready", ""), ("Working", ""), (FINISHED, "")], |play| {
+        let steps =
+            [("Ready", ""), ("Working", ""), ("Working (Running)", ""), ("Working", ""), (FINISHED, "")];
+        ten_times("disorder", &steps, |play| {
             play.shows(END)?;
             // Four hooks, then four deliveries that change nothing: only the count proves them.
             assert_eq!(play.hub.accepted.load(Ordering::Relaxed), 8);
@@ -457,11 +598,101 @@ mod scripted {
     }
 
     #[test]
+    fn each_activity_shows_with_its_duration() {
+        use ActivityKind::*;
+        // The waits of the script, and the number of hooks that ran meanwhile.
+        let expected =
+            [(Reading, 100, 1), (Searching, 50, 1), (Editing, 50, 1), (Delegating, 50, 5), (Running, 300, 1)];
+        undisturbed(3, || {
+            let dir = Folder::new();
+            let play = Play::start(&dir.0, "activity", &Conversation::New(uuid_v4()));
+            play.shows(END)?;
+            let shown = play.journal.activities.lock().clone();
+            let seen: Vec<(ActivityKind, u64)> = shown
+                .windows(2)
+                .filter_map(|w| w[0].1.as_ref().map(|a| (a.kind, w[1].0 - a.since_ms)))
+                .collect();
+            assert_eq!(seen.iter().map(|a| a.0).collect::<Vec<_>>(), expected.map(|e| e.0), "{shown:?}");
+            for ((kind, took), (_, wait, hooks)) in seen.into_iter().zip(expected) {
+                // Clocks count whole milliseconds. A slower hook would have been reported as lost. One
+                // more for the end of the first hook and for a wait that lasts too long.
+                let most = wait + (hooks + 1) * LIFETIME.as_millis() as u64;
+                assert!(took + 1 >= wait && took <= most, "{kind:?}: {took}");
+            }
+
+            let shown = play.hub.view("t").unwrap().snapshot;
+            assert_eq!(
+                (shown.detail.model.as_deref(), shown.detail.effort.as_deref()),
+                (Some("claude-opus-5-6"), Some("high"))
+            );
+            let batch = play.hub.feed.read(&mut Cursor::default(), Duration::ZERO);
+            assert_eq!((batch.lost, batch.reports.len()), (0, 9), "{batch:?}");
+            let known = format!("{shown:?}{batch:?}");
+            assert!(!known.contains("secret"), "{known}");
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn a_story_is_told_in_order() {
+        let bash = || Some("Bash".to_owned());
+        undisturbed(1, || {
+            let dir = Folder::new();
+            let play = Play::start(&dir.0, "permission", &Conversation::New(uuid_v4()));
+            play.press("1");
+            play.shows(END)?;
+            let expected = [
+                EventKind::SessionStarted,
+                EventKind::PromptSubmitted,
+                EventKind::ToolStarted("Bash".into()),
+                EventKind::PermissionRequested(bash()),
+                EventKind::PermissionResolved(bash()),
+                EventKind::ResponseFinished,
+            ];
+            assert_eq!(play.told(), expected);
+            Ok(())
+        });
+    }
+
+    /// `cargo test --test hooks cost -- --ignored --nocapture`, with nothing else running.
+    /// Counts what Orbit does to receive and apply events, not the hook programs nor the drawing.
+    #[test]
+    #[ignore = "a measurement, 20 s"]
+    fn cost_of_a_busy_session() {
+        use orbit::platform::process::own_usage;
+        let dir = Folder::new();
+        let mut lines = String::from("{\"hook\": \"SessionStart\"}\n{\"hook\": \"UserPromptSubmit\"}\n");
+        let json = |v: serde_json::Value| format!("{v}\n");
+        use serde_json::json;
+        for i in 0..2000 {
+            let event = if i % 2 == 0 { "PreToolUse" } else { "PostToolUse" };
+            let id = (i / 2).to_string();
+            lines += &json(json!({ "hold": "e", "hook": event, "tool_name": "Read", "tool_use_id": id }));
+            lines += &json(json!({ "send": "e" }));
+            // About 60 events per second: the budget is for 50.
+            lines += &json(json!({ "wait": 16 }));
+        }
+        let script = dir.write("busy.jsonl", &lines);
+        let play = Play::start(&dir.0, &script, &Conversation::New(uuid_v4()));
+        std::thread::sleep(Duration::from_secs(2));
+        let events = || play.hub.accepted.load(Ordering::Relaxed);
+        let (start, before, from) = (Instant::now(), own_usage(), events());
+        std::thread::sleep(Duration::from_secs(15));
+        let (time, after, count) = (start.elapsed(), own_usage(), events() - from);
+        let rate = f64::from(count) / time.as_secs_f64();
+        let used = Duration::from_nanos((after.cpu_time - before.cpu_time) * 100);
+        let share = used.as_secs_f64() / time.as_secs_f64() * 100.0;
+        let grown = after.private_bytes as i64 - before.private_bytes as i64;
+        println!("{rate:.0} events/s, {share:.2}% of one processor, {grown} bytes more");
+        assert!(rate >= 50.0 && share < 1.0);
+    }
+
+    #[test]
     fn a_request_waits_for_its_key_without_using_the_processor() {
         undisturbed(1, || {
             let dir = Folder::new();
             let play = Play::start(&dir.0, "permission", &Conversation::New(uuid_v4()));
-            let waiting = ["Ready", "Working", APPROVAL];
+            let waiting = ["Ready", "Working", "Working (Running)", APPROVAL];
             play.reaches(&waiting)?;
             let events = play.hub.accepted.load(Ordering::Relaxed);
             // Neither an unrelated key nor an arrow, which starts with the byte of Escape.
@@ -478,7 +709,7 @@ mod scripted {
             play.reaches(&waiting)?;
             play.press("1");
             play.shows(END)?;
-            play.reaches(&["Ready", "Working", APPROVAL, "Working", FINISHED])?;
+            play.reaches(&["Ready", "Working", "Working (Running)", APPROVAL, "Working", FINISHED])?;
             Ok(())
         });
     }
@@ -508,9 +739,10 @@ mod scripted {
             {"exit": 6}
             "#,
             );
+            // Before the first wait can begin: "choose" is seen some time after it was printed.
+            let start = Instant::now();
             let play = Play::start(&dir.0, &script, &Conversation::New(uuid_v4()));
             play.shows("choose")?;
-            let start = Instant::now();
             // Keys typed ahead are kept for the next step that waits for one.
             play.press("\x1b[A\x03xbz");
             assert_eq!(play.exits()?, Some(6));

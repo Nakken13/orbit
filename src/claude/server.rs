@@ -25,8 +25,9 @@ use windows_sys::Win32::System::Pipes::*;
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
 use super::bridge::{ENV_PIPE, ENV_TERMINAL, ENV_TOKEN, HookEvent, MAX_MESSAGE};
+use super::feed::Feed;
 use super::policy::{self, Locations};
-use super::state::{AgentState, Snapshot, Tracker};
+use super::state::{AgentState, Change, Snapshot, Tracker};
 use crate::platform::{Handle, filetime_now, random_hex, wide};
 use crate::pty::OwnerCheck;
 use crate::terminal::Waker;
@@ -36,6 +37,8 @@ const WORKERS: usize = 3;
 const TOAST_DELAY_MS: u64 = 1500;
 /// Time left to Claude Code to apply a settings change after announcing it.
 const RELOAD_DELAY: Duration = Duration::from_millis(1500);
+/// Tools start and end many times per second. Their activity is shown with durations in seconds.
+const DETAIL_DELAY: Duration = Duration::from_secs(1);
 
 struct Entry {
     token: String,
@@ -70,6 +73,8 @@ pub struct Hub {
     pipe: String,
     waker: Arc<dyn Waker>,
     toaster: Toaster,
+    /// What happened in every session, whether or not it changed what is shown.
+    pub feed: Feed,
     pub notify_actions: AtomicBool,
     pub notify_finished: AtomicBool,
     pub window_focused: AtomicBool,
@@ -90,6 +95,7 @@ impl Hub {
             pipe: format!(r"\\.\pipe\orbit-{}-{}", std::process::id(), random_hex::<8>()),
             waker,
             toaster: Box::new(toaster),
+            feed: Feed::default(),
             notify_actions: AtomicBool::new(true),
             notify_finished: AtomicBool::new(true),
             window_focused: AtomicBool::new(true),
@@ -128,21 +134,22 @@ impl Hub {
         let env = [(ENV_PIPE, &self.pipe), (ENV_TERMINAL, &terminal.to_owned()), (ENV_TOKEN, &token)]
             .map(|(k, v)| (k.to_owned(), v.clone()))
             .to_vec();
-        self.entries.lock().insert(
-            terminal.to_owned(),
-            Entry {
-                token,
-                name: name.to_owned(),
-                owner: None,
-                settings: None,
-                verdict: None,
-                checking: false,
-                tracker: Tracker::new(session, integrated, self.now_ms()),
-                acknowledged: 0,
-                snoozed_until_ms: 0,
-                notified: 0,
-            },
-        );
+        let entry = Entry {
+            token,
+            name: name.to_owned(),
+            owner: None,
+            settings: None,
+            verdict: None,
+            checking: false,
+            tracker: Tracker::new(session, integrated, self.now_ms()),
+            acknowledged: 0,
+            snoozed_until_ms: 0,
+            notified: 0,
+        };
+        let mut entries = self.entries.lock();
+        if let Some(mut replaced) = entries.insert(terminal.to_owned(), entry) {
+            self.end(terminal, &mut replaced.tracker);
+        }
         env
     }
 
@@ -179,7 +186,9 @@ impl Hub {
             let shown = hub.entries.lock().get_mut(&terminal).is_some_and(|e| {
                 // The event behind this check proves an unchanged verdict wrong.
                 let known = std::mem::replace(&mut e.verdict, verdict) == verdict;
-                verdict.is_some_and(|reason| !known && e.tracker.hooks_off(reason, at, now))
+                verdict.is_some_and(|reason| {
+                    !known && hub.change(&terminal, &mut e.tracker, |t| t.hooks_off(reason, at, now))
+                })
             });
             if shown {
                 hub.waker.wake(Duration::ZERO);
@@ -194,7 +203,23 @@ impl Hub {
     }
 
     pub fn remove(&self, terminal: &str) {
-        self.entries.lock().remove(terminal);
+        let mut entries = self.entries.lock();
+        if let Some(mut e) = entries.remove(terminal) {
+            self.end(terminal, &mut e.tracker);
+        }
+    }
+
+    /// Changes a tracker and publishes what it tells. Called under the lock of the entries, so that events
+    /// of one session stay in order.
+    fn change<R>(&self, terminal: &str, t: &mut Tracker, f: impl FnOnce(&mut Tracker) -> R) -> R {
+        let result = f(t);
+        self.feed.push(terminal, t.take_events());
+        result
+    }
+
+    /// The run behind this tracker is over.
+    fn end(&self, terminal: &str, t: &mut Tracker) {
+        self.change(terminal, t, |t| t.exited(filetime_now(), self.now_ms()));
     }
 
     pub fn view(&self, terminal: &str) -> Option<AgentView> {
@@ -202,6 +227,7 @@ impl Hub {
         let mut entries = self.entries.lock();
         let e = entries.get_mut(terminal)?;
         e.tracker.startup_timeout(now);
+        e.tracker.activity_timeout(now);
         let snapshot = e.tracker.snapshot();
         Some(AgentView {
             acknowledged: e.acknowledged >= snapshot.epoch,
@@ -234,8 +260,17 @@ impl Hub {
     }
 
     pub fn user_answered(&self, terminal: &str) {
+        let now = self.now_ms();
         if let Some(e) = self.entries.lock().get_mut(terminal) {
-            e.tracker.user_answered(filetime_now());
+            self.change(terminal, &mut e.tracker, |t| t.user_answered(filetime_now(), now));
+        }
+    }
+
+    /// The program of this terminal ended: after a crash, nothing else tells. `token` is the one it was
+    /// given, because a program that was replaced may end after the next one started.
+    pub fn exited(&self, terminal: &str, token: &str) {
+        if let Some(e) = self.entries.lock().get_mut(terminal).filter(|e| e.token == token) {
+            self.end(terminal, &mut e.tracker);
         }
     }
 
@@ -265,7 +300,12 @@ impl Hub {
             }
             return true;
         }
-        if !e.tracker.apply(event, now) {
+        let change = self.change(&event.terminal, &mut e.tracker, |t| t.apply(event, now));
+        if change != Change::State {
+            drop(entries);
+            if change == Change::Detail {
+                self.waker.wake(DETAIL_DELAY);
+            }
             return true;
         }
         let s = e.tracker.snapshot();

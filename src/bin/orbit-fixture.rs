@@ -596,6 +596,36 @@ fn built_in(name: &str) -> Option<&'static str> {
             {"print": "\r\n❯ \r\n? for shortcuts"}
             "#
         }
+        // One call of each kind with a known duration, with the text and paths that must stay in the hook.
+        "activity" => {
+            r#"
+            {"hook": "SessionStart", "model": "claude-opus-5-6"}
+            {"hook": "UserPromptSubmit", "prompt": "secret"}
+            {"hook": "PreToolUse", "tool_name": "Read", "tool_use_id": "1", "tool_input": {"file_path": "C:/secret"}, "model": "claude-opus-5-6", "effort": {"level": "high"}}
+            {"wait": 100}
+            {"hook": "PostToolUse", "tool_name": "Read", "tool_use_id": "1", "tool_response": "secret"}
+            {"hook": "PreToolUse", "tool_name": "Grep", "tool_use_id": "2", "tool_input": {"pattern": "secret"}}
+            {"wait": 50}
+            {"hook": "PostToolUse", "tool_name": "Grep", "tool_use_id": "2"}
+            {"hook": "PreToolUse", "tool_name": "Edit", "tool_use_id": "3"}
+            {"wait": 50}
+            {"hook": "PostToolUse", "tool_name": "Edit", "tool_use_id": "3"}
+            {"hook": "PostToolBatch"}
+            {"hook": "PreToolUse", "tool_name": "Agent", "tool_use_id": "4"}
+            {"hook": "SubagentStart", "agent_id": "a"}
+            {"hook": "PreToolUse", "agent_id": "a", "tool_name": "Bash", "tool_use_id": "5", "model": "claude-haiku-5-5", "effort": {"level": "low"}}
+            {"wait": 50}
+            {"hook": "PostToolUse", "agent_id": "a", "tool_name": "Bash", "tool_use_id": "5"}
+            {"hook": "SubagentStop", "agent_id": "a"}
+            {"hook": "PostToolUse", "tool_name": "Agent", "tool_use_id": "4"}
+            {"hook": "PreToolUse", "tool_name": "Bash", "tool_use_id": "6", "tool_input": {"command": "secret"}}
+            {"wait": 300}
+            {"hook": "PostToolUse", "tool_name": "Bash", "tool_use_id": "6"}
+            {"hook": "PostToolBatch"}
+            {"hook": "Stop", "last_assistant_message": "secret", "model": "claude-opus-5-6", "effort": {"level": "high"}}
+            {"print": "\r\n❯ \r\n? for shortcuts"}
+            "#
+        }
         "limit" => {
             r#"
             {"hook": "SessionStart"}

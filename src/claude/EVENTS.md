@@ -26,7 +26,7 @@ Each subscribed event starts one `orbit-hook` process, so an event is used only 
 | `Interrupt` | used | Ready. Needs 2.1.335; before that `idle_prompt` recovers |
 | `SessionEnd` | used | Disconnected, or Starting for `clear` and `resume` |
 | `ConfigChange` | used | Settings files only. The settings are read again: hooks may have just been turned off |
-| `PostModelSwitch` | useful | Needs 2.1.251. For `e06-activity-events`, if the model is shown between two turns |
+| `PostModelSwitch` | ignored | The next tool call or `Stop` gives the model. Until then the former one is shown |
 | `PreCompact` | ignored | No event says that a compaction failed, so a Compacting state could stay forever |
 | `PostCompact` | ignored | `SessionStart` with `compact` already reports it, without the summary text |
 | `CwdChanged` | ignored | Carries only paths, which never cross the pipe. A card shows its launch folder |
@@ -63,12 +63,18 @@ Each subscribed event starts one `orbit-hook` process, so an event is used only 
 | `session_id`, `hook_event_name`, `agent_id`, `tool_name`, `tool_use_id`, `notification_type`, `source` | used |
 | `error` of `StopFailure`, `reason` of `SessionEnd` and `Interrupt` | used. Elsewhere these names hold free text and are dropped |
 | `background_tasks` | used: number of agents only |
-| `model` (text), `effort.level` | useful for `e06-activity-events`. `model` needs 2.1.345, except in `SessionStart` where it is optional |
+| `model` (text), `effort.level` | used, from `SessionStart`, tool events and `Stop` only. `model` needs 2.1.345, except in `SessionStart` where it is optional. Of a cloud provider's `arn:` identifier only the end is kept, because it starts with the account. Any other name with a slash is dropped: it could be a file. In a subagent they describe the subagent, so they are not shown |
 | `context_window.context_window_size` | useful for E11, from 2.1.345. The size of the window, not its use: no event reports current context use |
 | `context_tokens`, `estimated_cache_write_usd` of `SessionStart` | useful for E11, from 2.1.251, only on `resume` and `fork` |
 | `session_crons`, `duration_ms`, `is_interrupt`, `via`, `prompt_id`, `permission_mode`, `agent_type` | ignored: no state needs them |
 | `stop_hook_active`, `mcp_server`, `tool_calls`, `permission_suggestions`, `session_title`, `seconds_since_last_response`, `prompt_cache_likely_expired` | ignored: no state needs them, and some hold tool input or text |
 | `cwd`, `transcript_path`, `scratchpad_dir`, `prompt`, `message`, `tool_input`, `tool_response`, `last_assistant_message`, `error_details`, any other text or path | never leave the hook process |
+
+## Activity and event feed
+
+`activity.rs` gives a word to each tool name. The activity in `Snapshot::detail` is the last call of the main conversation that is still running. It is empty between two calls, while a request is open, for tools that wait for the user, and after 10 minutes without any event, because the end of the call was then probably lost. A call that asked for permission is never shown as running, even after the answer: the same key can mean yes or no, and Claude Code reports nothing until the call ends. A change of activity alone is drawn within a second, any other at once.
+
+`feed.rs` keeps the last 1024 events of all sessions. Each reader has its own position and learns how many events it lost; hooks never wait for readers. Nothing reads it yet. Events about one request carry the same `request` value. A request answered with the keyboard is told resolved at the key press, as inferred, and usually again when Claude Code reports it. `SessionStarted`, `SignalLost` (hooks turned off) and `Exited` end every open request without telling how. A turn that goes on with background agents, or whose end was only known from `idle_prompt`, has no `ResponseFinished`. `Exited` comes from `SessionEnd`, from closing or restarting the terminal, or from `Hub::exited` when a program ends without a word. The interface does not call it yet, so a crash is only told when its terminal is closed or restarted.
 
 ## Hooks turned off
 
