@@ -32,7 +32,7 @@ impl App {
         let awaited =
             self.active.as_ref() == Some(&s.id) && self.detail_drawn(&s.id) < Some(Detail::Interactive);
         let gesture = !matches!(self.canvas.gesture, Gesture::None);
-        self.flight.is_some() || self.zoom_goal.is_some() || (!awaited && self.camera_flying()) || gesture
+        self.flight.is_some() || (!awaited && self.camera_flying()) || gesture
     }
 
     fn detail_drawn(&self, id: &str) -> Option<Detail> {
@@ -45,8 +45,7 @@ impl App {
             return level;
         }
         // A card that comes into view during a flight is drawn as it will be at the end.
-        let goal = self.flight.as_ref().map(|f| f.to.zoom).or(self.zoom_goal.map(|g| g.1));
-        let zoom = goal.unwrap_or(self.doc.current().camera.zoom);
+        let zoom = self.heading().zoom;
         // New, typed in, or where the camera has just gone. Not a preview that was only clicked, so
         // that a second click still focuses it.
         let active = self.active.as_ref();

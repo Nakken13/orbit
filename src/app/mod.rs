@@ -35,6 +35,7 @@ use crate::settings::{Action, Settings};
 use crate::terminal::render::{Glyphs, MeshCache, advance_ratio, cell_size};
 use crate::terminal::{NEVER, Terminal, Waker};
 use crate::theme;
+use camera::{Flight, Trail, Way};
 use dialogs::Dialog;
 use restore::{Offer, Opening, Restored};
 
@@ -114,12 +115,6 @@ impl Live {
     }
 }
 
-struct Flight {
-    from: Camera,
-    to: Camera,
-    start: Instant,
-}
-
 #[derive(Clone, Debug, PartialEq)]
 enum Notice {
     Info(String),
@@ -158,9 +153,9 @@ pub struct App {
 
     view: geo::Rect,
     flight: Option<Flight>,
-    zoom_goal: Option<(egui::Pos2, f64)>,
     camera_moved: Instant,
-    back: Vec<(String, Camera)>,
+    /// Views to go back and forward to, per workspace.
+    trails: HashMap<String, Trail>,
     /// Scale of the minimap while the pointer holds it.
     minimap_hold: Option<Camera>,
     active: Option<String>,
@@ -263,9 +258,8 @@ impl App {
             rx,
             view: geo::Rect::new(0.0, 0.0, 1280.0, 800.0),
             flight: None,
-            zoom_goal: None,
             camera_moved: Instant::now(),
-            back: Vec::new(),
+            trails: HashMap::new(),
             minimap_hold: None,
             active: None,
             selection: Vec::new(),
@@ -436,8 +430,10 @@ impl App {
                     self.find = Some(dialogs::Find::new(id));
                 }
             }
-            Action::Back => self.go_back(),
+            Action::Back => self.travel(Way::Back),
+            Action::Forward => self.travel(Way::Forward),
             Action::FitAll => self.fit_all(),
+            Action::FitSelection => self.fit_selection(),
             Action::FocusTerminal => {
                 if let Some(id) = self.active.clone().or_else(|| self.selection.first().cloned()) {
                     self.focus_session(&id);
@@ -525,9 +521,9 @@ impl eframe::App for App {
         let started = Instant::now();
         let ctx = ui.ctx().clone();
         self.routed = 0;
-        let (focused, minimized, closing, dt) = ctx.input(|i| {
+        let (focused, minimized, closing) = ctx.input(|i| {
             let v = i.viewport();
-            (i.focused, v.minimized == Some(true), v.close_requested(), i.stable_dt)
+            (i.focused, v.minimized == Some(true), v.close_requested())
         });
         self.measure_font();
         if self.frames == 0 || (focused && !self.focused) {
@@ -566,7 +562,7 @@ impl eframe::App for App {
         self.glyphs.begin_frame(&ctx);
         let area = ui.max_rect();
         self.place_view(&ctx, area);
-        self.step_camera(dt);
+        self.step_camera();
         self.draw_canvas(ui);
         self.draw_chrome(&ctx);
         self.draw_dialogs(&ctx);

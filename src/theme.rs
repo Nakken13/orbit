@@ -157,11 +157,18 @@ pub mod motion {
     use std::time::Duration;
 
     pub const PANEL: f32 = 0.12;
-    pub const CAMERA: f32 = 0.22;
+    /// Flights of the camera, from the shortest to the longest.
+    pub const CAMERA: (f32, f32) = (0.12, 0.24);
     /// How long the pointer rests on a control before its tooltip appears.
     pub const TOOLTIP: f32 = 0.4;
     /// Ring that spreads once from a terminal that starts to alert.
     pub const PULSE: f32 = 0.9;
+
+    /// Time of a flight over this distance: windows to cross, or the logarithm of the zoom.
+    pub fn flight(distance: f64) -> f32 {
+        let (short, long) = CAMERA;
+        short + (long - short) * (distance / 3.0).min(1.0) as f32
+    }
 
     /// Part of a movement that is done, from 0 to 1. Reduced motion goes straight to the end.
     pub fn progress(elapsed: Duration, seconds: f32, reduced: bool) -> f32 {
@@ -424,10 +431,17 @@ mod tests {
     #[test]
     fn movements_end_on_time_or_at_once() {
         let progress =
-            |ms, reduced| motion::progress(std::time::Duration::from_millis(ms), motion::CAMERA, reduced);
-        assert_eq!((progress(0, false), progress(110, false), progress(9000, false)), (0.0, 0.5, 1.0));
+            |ms, reduced| motion::progress(std::time::Duration::from_millis(ms), motion::PANEL, reduced);
+        assert_eq!((progress(0, false), progress(60, false), progress(9000, false)), (0.0, 0.5, 1.0));
         assert_eq!(progress(0, true), 1.0);
-        const { assert!(motion::PANEL <= motion::CAMERA && motion::CAMERA <= 0.25) };
+    }
+
+    #[test]
+    fn a_longer_flight_takes_more_time_but_never_a_quarter_of_a_second() {
+        let times = [0.0, 0.5, 1.5, 3.0].map(motion::flight);
+        assert!(times.is_sorted_by(|a, b| a < b), "{times:?}");
+        assert_eq!((times[0], times[3], motion::flight(1e6)), (0.12, 0.24, 0.24));
+        const { assert!(motion::PANEL <= motion::CAMERA.0 && motion::CAMERA.1 < 0.25) };
     }
 
     /// Calls that take a corner radius or a border width, and which argument it is. The type `Size`

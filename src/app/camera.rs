@@ -40,7 +40,7 @@ impl App {
     }
 
     /// Where the camera goes, or where it is. The middle of a flight is not a view to return to.
-    fn heading(&self) -> Camera {
+    pub(super) fn heading(&self) -> Camera {
         self.flight.as_ref().map_or(self.doc.current().camera, |f| f.to)
     }
 

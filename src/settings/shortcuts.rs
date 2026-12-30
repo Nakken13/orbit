@@ -50,7 +50,9 @@ actions! {
     SearchSessions Everywhere "Search sessions" "Ctrl+Shift+F",
     FindInTerminal Everywhere "Find in terminal" "Ctrl+Shift+H",
     Back Everywhere "Return to previous view" "Ctrl+Shift+B",
+    Forward Everywhere "Next view" "Ctrl+Shift+Y",
     FitAll Everywhere "Fit all" "Ctrl+0",
+    FitSelection Everywhere "Fit selection" "Ctrl+Shift+L",
     FocusTerminal Everywhere "Focus selected terminal" "Ctrl+Shift+Enter",
     ZoomIn Everywhere "Zoom in" "Ctrl+Shift+ArrowUp",
     ZoomOut Everywhere "Zoom out" "Ctrl+Shift+ArrowDown",
@@ -73,8 +75,6 @@ actions! {
 const RESERVED: &[(&str, Context, &str)] = &[
     ("Mission Control", Context::Everywhere, "Ctrl+Shift+E"),
     ("Handle interventions", Context::Everywhere, "Ctrl+Shift+I"),
-    ("Next view", Context::Everywhere, "Ctrl+Shift+Y"),
-    ("Fit selection", Context::Everywhere, "Ctrl+Shift+L"),
     ("Prompt library", Context::Everywhere, "Ctrl+Shift+P"),
     ("Timeline", Context::Everywhere, "Ctrl+Shift+T"),
     ("Distraction-free", Context::Everywhere, "Ctrl+Shift+X"),

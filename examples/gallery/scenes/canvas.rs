@@ -76,6 +76,18 @@ pub const SCENES: &[Scene] = &[
         ..SCENE
     },
     Scene { name: "focus", build: four, show: |_| vec![Step::run(|s| s.focus(3))], ..SCENE },
+    Scene {
+        // Both buttons of the history are in use.
+        name: "back",
+        build: four,
+        show: |_| {
+            let mut steps =
+                vec![Step::run(|s| s.focus(0)), Step::Still, Step::run(|s| s.focus(3)), Step::Still];
+            steps.push(Step::run(|s| s.app.trigger(Action::Back)));
+            steps
+        },
+        ..SCENE
+    },
     Scene { name: "permission", build: four, show: |_| vec![Step::run(|s| s.focus(0))], ..SCENE },
     Scene {
         name: "preview",

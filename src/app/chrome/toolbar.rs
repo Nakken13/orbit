@@ -4,6 +4,7 @@ use eframe::egui::{Align2, Context, RichText, Ui, vec2};
 
 use super::floating;
 use crate::app::App;
+use crate::app::camera::Way;
 use crate::app::canvas::Menu;
 use crate::app::controls::{Button, icon_button, icon_label_button, menu};
 use crate::app::widgets::panel;
@@ -54,11 +55,14 @@ impl App {
                     if icon_button(ui, Icon::Fit, &self.tip(Action::FitAll)).clicked() {
                         self.fit_all();
                     }
-                    let here = self.doc.current().id.clone();
-                    let can_go_back = self.back.iter().any(|b| b.0 == here);
-                    let blocked = (!can_go_back).then_some("There is no earlier view");
-                    if Button::icon(Icon::Back, &self.tip(Action::Back)).blocked(blocked).show(ui).clicked() {
-                        self.go_back();
+                    for (way, icon, action, none) in [
+                        (Way::Back, Icon::Back, Action::Back, "There is no earlier view"),
+                        (Way::Forward, Icon::Forward, Action::Forward, "There is no later view"),
+                    ] {
+                        let blocked = (!self.can_travel(way)).then_some(none);
+                        if Button::icon(icon, &self.tip(action)).blocked(blocked).show(ui).clicked() {
+                            self.travel(way);
+                        }
                     }
                 });
             });
@@ -122,8 +126,8 @@ impl App {
 
     fn group_tools(&mut self, ui: &mut Ui, id: &str) {
         let collapsed = self.doc.current().group(id).is_some_and(|g| g.collapsed);
-        if icon_button(ui, Icon::Fit, "Focus group").clicked() {
-            self.focus_group(id);
+        if icon_button(ui, Icon::Fit, "Fit group").clicked() {
+            self.fit_group(id);
         }
         let (icon, tip) = if collapsed {
             (Icon::ChevronRight, "Expand group")

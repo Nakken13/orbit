@@ -65,12 +65,8 @@ impl App {
                     let c = map.to_world(point(q.x.into(), q.y.into()));
                     let z = w.camera.zoom;
                     let origin = point(c.x - self.view.w / 2.0 / z, c.y - self.view.h / 2.0 / z);
-                    if pressed {
-                        let ws = self.doc.current().id.clone();
-                        let from = self.doc.current().camera;
-                        self.back.push((ws, from));
-                    }
-                    self.flight = None;
+                    self.stop_flight();
+                    self.moves_by_hand(!pressed);
                     self.doc.current_mut().camera.origin = origin;
                     self.touch();
                 }

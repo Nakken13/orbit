@@ -31,6 +31,7 @@ impl App {
     fn canvas_menu(&mut self, ui: &mut Ui) {
         self.item(ui, Action::NewTerminal);
         self.item(ui, Action::FitAll);
+        self.item(ui, Action::FitSelection);
         submenu(ui, "Arrange all", |ui| {
             for (l, how) in [
                 ("Balanced", Arrange::Balanced),
@@ -139,8 +140,8 @@ impl App {
 
     fn group_menu(&mut self, ui: &mut Ui, id: &str) {
         let Some(g) = self.doc.current().group(id).cloned() else { return };
-        if Entry::new("Focus group").show(ui).clicked() {
-            self.focus_group(id);
+        if Entry::new("Fit group").show(ui).clicked() {
+            self.fit_group(id);
         }
         if Entry::new(if g.collapsed { "Expand" } else { "Collapse" }).show(ui).clicked() {
             self.toggle_group(id);

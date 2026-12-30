@@ -14,6 +14,7 @@ pub enum Icon {
     Settings,
     Fit,
     Back,
+    Forward,
     Check,
     Lock,
     Question,
@@ -166,6 +167,10 @@ pub fn draw(p: &Painter, icon: Icon, rect: Rect, color: Color32) {
         Icon::Back => {
             line(&[(6.4, 3.8), (3.0, 7.2), (6.4, 10.6)]);
             line(&[(3.2, 7.2), (10.4, 7.2), (12.8, 9.4), (12.8, 12.6)]);
+        }
+        Icon::Forward => {
+            line(&[(9.6, 3.8), (13.0, 7.2), (9.6, 10.6)]);
+            line(&[(12.8, 7.2), (5.6, 7.2), (3.2, 9.4), (3.2, 12.6)]);
         }
         Icon::Check => line(&[(3.2, 8.4), (6.6, 11.6), (12.8, 4.8)]),
         Icon::Lock => {
