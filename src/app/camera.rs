@@ -136,6 +136,16 @@ impl App {
         self.give_keyboard(id);
         self.doc.current_mut().raise(id);
         self.fly_to(Camera::fitting(rect, self.free_view(), 1.25));
+        // The camera was already there, or jumped: no end of a flight will judge this card again. It
+        // counts as new, and the canvas does not get what is typed before the next frame.
+        if self.flight.is_none()
+            && let Some(l) = self.live.get_mut(id)
+            && l.detail != Some(geo::Detail::Interactive)
+        {
+            l.detail = None;
+            self.camera_moved = Instant::now();
+            self.ctx.request_repaint();
+        }
     }
 
     pub(super) fn fit_group(&mut self, id: &str) {

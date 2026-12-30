@@ -416,3 +416,104 @@ mod camera {
         assert!(ui.app.camera_flying());
     }
 }
+
+/// Focusing a terminal where the camera already is. `canvas::focus` selects these tests.
+mod focus {
+    use eframe::egui::Shape;
+
+    use super::*;
+
+    /// A terminal that fills the window, left as a preview: its cells of 21 pixels are under the
+    /// readable size that the user chose.
+    fn left_in_place() -> (Ui, String) {
+        let mut ui = Ui::new();
+        ui.app.settings.blocks.readable.cell = 24.0;
+        let id = ui.add("a", &["echo", "A"], 100.0);
+        ui.wait(&id, "echo A ready");
+        ui.app.focus_session(&id);
+        ui.settle();
+        ui.app.activate(None);
+        ui.until("the camera to rest", |a| !a.camera_flying());
+        ui.frame(vec![]);
+        (ui, id)
+    }
+
+    fn takes(ui: &mut Ui, id: &str, line: &str) {
+        ui.text(line);
+        ui.key(Key::Enter, Modifiers::NONE);
+        ui.wait(id, &format!("[A] {line}"));
+    }
+
+    #[test]
+    fn a_terminal_focused_again_in_place_takes_typing() {
+        for reduced in [true, false] {
+            let (mut ui, id) = left_in_place();
+            ui.app.settings.reduced_motion = reduced;
+            let view = ui.app.view_token();
+            ui.app.focus_session(&id);
+            // However late the next frame comes.
+            std::thread::sleep(Duration::from_millis(120));
+            ui.frame(vec![]);
+            takes(&mut ui, &id, "again");
+            assert_eq!(ui.app.view_token(), view, "nothing moved");
+        }
+    }
+
+    #[test]
+    fn a_double_click_in_place_gives_the_keyboard() {
+        let (mut ui, id) = left_in_place();
+        let at = ui.at(&id, 0.5, 0.6);
+        ui.click(at);
+        ui.button(at, PointerButton::Primary, true);
+        ui.button(at, PointerButton::Primary, false);
+        ui.settle();
+        takes(&mut ui, &id, "clicked");
+    }
+
+    /// The card has not been drawn again when the first letter comes.
+    #[test]
+    fn a_letter_right_after_the_focus_is_no_shortcut() {
+        let (mut ui, id) = left_in_place();
+        ui.app.settings.shortcuts.insert(Action::Rename, "R".into());
+        ui.app.focus_session(&id);
+        ui.letter(Key::R, "r");
+        assert!(!ui.app.dialog_open(), "R renames on the canvas");
+        takes(&mut ui, &id, "then");
+    }
+
+    /// An overview draws no cells of the terminal.
+    #[test]
+    fn a_focus_from_afar_changes_the_card_once_on_arrival() {
+        let (mut ui, id) = left_in_place();
+        ui.app.doc.current_mut().camera.zoom = 0.2;
+        ui.frame(vec![]);
+        ui.app.settings.reduced_motion = false;
+        ui.app.focus_session(&id);
+        let mut cells = vec![];
+        ui.until_drawn("the end of the flight", |ui| {
+            // The dots of the canvas are a mesh too, as wide as the window.
+            let middle = ui.at(&id, 0.5, 0.5);
+            let drawn = ui.flat().iter().any(|(clip, s)| {
+                matches!(s, Shape::Mesh(_)) && clip.contains(middle) && clip.width() < 1000.0
+            });
+            assert!(!drawn || ui.app.doc.current().camera.zoom == 1.25, "on the way");
+            cells.push(drawn);
+            !ui.app.camera_flying()
+        });
+        assert!(cells.len() > 4, "the flight was seen");
+        cells.dedup();
+        assert_eq!(cells, [false, true]);
+        // A preview has cells too, but takes no text.
+        takes(&mut ui, &id, "arrived");
+    }
+
+    #[test]
+    fn a_terminal_already_in_use_loses_no_letter() {
+        let (mut ui, id) = left_in_place();
+        ui.app.focus_session(&id);
+        ui.settle();
+        takes(&mut ui, &id, "first");
+        ui.app.focus_session(&id);
+        takes(&mut ui, &id, "second");
+    }
+}
