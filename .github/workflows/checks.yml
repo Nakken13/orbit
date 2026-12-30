@@ -7,9 +7,10 @@ on:
 permissions:
   contents: read
 
+# A newer push replaces the run of an older one, except on main, where every pushed commit is checked.
 concurrency:
-  group: checks-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  group: checks-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
+  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
@@ -28,7 +29,7 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 40
     steps:
-      # Git for Windows would convert line endings, and tests embed some files.
+      # Git for Windows would convert line endings. Tests read the bytes that are in the repository.
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -39,17 +40,14 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo clippy --locked --all-targets -- -D warnings
-      - run: cargo test --locked --no-fail-fast
-      # The line above builds the examples without running their tests.
-      - run: cargo test --locked --no-fail-fast --examples
+      # --all-targets adds the tests of the examples. It leaves out documentation tests: there are none.
+      - run: cargo test --locked --no-fail-fast --all-targets
 
   release:
     name: Release build
     runs-on: windows-2025
     timeout-minutes: 40
     steps:
-      # Git for Windows would convert line endings, and tests embed some files.
-      - run: git config --global core.autocrlf false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

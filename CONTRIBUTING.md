@@ -6,7 +6,7 @@ Windows 10 1809 or later, Rust 1.95 or later (MSVC) and the Windows SDK. Build a
 
 ## Before proposing a change
 
-- `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` and `cargo test --examples` pass. The last one runs the tests of the bench and the gallery, which `cargo test` only builds.
+- `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test --all-targets` pass. Without `--all-targets`, the tests of the examples do not run.
 - Interface changes come with images made by the gallery example, with its made-up data.
 - A performance claim comes with a measurement from the bench example.
 - Tests use `orbit-fixture`, never the real Claude Code.
@@ -14,13 +14,14 @@ Windows 10 1809 or later, Rust 1.95 or later (MSVC) and the Windows SDK. Build a
 
 ## Checks on GitHub
 
-Every push and pull request runs `.github/workflows/checks.yml` on a hosted Windows machine: format, clippy on all targets, all tests, and a release build of `orbit` and `orbit-hook`. The Rust version is fixed there, and actions are fixed to a commit.
+Every push and pull request runs `.github/workflows/checks.yml` on a hosted Windows machine: the commands above and a release build of `orbit` and `orbit-hook`. A first pull request waits for approval, and a newer push replaces the run of an older one. The Rust version is fixed in that file: if clippy disagrees with yours, use `cargo +<that version> clippy`.
 
-Tests start real pseudoconsoles (ConPTY), PowerShell and Git, but open no window and need no OpenGL. These are only compiled there, so check them on your computer:
+Tests start real pseudoconsoles (ConPTY), PowerShell and Git, but open no window. These are not checked there:
 
 - the application in a real window: display scale, focus, notifications, clipboard;
-- the gallery images, which need an OpenGL driver that hosted machines do not have;
-- the benchmarks and latency probes, because hosted machines vary too much;
+- the gallery images, which need OpenGL and were not tried on a hosted machine;
+- the benchmarks, the latency probes and one 20-second measurement among the tests, because hosted machines vary too much;
+- the oldest supported versions, Windows 10 1809 and Rust 1.95;
 - anything with the real Claude Code.
 
 ## Branches and commits
