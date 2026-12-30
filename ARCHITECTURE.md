@@ -36,7 +36,8 @@ preferences with a struct in its own module, one line in `settings::Blocks`, and
 Attention: hook, `orbit-hook`, named pipe, `Tracker` (state machine), then the queue, borders, minimap
 and optional toasts. This runs on pipe threads, so it works while minimized. Terminal text is never
 inspected to guess a state. `src/claude/EVENTS.md` gives the decision for each Claude Code event. When settings
-turn hooks off, `policy.rs` finds out and the session is Unknown with the reason.
+turn hooks off, `policy.rs` finds out and the session is Unknown with the reason. What happened, as opposed to
+the current state, goes to `Hub::feed`, a bounded list that any number of readers follow at their own pace.
 
 Closing: the console is closed, the program gets a grace period, then only its own process is ended.
 Quitting waits for terminals that are still closing.
