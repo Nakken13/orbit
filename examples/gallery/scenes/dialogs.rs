@@ -1,5 +1,6 @@
 //! Dialogs, each question before something ends, and the find bar.
 
+use orbit::model::Template;
 use orbit::settings::Action;
 
 use super::{SCENE, Scene, TEN, fit_then, four, grid, on_screen, one, ten, two_workspaces};
@@ -33,7 +34,7 @@ pub const SCENES: &[Scene] = &[
     },
     Scene { name: "find", build: four, show: |_| find("tokenizer"), shows: "tokenizer", ..SCENE },
     Scene { name: "find-nothing", build: four, show: |_| find("missing words"), shows: "No match", ..SCENE },
-    Scene { name: "confirm-close", build: four, show: |_| close(1), shows: "Close this terminal?", ..SCENE },
+    Scene { name: "confirm-close", build: four, show: |_| close(1), shows: "Close Checkout flow?", ..SCENE },
     Scene {
         name: "confirm-close-several",
         build: four,
@@ -49,7 +50,7 @@ pub const SCENES: &[Scene] = &[
             steps.push(Step::Click(Spot::Text("End all its processes")));
             steps
         },
-        shows: "End all its processes?",
+        shows: "End all processes of Checkout flow?",
         ..SCENE
     },
     Scene {
@@ -68,7 +69,23 @@ pub const SCENES: &[Scene] = &[
             steps.push(Step::Click(Spot::Text("Delete workspace")));
             steps
         },
-        shows: "Delete Storefront?",
+        shows: "Delete workspace Storefront?",
+        ..SCENE
+    },
+    Scene {
+        name: "confirm-delete-template",
+        build: |s| {
+            four(s);
+            s.app.doc.templates = vec![Template::capture("Storefront at work", s.app.doc.current())];
+        },
+        show: |_| {
+            let mut steps = on_screen(Step::Click(Spot::Text("Storefront")));
+            steps.push(Step::Point(Spot::Text("Delete template")));
+            steps.push(Step::Rest(300));
+            steps.push(Step::Click(Spot::Text("Storefront at work")));
+            steps
+        },
+        shows: "Delete template Storefront at work?",
         ..SCENE
     },
     Scene {

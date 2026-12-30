@@ -8,127 +8,143 @@ use crate::app::status::count;
 use crate::app::widgets::hint;
 use crate::app::{App, Live};
 use crate::icons;
+use crate::model::Session;
 use crate::theme::{self, icon};
 
+/// Terminals named in a question.
+const NAMED: usize = 8;
+
+/// The one form of all these questions.
+struct Question<'a> {
+    /// Names what would be lost.
+    title: String,
+    /// Terminals that would be ended.
+    running: Vec<&'a Session>,
+    consequence: String,
+    /// Label of the button that does it.
+    action: &'a str,
+}
+
 impl App {
-    /// Two-button question. Returns `Some(true)` when confirmed.
-    fn confirm(ctx: &Context, heading: &str, body: impl FnOnce(&mut Ui), action: &str) -> Option<bool> {
-        let (r, dismissed) = modal(ctx, 400.0, |ui| {
-            title(ui, heading);
-            body(ui);
-            let mut r = None;
+    /// Returns the answer once there is one. Cancel has the keyboard, so Enter loses nothing.
+    fn ask(&self, ctx: &Context, q: &Question<'_>) -> Option<bool> {
+        let (answer, dismissed) = modal(ctx, 400.0, |ui| {
+            title(ui, &q.title);
+            self.list_running(ui, &q.running);
+            ui.label(&q.consequence);
+            let mut answer = None;
             actions(ui, |ui| {
-                if Button::danger(action).show(ui).clicked() {
-                    r = Some(true);
+                if Button::danger(q.action).show(ui).clicked() {
+                    answer = Some(true);
                 }
                 if safe(ui, "Cancel") {
-                    r = Some(false);
+                    answer = Some(false);
                 }
             });
-            r
+            answer
         });
-        r.or(dismissed.then_some(false))
+        answer.or(dismissed.then_some(false))
     }
 
-    fn list_running(&self, ui: &mut Ui, ids: &[String]) {
-        for id in ids.iter().take(8) {
-            if let Some((_, s)) = self.doc.locate(id)
-                && self.live.get(id).is_some_and(Live::running)
-            {
-                let st = self.status(s);
-                ui.horizontal(|ui| {
-                    let (r, _) = ui.allocate_exact_size(Vec2::splat(icon::BAR), Sense::hover());
-                    icons::draw(ui.painter(), st.kind.icon(), r, st.kind.color());
-                    ui.label(RichText::new(&s.name).color(theme::TEXT));
-                    ui.label(RichText::new(st.words()).color(theme::SECONDARY));
-                });
-            }
+    fn running(&self, ids: &[String]) -> Vec<&Session> {
+        let running = ids.iter().filter(|id| self.live.get(*id).is_some_and(Live::running));
+        running.filter_map(|id| self.doc.locate(id)).map(|(_, s)| s).collect()
+    }
+
+    fn list_running(&self, ui: &mut Ui, running: &[&Session]) {
+        for s in running.iter().take(NAMED) {
+            let st = self.status(s);
+            ui.horizontal(|ui| {
+                let (r, _) = ui.allocate_exact_size(Vec2::splat(icon::BAR), Sense::hover());
+                icons::draw(ui.painter(), st.kind.icon(), r, st.kind.color());
+                ui.label(RichText::new(&s.name).color(theme::TEXT));
+                ui.label(RichText::new(st.words()).color(theme::SECONDARY));
+            });
         }
-        if ids.len() > 8 {
-            hint(ui, format!("and {} more", ids.len() - 8));
+        if running.len() > NAMED {
+            hint(ui, format!("and {} more", running.len() - NAMED));
         }
+    }
+
+    fn name_of(&self, id: &str) -> &str {
+        self.doc.locate(id).map_or("this terminal", |(_, s)| &s.name)
     }
 
     pub(super) fn close_dialog(&mut self, ctx: &Context, ids: &[String]) -> Outcome {
-        let heading = if ids.len() == 1 {
-            "Close this terminal?".to_owned()
-        } else {
-            format!("Close {} terminals?", ids.len())
+        let title = match ids {
+            [id] => format!("Close {}?", self.name_of(id)),
+            _ => format!("Close {} terminals?", ids.len()),
         };
-        let r = Self::confirm(
-            ctx,
-            &heading,
-            |ui| {
-                self.list_running(ui, ids);
-                ui.label("Its process is still running. Orbit asks it to exit, then ends it after five seconds. Claude conversations can be resumed later.");
-            },
-            "Close",
-        );
-        match r {
-            Some(true) => {
-                for id in ids {
-                    self.remove_session(id);
-                }
-                Outcome::Close
+        let running = self.running(ids);
+        let ends = |who: &str, them: &str| {
+            format!("{who} still running. Orbit asks {them} to exit, then ends {them} after five seconds. ")
+        };
+        let ends = match (running.len(), ids.len()) {
+            // They ended while the question was open.
+            (0, _) => String::new(),
+            (1, 1) => ends("Its process is", "it"),
+            (1, _) => ends("One of them is", "it"),
+            (n, all) if n == all => ends("Their processes are", "them"),
+            (n, _) => ends(&format!("{n} of them are"), "them"),
+        };
+        let consequence = ends + "Claude conversations can be resumed later.";
+        let q = Question { title, running, consequence, action: "Close" };
+        let Some(yes) = self.ask(ctx, &q) else { return Outcome::Keep };
+        if yes {
+            for id in ids {
+                self.remove_session(id);
             }
-            Some(false) => Outcome::Close,
-            None => Outcome::Keep,
         }
+        Outcome::Close
     }
 
     pub(super) fn kill_dialog(&mut self, ctx: &Context, id: &str) -> Outcome {
         let n = self.terminal(id).map_or(0, |t| t.pty().process_ids().len());
-        let r = Self::confirm(
-            ctx,
-            "End all its processes?",
-            |ui| {
-                ui.label(format!("{n} process{} started by this terminal will be ended immediately. Unsaved work in them is lost.", if n == 1 { "" } else { "es" }));
-            },
-            "End processes",
+        let (processes, them) = if n == 1 { ("process", "it") } else { ("processes", "them") };
+        let consequence = format!(
+            "{n} {processes} started by this terminal will be ended immediately. Unsaved work in {them} is lost."
         );
-        if r == Some(true)
-            && let Some(t) = self.terminal(id)
-        {
+        let title = format!("End all processes of {}?", self.name_of(id));
+        let q = Question { title, running: vec![], consequence, action: "End processes" };
+        let Some(yes) = self.ask(ctx, &q) else { return Outcome::Keep };
+        if yes && let Some(t) = self.terminal(id) {
             t.pty().kill_tree();
         }
-        if r.is_some() { Outcome::Close } else { Outcome::Keep }
+        Outcome::Close
     }
 
     pub(super) fn quit_dialog(&mut self, ctx: &Context) -> Outcome {
         let ids: Vec<String> =
             self.live.iter().filter(|(_, l)| l.running()).map(|(i, _)| i.clone()).collect();
-        let r = Self::confirm(
-            ctx,
-            "Quit Orbit?",
-            |ui| {
-                self.list_running(ui, &ids);
-                ui.label("Running terminals will be closed. Your layout is saved and Claude conversations can be resumed next time.");
-            },
-            "Quit",
-        );
-        if r == Some(true) || ids.is_empty() {
+        let consequence = "Running terminals will be closed. Your layout is saved and Claude conversations can be resumed next time.";
+        let q = Question {
+            title: "Quit Orbit?".into(),
+            running: self.running(&ids),
+            consequence: consequence.into(),
+            action: "Quit",
+        };
+        let answer = self.ask(ctx, &q);
+        if answer == Some(true) || ids.is_empty() {
             self.allow_close = true;
             ctx.send_viewport_cmd(ViewportCommand::Close);
             return Outcome::Close;
         }
-        if r.is_some() { Outcome::Close } else { Outcome::Keep }
+        if answer.is_some() { Outcome::Close } else { Outcome::Keep }
     }
 
     pub(super) fn delete_workspace_dialog(&mut self, ctx: &Context) -> Outcome {
-        let ids: Vec<String> = self.doc.current().sessions.iter().map(|s| s.id.clone()).collect();
-        let r = Self::confirm(
-            ctx,
-            &format!("Delete {}?", self.doc.current().name),
-            |ui| {
-                self.list_running(ui, &ids);
-                ui.label(format!(
-                    "Its layout and {} are removed from Orbit. Files and conversations are not touched.",
-                    count(ids.len(), "terminal")
-                ));
-            },
-            "Delete",
+        let w = self.doc.current();
+        let ids: Vec<String> = w.sessions.iter().map(|s| s.id.clone()).collect();
+        let running = self.running(&ids);
+        let consequence = format!(
+            "Its layout and {} are removed from Orbit.{} Files and conversations are not touched.",
+            count(ids.len(), "terminal"),
+            if running.is_empty() { "" } else { " Running programs are ended." }
         );
-        if r == Some(true) && self.doc.workspaces.len() > 1 {
+        let title = format!("Delete workspace {}?", w.name);
+        let q = Question { title, running, consequence, action: "Delete" };
+        let Some(yes) = self.ask(ctx, &q) else { return Outcome::Keep };
+        if yes && self.doc.workspaces.len() > 1 {
             for id in &ids {
                 self.remove_session(id);
             }
@@ -138,6 +154,25 @@ impl App {
             self.doc.active = 0;
             self.touch();
         }
-        if r.is_some() { Outcome::Close } else { Outcome::Keep }
+        Outcome::Close
+    }
+
+    pub(super) fn delete_template_dialog(&mut self, ctx: &Context, i: usize) -> Outcome {
+        let Some(t) = self.doc.templates.get(i) else { return Outcome::Close };
+        let holds = count(t.sessions.len(), "terminal");
+        let q = Question {
+            title: format!("Delete template {}?", t.name),
+            running: vec![],
+            consequence: format!(
+                "Its layout of {holds} is removed from Orbit. Workspaces made from it stay."
+            ),
+            action: "Delete",
+        };
+        let Some(yes) = self.ask(ctx, &q) else { return Outcome::Keep };
+        if yes {
+            self.doc.templates.remove(i);
+            self.touch();
+        }
+        Outcome::Close
     }
 }

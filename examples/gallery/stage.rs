@@ -60,6 +60,11 @@ impl Stage {
         Self { app, ids: vec![], does: vec![], started: vec![], base: base.to_owned() }
     }
 
+    /// Folder of the saved files.
+    pub fn data(&self) -> &Path {
+        &self.base
+    }
+
     /// Folder that looks like a Git repository.
     pub fn repo(&self, name: &str, branch: &str) -> PathBuf {
         let dir = self.base.join(name);

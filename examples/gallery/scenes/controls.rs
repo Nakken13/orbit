@@ -3,7 +3,8 @@
 
 use eframe::egui::{Align, Align2, Area, Id, Layout, Order, Rect, RichText, Ui, UiBuilder, pos2, vec2};
 use orbit::app::controls::{
-    Blocked, Button, Entry, Field, State, checkbox, dropdown, panel, posed, row, segmented, swatch, tabs,
+    Blank, Blocked, Button, Entry, Field, State, checkbox, dropdown, panel, posed, row, segmented, swatch,
+    tabs,
 };
 use orbit::icons::Icon;
 use orbit::settings::Action;
@@ -14,12 +15,13 @@ use crate::stage::{Spot, Step};
 
 pub const SCENES: &[Scene] = &[
     Scene { name: "controls", draw: Some(sheet), shows: "Keyboard", ..SCENE },
+    Scene { name: "panels", build: one, draw: Some(blanks), shows: "Reading", ..SCENE },
     Scene {
         name: "keyboard-dialog",
         build: four,
         show: |_| super::dialogs::close(1),
         focused: true,
-        shows: "Close this terminal?",
+        shows: "Close Checkout flow?",
         ..SCENE
     },
     Scene {
@@ -172,5 +174,28 @@ fn sheet(ui: &mut Ui) {
                 }
             }
         });
+    });
+}
+
+/// A panel without content, for each reason.
+fn blanks(ui: &mut Ui) {
+    let area = Area::new(Id::unique("blanks"))
+        .order(Order::Foreground)
+        .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0));
+    area.show(ui.ctx(), |ui| {
+        ui.spacing_mut().item_spacing.y = space::M;
+        for blank in [
+            Blank::empty("No session needs your attention"),
+            Blank::empty("No prompt saved yet").button("New prompt"),
+            Blank::loading("Reading the worktrees of storefront"),
+            Blank::error("Git did not answer in ten seconds. Another program may hold the repository")
+                .button("Try again"),
+            Blank::unavailable("This folder is not in a Git repository"),
+        ] {
+            panel(ui.ctx()).inner_margin(space::S).show(ui, |ui| {
+                ui.set_width(340.0);
+                blank.show(ui);
+            });
+        }
     });
 }

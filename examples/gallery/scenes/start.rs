@@ -45,7 +45,7 @@ pub const SCENES: &[Scene] = &[
             std::fs::write(dir.join("workspaces.json"), r#"{"version":9,"data":{}}"#).unwrap();
             None
         },
-        shows: "Dismiss",
+        shows: "Saved by a newer Orbit",
         ..SCENE
     },
     Scene {
@@ -56,7 +56,7 @@ pub const SCENES: &[Scene] = &[
             file.write(true).create(true).truncate(true).share_mode(0);
             Some(file.open(dir.join("workspaces.json")).unwrap())
         },
-        shows: "Dismiss",
+        shows: "Changes to workspaces.json will not be saved",
         ..SCENE
     },
 ];

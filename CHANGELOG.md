@@ -7,6 +7,8 @@ What changes for the user, newest first. Nothing has been released yet: Orbit is
 ### Added
 
 - An inspector, with Ctrl+Shift+O or from the menu of a terminal: state and who reported it, last events, folder, branch, conversation, model and processes. A click copies a value.
+- Up to three notices show at once. Errors stay until you dismiss them, and a failed save offers Try again.
+- Deleting a template asks first.
 - When the settings of Claude Code turn hooks off, the session is Unknown and says why, instead of keeping a state that nothing updates.
 - F2 renames the selected terminal or group, on the canvas.
 - Settings can restore the default of one shortcut, and a conflict stays shown beside its action.
@@ -14,6 +16,8 @@ What changes for the user, newest first. Nothing has been released yet: Orbit is
 
 ### Changed
 
+- Questions before closing, ending or deleting name the terminal, workspace or template.
+- Notices move away from the line where you type.
 - Saved workspaces and templates use format 2. The first change keeps the original as `workspaces.v1.json`; Orbit 0.1.0 does not open the new format.
 - Orbit's hook bridge also sends the names of the model and of its effort level to Orbit, on the same computer.
 - Permission is pink. Error, Permission and Rate limited have shapes of their own in the minimap.

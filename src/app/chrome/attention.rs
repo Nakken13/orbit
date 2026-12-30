@@ -4,9 +4,9 @@ use eframe::egui::{self, Align, Align2, Context, Layout, Rangef, Rect, Ui, Vec2,
 
 use super::floating;
 use crate::app::App;
-use crate::app::controls::{Button, icon_button, icon_label_button, row, scroll};
+use crate::app::controls::{Blank, Button, icon_button, icon_label_button, row, scroll};
 use crate::app::status::{Attention, Kind as StatusKind, count, elapsed};
-use crate::app::widgets::{hint, panel, text};
+use crate::app::widgets::{panel, text};
 use crate::icons::{self, Icon};
 use crate::settings::Action;
 use crate::theme::{self, bar, icon, size, space};
@@ -73,9 +73,7 @@ impl App {
             panel(ui.ctx()).inner_margin(space::S).show(ui, |ui| {
                 ui.set_width(460.0);
                 if queue.is_empty() {
-                    ui.add_space(space::S);
-                    ui.vertical_centered(|ui| hint(ui, "No session needs your attention"));
-                    ui.add_space(space::S);
+                    Blank::empty("No session needs your attention").show(ui);
                     return;
                 }
                 let room = ui.ctx().content_rect().bottom() - ui.cursor().top() - bar::EDGE;

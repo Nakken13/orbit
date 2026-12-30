@@ -66,7 +66,7 @@ impl Ui {
     }
 
     /// A terminal that was not started, in this folder.
-    fn stopped(&mut self, name: &str, dir: &Path) -> String {
+    pub(super) fn stopped(&mut self, name: &str, dir: &Path) -> String {
         let rect = geometry::Rect::new(100.0, 100.0, 400.0, 260.0);
         let s = Session::new(name, Kind::PowerShell, Some(dir.to_owned()), rect);
         let id = s.id.clone();
@@ -75,7 +75,7 @@ impl Ui {
     }
 
     /// Opens the worktrees of the repository of a session, from its menu.
-    fn show_worktrees(&mut self, id: &str) {
+    pub(super) fn show_worktrees(&mut self, id: &str) {
         // The header names the project and the branch once Git was read.
         self.wait_text("storefront ·");
         self.menu_at(self.at(id, 0.5, 0.6));
@@ -87,7 +87,7 @@ impl Ui {
         self.settle();
     }
 
-    fn repository(&self) -> PathBuf {
+    pub(super) fn repository(&self) -> PathBuf {
         let dir = self.dir.join("storefront");
         std::fs::create_dir(&dir).unwrap();
         let git = |args: &[&str]| {

@@ -60,9 +60,7 @@ impl App {
             submenu(ui, "Delete template", |ui| {
                 for i in 0..self.doc.templates.len() {
                     if Entry::new(&self.doc.templates[i].name).show(ui).clicked() {
-                        self.doc.templates.remove(i);
-                        self.touch();
-                        break;
+                        self.dialog = Some(Dialog::DeleteTemplate(i));
                     }
                 }
             });

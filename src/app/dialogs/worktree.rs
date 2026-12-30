@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use eframe::egui::{Context, Rangef, RichText, Sense, Ui, vec2};
 
 use super::{Dialog, Outcome, modal, title};
-use crate::app::controls::{Button, Field, actions, answer, autofocus, checkbox, scroll};
+use crate::app::controls::{Blank, Button, Field, actions, answer, autofocus, checkbox, scroll};
 use crate::app::widgets::{hint, note, text};
 use crate::app::{App, Msg};
 use crate::git::Worktree;
@@ -51,10 +51,8 @@ impl App {
             // A scope counts as one widget, so the field below keeps its identity, and with it the
             // keyboard, when the list arrives.
             ui.scope(|ui| match &t.list {
-                None => hint(ui, "Reading worktrees"),
-                Some(Err(e)) => {
-                    ui.label(RichText::new(e).color(theme::ERROR));
-                }
+                None => drop(Blank::loading("Reading worktrees").show(ui)),
+                Some(Err(e)) => drop(Blank::error(e).show(ui)),
                 Some(Ok(list)) => {
                     scroll(ui, "worktrees", Rangef::new(0.0, 220.0), |ui| {
                         for w in list {

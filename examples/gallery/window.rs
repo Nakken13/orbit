@@ -121,7 +121,7 @@ impl Window {
     /// What the last frame lacks to be a capture.
     fn missing(&self) -> Option<String> {
         let text = self.scene.shows;
-        if !text.is_empty() && !self.labels.iter().any(|l| l.text == text && l.rect.is_positive()) {
+        if !text.is_empty() && !self.labels.iter().any(|l| l.text.starts_with(text) && l.rect.is_positive()) {
             return Some(format!("\"{text}\" to show"));
         }
         self.moved.then(|| "waiting times of equal width".to_owned())

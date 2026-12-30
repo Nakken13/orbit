@@ -30,7 +30,7 @@ pub(super) enum Restored {
 /// What opening the saved files found besides their data.
 #[derive(Default)]
 pub(super) struct Opening {
-    pub(super) notices: Vec<String>,
+    pub(super) problems: Vec<String>,
     pub(super) offers: Vec<Offer>,
     pub(super) held: Vec<&'static str>,
     pub(super) read_only: bool,
@@ -47,15 +47,15 @@ impl Opening {
             }
             Loaded::Recovered(aside) => {
                 let name = aside.file_name().unwrap_or_default().to_string_lossy().into_owned();
-                self.notices.push(format!("A damaged file was set aside as {name}"));
+                self.problems.push(format!("A damaged file was set aside as {name}"));
             }
             Loaded::TooNew(_) => {
                 self.read_only = true;
-                self.notices.push("Saved by a newer Orbit. Changes will not be saved".into());
+                self.problems.push("Saved by a newer Orbit. Changes will not be saved".into());
             }
             Loaded::Unreadable(why) => {
                 self.held.push(T::FILE);
-                self.notices
+                self.problems
                     .push(format!("Changes to {} will not be saved, it could not be opened: {why}", T::FILE));
             }
         }

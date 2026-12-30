@@ -29,7 +29,7 @@ pub struct Scene {
     pub build: fn(&mut Stage),
     /// Leads to the state to capture, once per size.
     pub show: fn(&Stage) -> Vec<Step>,
-    /// A text that every capture must contain, for what a click or an action opens.
+    /// Start of a text that every capture must contain, for what a click or an action opens.
     pub shows: &'static str,
     /// Undoes what Escape and an empty selection do not.
     pub undo: fn() -> Vec<Step>,

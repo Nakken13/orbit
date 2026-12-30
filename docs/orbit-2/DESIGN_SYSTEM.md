@@ -97,6 +97,13 @@ Movement is reduced when Windows has its animation effects off or when the switc
 
 Rules: one main button per dialog; the safe answer has the focus in a destructive confirmation; Escape closes the topmost surface; a tooltip appears after 400 ms with the shortcut; menus use the same words as the palette.
 
+Messages:
+
+- Notices are one bar above the toolbar, with up to three rows. The newest is the farthest from the edge of the window, so it moves none of the others. An identical one is counted and not repeated. An error stays until it is dismissed; without room, the oldest waits behind "1 more". A long one is cut after six lines. Any other notice leaves after 5 s, waits while the pointer or the keyboard is on the bar, and gives its place to an error.
+- A notice has Dismiss and at most one other button, such as Undo, Open folder or Try again. It never takes the keyboard. When it would cover the cursor line of the active terminal, the bar goes under the top bars and stays there until it is empty.
+- Questions before something is lost have one form: a title that names the object, the terminals that run, the consequence, then the action in red and Cancel, which has the keyboard.
+- A panel without content shows a `Blank`: empty, loading, error or unavailable, with its reason and at most one button. Loading does not move, because an animation would draw frames.
+
 ## Shell
 
 Two corners. A bar shows only what exists; planned features get no control.
