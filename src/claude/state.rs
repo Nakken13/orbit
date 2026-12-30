@@ -157,6 +157,13 @@ const HISTORY: usize = 128;
 const SILENCE_MS: u64 = 600_000;
 /// 100 ns ticks per millisecond.
 const TICKS_MS: u64 = 10_000;
+/// A hook gives up after 0.7 s, so an event is never much older than one that overtook it.
+const LATE: u64 = 2_000 * TICKS_MS;
+
+/// Overtaken by the event of time `than`. When the gap is larger, the clock of Windows was set back.
+fn is_late(at: u64, than: u64) -> bool {
+    at < than && than - at < LATE
+}
 
 fn interactive_tool(tool: &str) -> Option<Kind> {
     match tool {
@@ -223,7 +230,7 @@ impl Tracker {
             return Change::Nothing;
         }
         // Nothing that happened before the end of the program matters after it.
-        if self.has_exited() && self.last.as_ref().is_some_and(|l| e.at < l.at) {
+        if self.has_exited() && self.last.as_ref().is_some_and(|l| is_late(e.at, l.at)) {
             return Change::Nothing;
         }
         let mut before = self.snapshot();
@@ -425,7 +432,7 @@ impl Tracker {
             }
             "PreToolUse" => {
                 let tool = e.tool.clone().unwrap_or_default();
-                let over = self.is_completed(e) || (main && e.at < self.settled_at);
+                let over = self.is_completed(e) || (main && is_late(e.at, self.settled_at));
                 if let Some(id) = &e.tool_use
                     && !over
                 {
@@ -611,7 +618,7 @@ impl Tracker {
         };
         // Late request: the main turn it belongs to is already over, or its tool already ran.
         let turn_over = e.at < self.base_at && self.base != AgentState::Working;
-        if e.agent.is_none() && (turn_over || e.at < self.settled_at) {
+        if e.agent.is_none() && (turn_over || is_late(e.at, self.settled_at)) {
             return;
         }
         let ran_later = self
@@ -1602,6 +1609,22 @@ mod tests {
             ]
         );
         assert_eq!(s.events(), [], "taken once");
+    }
+
+    #[test]
+    fn a_clock_set_back_hides_no_request() {
+        let asked = (EventKind::PermissionRequested(Some("Bash".into())), Confidence::Reported);
+        for (end, agent) in [("UserPromptSubmit", ""), ("PostToolBatch", ""), ("SessionEnd", "a")] {
+            let mut s = Sim::new();
+            s.at += 3_600_000 * TICKS_MS;
+            s.ev(end, |_| {});
+            s.events();
+            let now = s.now();
+            s.at -= 600_000 * TICKS_MS;
+            let request = s.make("PermissionRequest", call(agent, "Bash", ""));
+            s.t.apply(&request, now + 1000);
+            assert_eq!(s.events(), std::slice::from_ref(&asked), "after {end}");
+        }
     }
 
     #[test]
