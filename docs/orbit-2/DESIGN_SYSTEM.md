@@ -36,7 +36,7 @@ Muted gives 4.46 on header, 4.2 on raised and 3.7 on hover: use Secondary there.
 | Permission | `#31262F` | 7.8 | 12.4 | 5.2 |
 | Waiting | `#2F281F` | 7.9 | 12.4 | 5.2 |
 
-Added by `e02-design-tokens`, to be confirmed by the owner: buttons that end or delete something keep the red of 0.1, `#F87171`, because the state color Permission became pink. It gives 5.4 or more on every surface, but looks like Error (contrast 1.08): only its place, on a button or a menu entry, tells them apart.
+Added by `e02-design-tokens`, confirmed by the owner on 2026-12-30: buttons that end or delete something keep the red of 0.1, `#F87171`, because the state color Permission became pink. It gives 5.4 or more on every surface, but looks like Error (contrast 1.08): only its place, on a button or a menu entry, tells them apart.
 
 Tint of a group over the canvas: 5% of its accent, 10% when collapsed. Muted text is not allowed on the second.
 
@@ -57,7 +57,7 @@ All sizes in this document are logical pixels.
 | Border | 1 normal, 2 state and selection, 4 keyboard owner rail; whole physical pixels |
 | Bar | 36 high, 12 from the window edge, inner space 4 |
 | Icon | 14 in text, 16 in bars; hit area 28 at least |
-| Motion | 0 for state, 120 ms for panels, 250 ms at most for the camera; 0 when motion is reduced. Kept from 0.1, to be confirmed by the owner: a ring that spreads once, 900 ms, from a terminal that starts to alert |
+| Motion | 0 for state, 120 ms for panels, 250 ms at most for the camera; 0 when motion is reduced. Kept from 0.1, an exception to the 250 ms confirmed by the owner on 2026-12-30: a ring that spreads once, 900 ms, from a terminal that starts to alert |
 
 ## Components
 
