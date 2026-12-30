@@ -61,7 +61,13 @@ pub const SCENES: &[Scene] = &[
         shows: "Default effort",
         ..SCENE
     },
-    Scene { name: "settings-terminal", build: one, show: |_| page("Terminal"), shows: "Scrollback", ..SCENE },
+    Scene {
+        name: "settings-terminal",
+        build: one,
+        show: |_| page("Terminal"),
+        shows: "Readable from",
+        ..SCENE
+    },
     Scene {
         name: "settings-attention",
         build: one,

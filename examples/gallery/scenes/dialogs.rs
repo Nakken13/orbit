@@ -25,17 +25,6 @@ pub const SCENES: &[Scene] = &[
         ..SCENE
     },
     Scene {
-        name: "settings-terminal",
-        build: ten,
-        show: |_| {
-            let mut steps = fit_then(Action::Settings);
-            steps.push(Step::Click(Spot::Text("Terminal")));
-            steps
-        },
-        shows: "Readable from",
-        ..SCENE
-    },
-    Scene {
         name: "palette",
         build: ten,
         show: |_| fit_then(Action::Palette),
