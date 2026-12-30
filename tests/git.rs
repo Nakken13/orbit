@@ -521,6 +521,7 @@ fn a_hostile_configuration_is_refused_without_starting_a_program() {
         "[core]\n\thooksPath = ../hooks\n".into(),
         "[log]\n\tshowSignature = true\n".into(),
         "[include]\n\tpath = x\n".into(),
+        "[core]\n\trepositoryformatversion = 99\n".into(),
     ] {
         std::fs::write(&config, format!("{clean}{bad}")).unwrap();
         assert_eq!(query::changes(&repo.root), Err(Error::Untrusted), "{bad}");
@@ -559,7 +560,7 @@ fn a_repository_cannot_start_the_programs_of_the_user() {
     repo.write("a.txt", "two\n");
     repo.write("new.txt", "new\n");
 
-    // A file replaced by a submodule, whose own settings Orbit does not read.
+    // A file replaced by a submodule, which has its own settings.
     let sub = repo.root.join("sub");
     std::fs::remove_file(&sub).unwrap();
     repo.write("sub/inner.txt", "x\n");
@@ -596,6 +597,8 @@ fn a_repository_cannot_start_the_programs_of_the_user() {
         assert!(started.contains(name), "{name} is not exercised: {started}");
     }
     std::fs::remove_file(&marker).unwrap();
+    assert_eq!(query::changes(&repo.root), Err(Error::Untrusted), "a program named by the submodule");
+    git(&sub, &["config", "--unset", "diff.external"]);
 
     let child = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "a_repository_cannot_start_the_programs_of_the_user"])
@@ -856,6 +859,60 @@ fn a_folder_in_place_of_a_tracked_file_cannot_lead_outside_the_computer() {
     refused(trap, "a file that leads elsewhere");
     std::fs::remove_dir_all(&tool).unwrap();
     refused(Trap::behind(&tool, ".git"), "a junction");
+    std::fs::remove_dir(&tool).unwrap();
+
+    // Repositories whose files stay here, but name another place.
+    git(&repo.root, &["init", "-q", "tool"]);
+    let trap = Trap::new("objects");
+    repo.write("tool/.git/objects/info/alternates", format!("{}/objects\n", trap.name));
+    refused(trap, "objects borrowed from elsewhere");
+    std::fs::remove_file(tool.join(".git/objects/info/alternates")).unwrap();
+    let trap = Trap::new("settings");
+    repo.write("tool/.git/config", format!("[include]\n\tpath = {}/settings\n", trap.name));
+    refused(trap, "settings from elsewhere");
+    std::fs::remove_file(tool.join(".git/config")).unwrap();
+    // Git looks for the repository of a submodule in a second place when it does not know the format.
+    let trap = Trap::new("objects");
+    repo.write("tool/.git/config", "[core]\n\trepositoryformatversion = 99\n");
+    repo.write(".gitmodules", "[submodule \"x\"]\n\tpath = tool\n\turl = x\n");
+    repo.write(".git/modules/x/HEAD", "ref: refs/heads/main\n");
+    std::fs::create_dir_all(repo.root.join(".git/modules/x/refs")).unwrap();
+    repo.write(".git/modules/x/objects/info/alternates", format!("{}/objects\n", trap.name));
+    refused(trap, "the second place of a submodule");
+    let trap = Trap::new("objects");
+    repo.write(".git/modules/x/objects/info/alternates", format!("{}/objects\n", trap.name));
+    std::fs::remove_file(tool.join(".git/config")).unwrap();
+    refused(trap, "a repository that is not in the place of submodules, while there is one");
+    // For Git, `objects` and `refs` only have to exist, be it as files.
+    let trap = Trap::new("objects");
+    repo.write(".git/modules/x/objects/info/alternates", format!("{}/objects\n", trap.name));
+    repo.write("tool/.git/config", "[core]\n\trepositoryformatversion = 99\n");
+    std::fs::remove_dir_all(tool.join(".git/objects")).unwrap();
+    repo.write("tool/.git/objects", "");
+    refused(trap, "a file in place of objects");
+    std::fs::remove_dir_all(repo.root.join(".git/modules")).unwrap();
+    std::fs::remove_file(repo.root.join(".gitmodules")).unwrap();
+    std::fs::remove_file(tool.join(".git/config")).unwrap();
+    std::fs::remove_file(tool.join(".git/objects")).unwrap();
+    let trap = Trap::new("objects");
+    repo.write("tool/.git/objects/info/alternates", format!("{}/objects\n", trap.name));
+    std::fs::remove_dir_all(tool.join(".git/refs")).unwrap();
+    repo.write("tool/.git/refs", "");
+    refused(trap, "a file in place of refs");
+    std::fs::remove_file(tool.join(".git/objects/info/alternates")).unwrap();
+    // Windows takes this for a share, although its name has an empty part. This one is on this computer.
+    let trap = Trap::new("objects");
+    let share = trap.name.replace("//./pipe", "//localhost//pipe");
+    repo.write("tool/.git/commondir", format!("{share}\n"));
+    refused(trap, "a share with an empty part");
+    // A folder that is no repository can be a whole drive. It is not searched for links.
+    let elsewhere = repo.base.join("elsewhere");
+    junction(&elsewhere.join("link"), &repo.base.join("missing").display().to_string());
+    repo.write("tool/.git/commondir", format!("{}\n", elsewhere.display()));
+    assert_eq!(repo.change("tool").kind, Kind::Deleted);
+    std::fs::remove_dir_all(&tool).unwrap();
+    std::fs::create_dir(&tool).unwrap();
+
     let hash = repo.git(&["hash-object", "-w", "a.txt"]);
     repo.git(&["update-index", "--cacheinfo", &format!("120000,{hash},tool")]);
     std::fs::remove_dir(&tool).unwrap();
@@ -895,6 +952,15 @@ fn a_link_inside_the_git_directory_is_never_followed() {
     link(".git/refs/remotes/origin/deep", None);
     link(".git/objects/info", Some("alternates"));
     link(".git/objects/pack", None);
+    link(".git/objects/info/commit-graphs", None);
+    link(".git/logs/refs/deep", None);
+    link(".git/sequencer/deep", None);
+    link(".git/refs/heads/objects/ab", None);
+    // More levels than any tool makes: the search has an end.
+    let deep = repo.root.join(".git/deep");
+    std::fs::create_dir_all(deep.join("d/".repeat(40))).unwrap();
+    assert_eq!(query::log(&repo.root), Err(Error::Untrusted));
+    std::fs::remove_dir_all(deep).unwrap();
     // Shared hooks are common, and no question starts any.
     std::fs::rename(repo.root.join(".git/hooks"), repo.base.join("hooks")).unwrap();
     junction(&repo.root.join(".git/hooks"), &repo.base.join("hooks").display().to_string());
@@ -905,6 +971,41 @@ fn a_link_inside_the_git_directory_is_never_followed() {
     junction(&repo.root.join("below/.git"), &missing);
     assert_eq!(orbit::git::inspect(&repo.root.join("below")), None);
     assert_eq!(query::log(&repo.root.join("below")), Err(Error::Untrusted));
+}
+
+#[test]
+fn a_name_that_windows_shortens_cannot_hide_a_link() {
+    // Only programs that ask for it can make a name with a final space or dot. Others then mean the name
+    // without it, but only at the end of a path.
+    let repo = Repo::with(&[("a.txt", "one\n")]);
+    let exact = |name: &str| {
+        let root = std::path::absolute(&repo.root).unwrap();
+        PathBuf::from(format!(r"\\?\{}\{name}", root.display()))
+    };
+    let way = exact("way ");
+    let trap = Trap::behind(&way, r"x\commondir");
+    repo.write("below/.git", "gitdir: ../way /x\n");
+    assert_eq!(orbit::git::inspect(&repo.root.join("below")), None);
+    assert!(!trap.sprung(), "a file that leads through the link");
+    std::fs::remove_file(repo.root.join("below/.git")).unwrap();
+    std::fs::remove_dir(&way).unwrap();
+
+    let trap = Trap::behind(&way, r"b\.git");
+    let hash = repo.git(&["hash-object", "-w", "a.txt"]);
+    let entry = format!("100644,{hash},way /b");
+    repo.git(&["-c", "core.protectNTFS=false", "update-index", "--add", "--cacheinfo", &entry]);
+    assert_eq!(query::changes(&repo.root), Err(Error::Untrusted));
+    assert_eq!(dirty(&repo.root), None);
+    assert!(!trap.sprung(), "a tracked file behind the link");
+    std::fs::remove_file(repo.root.join(".git/index")).unwrap();
+    std::fs::remove_dir(&way).unwrap();
+
+    // An ordinary folder `way.`, which others take for the link `way`.
+    std::fs::create_dir(exact("way.")).unwrap();
+    let trap = Trap::behind(&exact("way"), ".git");
+    query::changes(&repo.root).unwrap();
+    assert!(!trap.sprung(), "a folder beside the link");
+    std::fs::remove_dir(exact("way.")).unwrap();
 }
 
 #[test]

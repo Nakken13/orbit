@@ -10,8 +10,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+use super::normalize;
 use super::run::{Error, Output, command, limited, pinned};
-use super::trust::{git_dirs, holds_link, is_inert, is_link, is_symbolic, links, root_of};
+use super::trust::{git_dirs, is_exact, is_harmless, is_inert, is_link, is_symbolic, links, root_of};
 
 /// Time for all checks together, then again for all questions that follow.
 const TIME_LIMIT: Duration = Duration::from_secs(5);
@@ -53,7 +54,7 @@ fn agree(root: &Path, deadline: Instant) -> Result<(), Error> {
 /// Whether a name from the index or from a commit stays below the working tree. Windows reads some names
 /// that are ordinary elsewhere as a share, a drive or a parent folder.
 fn is_inside(name: &str) -> bool {
-    !name.contains(['\\', ':']) && name.split('/').all(|part| !part.trim_end_matches(['.', ' ']).is_empty())
+    !name.contains(['\\', ':']) && name.split('/').all(|part| !part.is_empty() && is_exact(part))
 }
 
 /// The folders that lead to `name`, outermost first.
@@ -75,7 +76,9 @@ pub(super) enum Kind {
 pub(super) fn children(root: &Path, folder: &str) -> impl Iterator<Item = (String, Kind)> {
     let entries = std::fs::read_dir(root.join(folder)).into_iter().flatten().flatten();
     entries.filter_map(move |entry| {
-        let name = entry.file_name().into_string().ok().filter(|n| !n.eq_ignore_ascii_case(".git"))?;
+        // A folder with an inexact name could stand for a link beside it. Few programs can open one.
+        let own = |name: &String| !name.eq_ignore_ascii_case(".git") && is_exact(name);
+        let name = entry.file_name().into_string().ok().filter(own)?;
         let path = if folder.is_empty() { name } else { format!("{folder}/{name}") };
         let kind = match entry.file_type().ok()? {
             t if t.is_symlink_dir() => Kind::Link,
@@ -195,12 +198,13 @@ impl Checked {
         }
         let files: HashSet<&str> =
             beside.iter().filter(|(_, kind)| *kind == Kind::File).map(|(path, _)| path.as_str()).collect();
+        let modules = git_dirs(&self.root).ok_or(Error::Untrusted)?.0.join("modules");
         // The others are gone, are a folder now, or have another spelling on disk, such as a short name.
         for (mode, name) in entries(&raw.bytes).flatten().filter(|(_, name)| !files.contains(name)) {
             self.check_time()?;
             let path = self.root.join(name);
             let read = mode == b"120000" && is_symbolic(&path);
-            if !read && leads_away(&path) {
+            if !read && leads_away(&path, &modules) {
                 return Err(Error::Untrusted);
             }
         }
@@ -273,15 +277,29 @@ impl Checked {
     }
 }
 
-/// Whether Git, looking for a repository in `folder`, could reach another computer.
-fn leads_away(folder: &Path) -> bool {
+/// Whether Git, looking for a repository in `folder`, could reach another computer. `modules` is where it
+/// keeps the repositories of submodules.
+fn leads_away(folder: &Path, modules: &Path) -> bool {
     if is_link(folder) {
         return true;
     }
-    match std::fs::symlink_metadata(folder.join(".git")) {
-        Err(e) => !matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory),
-        Ok(_) => links(folder).is_none_or(|dirs| holds_link(&dirs)),
+    if let Err(e) = std::fs::symlink_metadata(folder.join(".git")) {
+        return !matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory);
     }
+    let Some((dir, common)) = links(folder) else { return true };
+    // Without these, it is no repository for Git either, which accepts files under these names. The rest of
+    // the check would search all of `common`, which could be a whole drive.
+    let is_missing = |name: &str| {
+        std::fs::symlink_metadata(common.join(name)).is_err_and(|e| e.kind() == ErrorKind::NotFound)
+    };
+    if is_missing("objects") || is_missing("refs") {
+        return false;
+    }
+    // Git may turn to `modules` when it cannot use what it finds in the folder.
+    let plain = |path: &Path| std::path::absolute(path).map(|p| normalize(&p)).ok();
+    let is_kept_there = || plain(modules).is_some_and(|m| plain(&dir).is_some_and(|d| d.starts_with(m)));
+    let has_second_place = std::fs::symlink_metadata(modules).is_ok() && !is_kept_there();
+    has_second_place || !is_harmless(&(dir, common))
 }
 
 #[cfg(test)]

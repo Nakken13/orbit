@@ -158,6 +158,8 @@ The window does not start it yet: that comes with the panel that explains the fi
 - Git is never asked about untracked files: it would open what a `.git` in any folder points to, such as
   a network share. Orbit walks the folders itself and enters no link; Git only tells which names are
   ignored. A repository is refused when its index has unusual names or modes, when a link stands in
-  place of a tracked folder or inside `.git`, or when a tracked name is now a folder whose own `.git`
-  leads to another computer. Links in the folders of single objects (`.git/objects/ab`) are not looked for.
+  place of a tracked folder or inside `.git` (`hooks` and `lfs` may be links), or when a tracked name is
+  now a folder whose own `.git` leads to another computer or has settings that are not known as harmless.
+  Links in the folders of single objects (`.git/objects/ab`) are not looked for. A name that ends with a
+  space or a dot can mean two things in Windows: it is refused in paths and left out of lists.
 - Pastes with several lines are shown in full first, unless the program supports bracketed paste.

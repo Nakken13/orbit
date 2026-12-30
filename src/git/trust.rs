@@ -32,11 +32,33 @@ pub(super) fn same_volume(target: &Path, root: &Path) -> bool {
     }
 }
 
+/// Whether every program takes `name`, one part of a path, for the same thing. Windows drops a final space
+/// or dot, but not always: a link called `x ` can then be seen as a missing `x`, and still be followed.
+pub(super) fn is_exact(name: &str) -> bool {
+    !name.ends_with(['.', ' '])
+}
+
 /// Reads a path as Git does: only the line ending is dropped. Values that Git and this reader could
 /// understand differently are refused.
 fn pointer(text: &str) -> Option<&str> {
     let path = text.trim_end_matches(['\r', '\n']);
-    (!path.is_empty() && path.trim() == path && !path.contains(char::is_control)).then_some(path)
+    // Back from a folder is refused: if that is a link, Windows and Git may not agree on where it ends.
+    let mut entered = false;
+    let exact = path.split(['/', '\\']).all(|part| match part {
+        "." => true,
+        ".." => !entered,
+        name => {
+            entered = true;
+            is_exact(name)
+        }
+    });
+    // Not `//host//share`, a share for Windows and a folder of this drive for Rust. Not `C:x` either: it
+    // depends on the folder that a program is in.
+    let at = Path::new(path);
+    let relative = || !matches!(at.components().next(), Some(Component::Prefix(_) | Component::RootDir));
+    let clear = at.is_absolute() || relative();
+    let plain = !path.is_empty() && path.trim() == path && !path.contains(char::is_control);
+    (plain && exact && clear).then_some(path)
 }
 
 /// Git skips a directory whose `HEAD` is malformed and searches its parents instead.
@@ -69,33 +91,52 @@ pub(super) fn is_symbolic(path: &Path) -> bool {
     }
 }
 
-/// Whether `folder` contains a link or cannot be read. One that does not exist contains none.
-fn has_link(folder: &Path, deep: bool, except: &[&str]) -> bool {
+/// Whether Git, reading the repository made of these directories, could be led elsewhere by a link.
+fn holds_link(dir: &Path, common: &Path) -> bool {
+    has_link(common, "") || dir != common && has_link(dir, "")
+}
+
+/// Whether `folder`, at the place `within` a Git directory, holds a link or cannot be searched.
+fn has_link(folder: &Path, within: &str) -> bool {
+    /// Far more than any tool makes. Each level takes room on the stack.
+    const MAX_DEPTH: usize = 32;
+    if within.matches('/').count() > MAX_DEPTH {
+        return true;
+    }
     let entries = match std::fs::read_dir(folder) {
         Ok(entries) => entries,
         Err(e) => return e.kind() != ErrorKind::NotFound,
     };
     entries.into_iter().any(|entry| {
         let Ok((entry, kind)) = entry.and_then(|e| e.file_type().map(|kind| (e, kind))) else { return true };
-        let name = entry.file_name();
-        kind.is_symlink() && !except.iter().any(|n| name.eq_ignore_ascii_case(n))
-            || deep && kind.is_dir() && has_link(&entry.path(), deep, &[])
+        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        match (within, &*name) {
+            // No question starts a hook or a filter, and some people do share these two folders.
+            ("", "hooks" | "lfs") => false,
+            _ if kind.is_symlink() || !is_exact(&name) => true,
+            // Submodules are judged when Git would open them.
+            ("", "modules") => false,
+            // Single objects. There can be 256 of these folders, with thousands of files.
+            ("/objects", part) if part.len() == 2 => false,
+            _ => kind.is_dir() && has_link(&entry.path(), &format!("{within}/{name}")),
+        }
     })
 }
 
-/// Whether Git, reading the repository made of these directories, could follow a link. The folders of
-/// single objects are not looked into: there can be 256 of them.
-pub(super) fn holds_link((dir, common): &(PathBuf, PathBuf)) -> bool {
-    // Outer folders first: a link among them must not be entered by the next look.
-    [dir, common].into_iter().any(|dir| {
-        // No question starts a hook or a filter, and some people do share these two folders.
-        has_link(dir, false, &["hooks", "lfs"])
-            || has_link(&dir.join("info"), false, &[])
-            || has_link(&dir.join("refs"), true, &[])
-            || has_link(&dir.join("objects"), false, &[])
-            || has_link(&dir.join("objects/info"), false, &[])
-            || has_link(&dir.join("objects/pack"), false, &[])
-    })
+/// Whether nothing in the repository made of these directories starts a program or leads elsewhere.
+pub(super) fn is_harmless((dir, common): &(PathBuf, PathBuf)) -> bool {
+    // An unfinished repository inside another one may have no settings.
+    let inert = match std::fs::read_to_string(common.join("config")) {
+        Ok(text) => config_is_inert(&text),
+        Err(e) => e.kind() == ErrorKind::NotFound,
+    };
+    // Then links, which the last looks would follow.
+    if !inert || holds_link(dir, common) {
+        return false;
+    }
+    let elsewhere =
+        [dir.join("config.worktree"), common.join("config.worktree"), common.join("objects/info/alternates")];
+    !elsewhere.iter().any(|p| p.exists())
 }
 
 /// Whether a link stands on the way to `path`, past the folders that lead to `root` as well.
@@ -138,7 +179,7 @@ pub(super) fn links(root: &Path) -> Option<(PathBuf, PathBuf)> {
     let link = dir.join("commondir");
     let common =
         if link.exists() { dir.join(pointer(&std::fs::read_to_string(link).ok()?)?) } else { dir.clone() };
-    // What Orbit itself opens next. `holds_link` looks at the rest.
+    // What Orbit itself opens next. `is_harmless` looks at the rest.
     let inside = ["HEAD", "refs", "objects", "config"];
     let plain = |dir: &Path| !inside.iter().any(|name| is_link(&dir.join(name)));
     (near(&common) && plain(&dir) && plain(&common)).then_some((dir, common))
@@ -177,14 +218,7 @@ fn is_inert_key(section: &str, key: &str) -> bool {
 /// Whether the repository's own configuration consists only of known harmless settings. Anything
 /// unreadable, unknown or unusual counts as unsafe.
 pub fn is_inert(root: &Path) -> bool {
-    let Some(dirs) = git_dirs(root).filter(|dirs| !holds_link(dirs)) else { return false };
-    let (dir, common) = dirs;
-    let elsewhere =
-        [dir.join("config.worktree"), common.join("config.worktree"), common.join("objects/info/alternates")];
-    if elsewhere.iter().any(|p| p.exists()) {
-        return false;
-    }
-    std::fs::read_to_string(common.join("config")).is_ok_and(|t| config_is_inert(&t))
+    git_dirs(root).is_some_and(|dirs| is_harmless(&dirs) && dirs.1.join("config").is_file())
 }
 
 fn config_is_inert(text: &str) -> bool {
@@ -203,8 +237,11 @@ fn config_is_inert(text: &str) -> bool {
                 None => false,
             };
         }
-        let key = line.split('=').next().unwrap_or_default().trim().to_ascii_lowercase();
-        is_inert_key(&section, &key)
+        let (key, value) = line.split_once('=').unwrap_or((line, ""));
+        let key = key.trim().to_ascii_lowercase();
+        // For a submodule of unknown format, Git goes on to another place, which nobody has judged.
+        let known = key != "repositoryformatversion" || matches!(value.trim(), "0" | "1");
+        known && is_inert_key(&section, &key)
     })
 }
 
@@ -218,4 +255,29 @@ fn section_name(head: &str) -> Option<String> {
     let name = name.to_ascii_lowercase();
     let known = ["core", "remote", "branch", "user", "pull", "push", "init"].contains(&name.as_str());
     (plain && known).then_some(name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_path_that_git_and_orbit_could_read_differently_is_refused() {
+        for path in ["C:/x/.git", r"C:\x\.git", "../../x/.git", "./x", "x", "//host/share/x", "a b/é"] {
+            assert_eq!(pointer(&format!("{path}\n")), Some(path));
+        }
+        // A share in the eyes of Windows, a folder of this drive in those of Rust.
+        for path in ["//host", "//host/", "//host//share", "///host/share", r"\??\UNC\host\share", "/x"] {
+            assert_eq!(pointer(path), None, "{path}");
+        }
+        // Back from a folder that could be a link. Windows and Git may not agree on where that ends.
+        for path in ["x/../y", r"..\x\..\y", "C:/x/../y", "./x/.."] {
+            assert_eq!(pointer(path), None, "{path}");
+        }
+        // Relative to the folder that each program is in.
+        assert_eq!(pointer("C:x"), None);
+        for path in ["way /x", "way./x", "x ", "x.", "x...", "", "a\nb"] {
+            assert_eq!(pointer(path), None, "{path}");
+        }
+    }
 }
