@@ -12,6 +12,7 @@ mod worktree;
 
 use eframe::egui::{self, Context, Id, RichText, Ui};
 
+use super::chrome::notices::Notice;
 use super::controls::let_go;
 use super::widgets::{hint, panel};
 use super::{App, Msg};
@@ -32,6 +33,7 @@ pub enum Dialog {
     Kill(String),
     Quit,
     DeleteWorkspace,
+    DeleteTemplate(usize),
     Paste { id: String, text: String },
     Palette(Palette),
     Settings(Tab),
@@ -91,6 +93,7 @@ impl App {
             Dialog::Kill(id) => self.kill_dialog(ctx, id),
             Dialog::Quit => self.quit_dialog(ctx),
             Dialog::DeleteWorkspace => self.delete_workspace_dialog(ctx),
+            Dialog::DeleteTemplate(i) => self.delete_template_dialog(ctx, *i),
             Dialog::Paste { id, text } => self.paste_dialog(ctx, id, text),
             Dialog::Palette(p) => self.palette(ctx, p),
             Dialog::Settings(tab) => self.settings_dialog(ctx, tab),
@@ -142,7 +145,14 @@ impl App {
                     t.error = Some(e);
                 }
             },
-            (Msg::WorktreeCreated(Ok(dir)), _) => self.info(format!("Worktree created at {}", dir.display())),
+            (Msg::WorktreeCreated(Ok(dir)), _) => {
+                let created = Notice::info(format!("Worktree created at {}", dir.display()));
+                self.notify(created.offer("Open folder", move |app| {
+                    if !crate::platform::shell::open_directory(&dir) {
+                        app.error("The folder could not be opened");
+                    }
+                }));
+            }
             (Msg::WorktreeCreated(Err(e)), _) => self.error(e),
             _ => {}
         }

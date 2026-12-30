@@ -2,6 +2,7 @@
 //! on, disabled with a reason, and the ring of the keyboard. The values are those of
 //! `docs/orbit-2/DESIGN_SYSTEM.md`. Interface code uses these and not the widgets of egui.
 
+mod blank;
 mod button;
 mod choice;
 mod field;
@@ -18,6 +19,7 @@ use super::widgets::line;
 pub use super::widgets::panel;
 use crate::theme::{self, border, radius};
 
+pub use blank::Blank;
 pub use button::{Button, DIALOG as DIALOG_BUTTON, icon_button, icon_label_button};
 pub use choice::{checkbox, segmented, swatch, tabs};
 pub use field::{Field, dropdown};

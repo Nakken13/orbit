@@ -4,6 +4,7 @@
 mod canvas;
 mod card;
 mod controls;
+mod feedback;
 mod keyboard;
 mod look;
 mod session;
@@ -57,6 +58,11 @@ fn fixture_runs(pid: u32) -> bool {
 
 impl Ui {
     fn new() -> Self {
+        Self::open(Self::folder())
+    }
+
+    /// New data folder that holds only settings.
+    fn folder() -> PathBuf {
         let dir = std::env::temp_dir().join(format!("orbit-ui-{}", orbit::platform::uuid_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         // Reduced motion makes camera changes immediate and the tests deterministic.
@@ -65,7 +71,7 @@ impl Ui {
             "notify_actions": false, "notify_finished": false
         }});
         std::fs::write(dir.join("settings.json"), settings.to_string()).unwrap();
-        Self::open(dir)
+        dir
     }
 
     fn open(dir: PathBuf) -> Self {
@@ -108,9 +114,13 @@ impl Ui {
         self.settle();
     }
 
+    fn window(&self) -> egui::Rect {
+        egui::Rect::from_min_size(Pos2::ZERO, self.size)
+    }
+
     fn input(&self, events: Vec<Event>) -> egui::RawInput {
         egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, self.size)),
+            screen_rect: Some(self.window()),
             time: Some(self.clock.elapsed().as_secs_f64()),
             focused: true,
             events,

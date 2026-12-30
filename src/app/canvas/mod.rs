@@ -45,7 +45,7 @@ fn world(p: Pos2) -> geo::Point {
 }
 
 impl App {
-    fn screen_rect(&self, r: geo::Rect) -> Rect {
+    pub(super) fn screen_rect(&self, r: geo::Rect) -> Rect {
         let ppp = self.ctx.pixels_per_point();
         let snap = |v: f32| (v * ppp).round() / ppp;
         let r = to_egui(self.doc.current().camera.rect_to_screen(r));

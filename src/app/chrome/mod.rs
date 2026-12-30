@@ -7,7 +7,7 @@ mod marks;
 mod menus;
 mod minimap;
 pub(crate) mod monitor;
-mod notices;
+pub(in crate::app) mod notices;
 mod toolbar;
 
 use eframe::egui::{Align2, Area, Context, Id, Order, Vec2};

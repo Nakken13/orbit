@@ -36,6 +36,7 @@ use crate::terminal::render::{Glyphs, MeshCache, advance_ratio, cell_size};
 use crate::terminal::{NEVER, Terminal, Waker};
 use crate::theme;
 use camera::{Flight, Trail, Way};
+use chrome::notices::{Notice, Notices};
 use dialogs::Dialog;
 use restore::{Offer, Opening, Restored};
 
@@ -86,7 +87,8 @@ enum Msg {
     MissingFavorites(Vec<PathBuf>),
     Worktrees(Result<Vec<crate::git::Worktree>, String>),
     WorktreeCreated(Result<PathBuf, String>),
-    SaveFailed(String),
+    /// The file, the copy to keep when that is what failed, and why.
+    SaveFailed(&'static str, Option<PathBuf>, String),
 }
 
 enum CliState {
@@ -113,12 +115,6 @@ impl Live {
     fn running(&self) -> bool {
         self.term.as_ref().is_some_and(|t| t.pty().is_running())
     }
-}
-
-#[derive(Clone, Debug, PartialEq)]
-enum Notice {
-    Info(String),
-    Error(String),
 }
 
 pub struct App {
@@ -175,9 +171,7 @@ pub struct App {
     diagnostics: Option<dialogs::Diagnostics>,
     inspector: inspector::Inspector,
     choice: Option<dialogs::Choice>,
-    notice: Option<(Notice, Instant)>,
-    /// Problems found while starting. Each stays until dismissed: unsaved work may depend on it.
-    problems: Vec<String>,
+    notices: Notices,
     allow_close: bool,
     clipboard: Option<arboard::Clipboard>,
     /// Stands in for the system clipboard in tests, which must not touch the user's own.
@@ -221,7 +215,7 @@ impl App {
         let mut opening = Opening::default();
         let settings: Settings = opening.load(&dir, Restored::Settings).unwrap_or_default();
         let doc: Document = opening.load(&dir, Restored::Document).unwrap_or_default();
-        let Opening { mut notices, offers, held, read_only } = opening;
+        let Opening { mut problems, offers, held, read_only } = opening;
         ctx.set_fonts(theme::fonts(settings.font_family.as_deref()));
         theme::apply(ctx);
         let waker = Arc::new(UiWaker(ctx.clone()));
@@ -230,7 +224,7 @@ impl App {
         })
         .ok();
         if hub.is_none() {
-            notices.push("Claude state detection is unavailable".into());
+            problems.push("Claude state detection is unavailable".into());
         }
         let (tx, rx) = channel();
         let (saver, save_thread) = start_saver(dir.clone(), tx.clone(), ctx.clone());
@@ -277,8 +271,7 @@ impl App {
             diagnostics: None,
             inspector: inspector::Inspector::default(),
             choice: None,
-            notice: None,
-            problems: notices,
+            notices: Notices::default(),
             allow_close: false,
             clipboard: None,
             test_clipboard: None,
@@ -292,6 +285,7 @@ impl App {
             frame_times: Vec::new(),
             frames: 0,
         };
+        problems.into_iter().for_each(|p| app.error(p));
         app.apply_settings();
         app.find_cli();
         app
@@ -315,13 +309,6 @@ impl App {
     #[doc(hidden)]
     pub fn dialog_open(&self) -> bool {
         self.dialog.is_some()
-    }
-
-    /// The passing notice and the lasting ones.
-    #[doc(hidden)]
-    pub fn notices(&self) -> Vec<String> {
-        let shown = self.notice.iter().map(|(Notice::Info(t) | Notice::Error(t), _)| t);
-        shown.chain(&self.problems).cloned().collect()
     }
 
     #[doc(hidden)]
@@ -401,11 +388,13 @@ impl App {
         }
     }
 
-    fn info(&mut self, text: impl Into<String>) {
-        self.notice = Some((Notice::Info(text.into()), Instant::now()));
-    }
-    fn error(&mut self, text: impl Into<String>) {
-        self.notice = Some((Notice::Error(text.into()), Instant::now()));
+    /// Writes what is in memory now, which may be newer than what failed.
+    fn save_again(&mut self, file: &'static str, declined: Option<PathBuf>) {
+        match declined {
+            Some(copy) => drop(self.saver.send(Save { file, change: Change::Declined(copy) })),
+            None if file == Document::FILE => self.save_document(),
+            None => self.save(&self.settings),
+        }
     }
 
     fn now_ms(&self) -> u64 {
@@ -492,7 +481,11 @@ impl App {
                         }
                     }
                 }
-                Msg::SaveFailed(e) => self.error(format!("Could not save {e}")),
+                Msg::SaveFailed(file, declined, why) => {
+                    let what = if declined.is_some() { "keep the copy of" } else { "save" };
+                    let notice = Notice::error(format!("Could not {what} {file}: {why}"));
+                    self.notify(notice.offer("Try again", move |app| app.save_again(file, declined)));
+                }
                 other => self.dialog_message(other),
             }
         }
@@ -630,7 +623,11 @@ fn start_saver(dir: PathBuf, tx: Sender<Msg>, ctx: Context) -> (Sender<Save>, st
                     Change::Declined(copy) => writer.keep_declined(copy),
                 };
                 if let Err(e) = result {
-                    let _ = tx.send(Msg::SaveFailed(format!("{file}: {e}")));
+                    let declined = match change {
+                        Change::Write(_) => None,
+                        Change::Declined(copy) => Some(copy.clone()),
+                    };
+                    let _ = tx.send(Msg::SaveFailed(file, declined, e.to_string()));
                     ctx.request_repaint();
                 }
             }
