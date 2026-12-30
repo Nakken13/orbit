@@ -149,6 +149,12 @@ impl App {
         if Entry::new("New terminal in this group").show(ui).clicked() {
             self.open_new(Some(id.to_owned()));
         }
+        let members = self.doc.current().members(id).map(|s| s.id.clone());
+        let idle: Vec<_> = members.filter(|i| !self.has_program(i)).collect();
+        let none = idle.is_empty().then_some("None of its terminals is stopped");
+        if Entry::new("Start its stopped terminals").blocked(none).show(ui).clicked() {
+            self.start_several(idle);
+        }
         ui.separator();
         if Entry::new("Rename").show(ui).clicked() {
             self.dialog = Some(Dialog::rename_group(&g));

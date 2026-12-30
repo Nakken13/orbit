@@ -3,6 +3,7 @@
 
 mod canvas;
 mod card;
+mod composer;
 mod controls;
 mod feedback;
 mod keyboard;
@@ -41,6 +42,10 @@ struct Ui {
 
 fn fixture() -> String {
     env!("CARGO_BIN_EXE_orbit-fixture").to_owned()
+}
+
+fn tool(args: &[&str]) -> Kind {
+    Kind::Custom { program: fixture(), args: args.iter().map(|a| (*a).to_owned()).collect() }
 }
 
 fn press(key: Key, pressed: bool, modifiers: Modifiers) -> Event {
@@ -135,6 +140,16 @@ impl Ui {
         output.textures_delta.clear();
         self.next_frame = output.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
         self.shapes = output.shapes;
+    }
+
+    /// What eframe does in place of a frame while the window is minimized.
+    fn hidden(&mut self) {
+        let mut input = self.input(vec![]);
+        input.focused = false;
+        input.viewports.entry(egui::ViewportId::ROOT).or_default().minimized = Some(true);
+        self.app.raw_input_hook(&self.ctx, &mut input);
+        let (app, frame) = (&mut self.app, &mut self.frame);
+        let _ = self.ctx.run_logic(&input, |ctx| app.logic(ctx, frame));
     }
 
     /// Every shape with its clip rectangle, in the order of painting.
@@ -239,11 +254,18 @@ impl Ui {
     }
 
     fn add(&mut self, name: &str, args: &[&str], x: f64) -> String {
-        let kind = Kind::Custom { program: fixture(), args: args.iter().map(|a| (*a).to_owned()).collect() };
         // 40 x 12 cells at the default 8 x 17 cell.
         let rect = Rect::new(x, 100.0, 40.0 * 8.0 + 2.0 * PAD, 12.0 * 17.0 + 2.0 * PAD + HEADER);
-        let id = self.app.add_session(Session::new(name, kind, None, rect), Start::Fresh);
+        let id = self.app.add_session(Session::new(name, tool(args), None, rect), Start::Fresh);
         self.app.doc.current_mut().camera = Camera::default();
+        id
+    }
+
+    /// Adds a terminal that is not running, as a restored workspace has them.
+    fn place(&mut self, name: &str, kind: Kind, cwd: Option<PathBuf>, rect: Rect) -> String {
+        let s = Session::new(name, kind, cwd, rect);
+        let id = s.id.clone();
+        self.app.doc.current_mut().sessions.push(s);
         id
     }
 

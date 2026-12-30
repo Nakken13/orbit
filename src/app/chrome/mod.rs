@@ -24,6 +24,7 @@ impl App {
         let queue = self.queue();
         self.offscreen_marks(ctx, &queue);
         self.identity(ctx);
+        self.launch_bar(ctx);
         self.attention_bar(ctx, &queue);
         self.top_right(ctx);
         self.navigation(ctx);

@@ -30,6 +30,7 @@ type Block = fn(&mut App, &mut Ui);
 const BLOCKS: &[(Tab, Block)] = &[
     (Tab::General, App::canvas_block),
     (Tab::General, App::load_block),
+    (Tab::General, App::launch_block),
     (Tab::General, App::general_block),
     (Tab::Terminal, App::terminal_tab),
     (Tab::Attention, App::attention_tab),
@@ -45,7 +46,7 @@ const TABS: &[(Tab, &str)] = &[
     (Tab::Diagnostics, "Diagnostics"),
 ];
 /// Height of every page, so that the tabs do not move when another one opens. Enough for General.
-const PAGE: f32 = 448.0;
+const PAGE: f32 = 484.0;
 /// Height of the dialog without its page, and the distance to the edges of the window.
 const AROUND: f32 = 190.0;
 
@@ -107,9 +108,6 @@ impl App {
 
     fn general_block(&mut self, ui: &mut Ui) {
         let s = &mut self.settings;
-        let many = "Each Claude session is a separate process. Many at once can slow this computer.";
-        let many = if s.reopen_sessions { many } else { "" };
-        option(ui, &mut s.reopen_sessions, "Start every terminal when Orbit opens", many, None);
         field(ui, "Zoom speed", |ui| {
             ui.add(egui::Slider::new(&mut s.zoom_sensitivity, 0.2..=4.0).logarithmic(true).show_value(true));
         });

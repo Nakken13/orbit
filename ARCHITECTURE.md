@@ -13,6 +13,7 @@
 | `src/prompts.rs` | Prompts: saved data, filling of the variables, Markdown import and export |
 | `src/usage/` | Token counts from Claude Code transcripts: one line (`transcript`), all files (`index`), thread (`mod`) |
 | `src/git.rs`, `src/git/` | Repository metadata and worktrees. `trust`: rules judged from files. `checked`: the check before every question to Git. `run`: Git with a limit on time and output. `untracked`: files Git does not know. `query`: changes, diff, log, branches. `watch`: one thread that keeps the answers on screen up to date. `conflicts`: which sessions share a tree, and whether both edit. The same file is never claimed: file names do not cross the hook pipe |
+| `src/launch.rs` | Launch queue: whose turn it is, limits, checks before a start. Knows neither window nor processes |
 | `src/geometry/` | World rectangles and camera (`mod`), level of `detail`, `arrange`, `snap` |
 | `src/settings.rs` | Preferences |
 | `src/settings/shortcuts.rs` | Actions with their context and default shortcut, reserved defaults, conflicts |
@@ -20,6 +21,7 @@
 | `src/app/{sessions,camera,edit,clipboard,restore}.rs` | Starting and ending sessions; camera movement; layout edits; copy and paste; damaged files and reopening |
 | `src/app/{keyboard,status,widgets}.rs` | Keyboard owner; session states shown to the user; painting helpers |
 | `src/app/inspector.rs` | Panel about the selected session. `SLOTS` takes the sections of other features |
+| `src/app/composer/` | Starting several sessions: follows the queue (`mod`), its line and list (`panel`) |
 | `src/app/controls/` | Buttons, fields, choices, menus, lists and parts of forms with all their states, and the ring of the keyboard |
 | `src/app/canvas/` | Order of drawing (`mod`), terminal frames (`card/`), pointer input (`input/`), group frames (`frames`) |
 | `src/app/chrome/` | Floating bars, one file each: `identity`, `attention`, `toolbar`, `minimap`, `monitor`, `marks`, `menus`, `notices`, `empty` |
@@ -41,6 +43,12 @@ the keyboard (`Owner`) decides which shortcuts may act; the rule is in `docs/orb
 A feature adds an action with one line in `actions!` (`src/settings/shortcuts.rs`) and one arm in `App::run`. It adds
 preferences with a struct in its own module, one line in `settings::Blocks`, and one line in `BLOCKS`
 (`src/app/dialogs/settings.rs`) for the function that shows them; `src/app/chrome/monitor.rs` is an example.
+
+Launch: everything that starts several sessions calls `App::start_several`. A session gives its place to the next one
+when Claude reports that it is ready, when a shell has its process, or when the patience of `Limits` is over.
+A Claude session that reports no state keeps its place until then. While the window is minimized eframe calls only
+`App::logic`, which goes on with the launch.
+Cancelling only concerns sessions without a process. On exit Orbit waits for programs that are being created.
 
 Attention: hook, `orbit-hook`, named pipe, `Tracker` (state machine), then the queue, borders, minimap
 and optional toasts. This runs on pipe threads, so it works while minimized. Terminal text is never

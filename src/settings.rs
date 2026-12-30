@@ -54,6 +54,7 @@ pub struct Blocks {
     pub load: crate::app::chrome::monitor::LoadBar,
     pub readable: crate::geometry::Readable,
     pub inspector: crate::app::inspector::Preferences,
+    pub launch: crate::launch::Limits,
 }
 
 impl Saved for Settings {

@@ -4,6 +4,7 @@ mod camera;
 mod canvas;
 pub(crate) mod chrome;
 mod clipboard;
+mod composer;
 #[doc(hidden)]
 pub mod controls;
 mod dialogs;
@@ -80,6 +81,8 @@ pub enum Start {
 
 enum Msg {
     Launched(String, u64, Result<Box<Terminal>, String>),
+    /// Whether a session of the launch queue has what it needs to start.
+    Checked(crate::launch::Turn, Result<(), String>),
     /// Result of the search with this number; only the latest one counts.
     Cli(u64, Option<Cli>),
     Folder(Option<PathBuf>),
@@ -115,6 +118,26 @@ impl Live {
     fn running(&self) -> bool {
         self.term.as_ref().is_some_and(|t| t.pty().is_running())
     }
+
+    /// Its program is being created.
+    fn coming(&self) -> bool {
+        self.term.is_none() && self.failure.is_none()
+    }
+
+    /// A session that did not even get to its start.
+    fn failed(run: u64, why: String) -> Self {
+        Self {
+            run,
+            term: None,
+            failure: Some(why),
+            mesh: MeshCache::default(),
+            detail: None,
+            epoch: 0,
+            pulse: None,
+            wheel: 0.0,
+            last_resize: Instant::now(),
+        }
+    }
 }
 
 pub struct App {
@@ -144,6 +167,7 @@ pub struct App {
     cli: CliState,
     searches: u64,
     waiting_for_cli: Vec<(String, Start)>,
+    launch: composer::Launch,
     tx: Sender<Msg>,
     rx: Receiver<Msg>,
 
@@ -248,6 +272,7 @@ impl App {
             cli: CliState::Searching,
             searches: 0,
             waiting_for_cli: Vec::new(),
+            launch: composer::Launch::default(),
             tx,
             rx,
             view: geo::Rect::new(0.0, 0.0, 1280.0, 800.0),
@@ -460,8 +485,14 @@ impl App {
             match m {
                 Msg::Launched(id, run, result) => {
                     let wanted = self.doc.locate(&id).map(|(_, s)| self.grid_for(&s.rect));
-                    // Dropping an unwanted terminal closes its process.
-                    let Some(l) = self.live.get_mut(&id).filter(|l| l.run == run) else { continue };
+                    let Some(l) = self.live.get_mut(&id).filter(|l| l.run == run) else {
+                        // Closed while it was opening. Quitting waits for its program too.
+                        if let Ok(t) = result {
+                            t.pty().close(CLOSE_GRACE);
+                            self.closing.push(t);
+                        }
+                        continue;
+                    };
                     match result {
                         Ok(t) => {
                             if let Some(g) = wanted {
@@ -472,6 +503,7 @@ impl App {
                         Err(e) => l.failure = Some(e),
                     }
                 }
+                Msg::Checked(turn, result) => self.launch_checked(&turn, result),
                 Msg::Cli(search, _) if search != self.searches => {}
                 Msg::Cli(_, found) => {
                     self.cli = found.map_or(CliState::Missing, CliState::Found);
@@ -489,6 +521,14 @@ impl App {
                 other => self.dialog_message(other),
             }
         }
+    }
+
+    /// What goes on whether the window is drawn or not.
+    fn advance(&mut self, focused: bool) {
+        self.receive();
+        self.track_sessions(focused);
+        self.step_launch();
+        self.closing.retain(|t| t.pty().is_running());
     }
 
     fn measure_font(&mut self) {
@@ -510,14 +550,23 @@ impl eframe::App for App {
         self.routed = input.events.len();
     }
 
+    /// The only call that eframe makes while the window is minimized or covered.
+    fn logic(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+        // The first frame measures the letters, and the size of a terminal depends on them.
+        if self.frames == 0 || ctx.input(|i| i.viewport().visible()) != Some(false) {
+            return;
+        }
+        self.advance(false);
+        for t in self.live.values().filter_map(|l| l.term.as_ref()) {
+            t.set_cadence(NEVER);
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         let started = Instant::now();
         let ctx = ui.ctx().clone();
         self.routed = 0;
-        let (focused, minimized, closing) = ctx.input(|i| {
-            let v = i.viewport();
-            (i.focused, v.minimized == Some(true), v.close_requested())
-        });
+        let (focused, closing) = ctx.input(|i| (i.focused, i.viewport().close_requested()));
         self.measure_font();
         if self.frames == 0 || (focused && !self.focused) {
             self.animated = (self.animations)();
@@ -526,9 +575,7 @@ impl eframe::App for App {
         if self.frames == 0 {
             self.reopen_sessions();
         }
-        self.receive();
-        self.track_sessions(focused);
-        self.closing.retain(|t| t.pty().is_running());
+        self.advance(focused);
         self.collect_clipboard(focused);
         for a in std::mem::take(&mut self.actions) {
             self.run(a);
@@ -538,14 +585,6 @@ impl eframe::App for App {
         if closing && !self.allow_close && self.running_count() > 0 {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             self.dialog = Some(Dialog::Quit);
-        }
-        if minimized {
-            for l in self.live.values() {
-                if let Some(t) = &l.term {
-                    t.set_cadence(NEVER);
-                }
-            }
-            return;
         }
         let style = (ctx.pixels_per_point(), self.reduced_motion());
         if self.style != Some(style) {
@@ -585,20 +624,23 @@ impl eframe::App for App {
 
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
         self.save_document();
+        self.end_launch();
         // Closing the channel ends the saver after its last write.
         self.saver = channel().0;
         let live: Vec<_> = self.live.drain().filter_map(|(_, l)| l.term).collect();
         for t in &live {
             t.pty().close(Duration::from_millis(2500));
         }
-        // The grace period of terminals closed a moment ago is longer and already running.
-        let start = Instant::now();
         let wait = |terms: &[Box<Terminal>], limit: Duration| {
+            let start = Instant::now();
             while terms.iter().any(|t| t.pty().is_running()) && start.elapsed() < limit {
                 std::thread::sleep(Duration::from_millis(20));
             }
         };
         wait(&live, Duration::from_secs(3));
+        // A program that appeared meanwhile, for a terminal that was already closed.
+        self.receive();
+        // Their grace period is longer, and began when each was closed.
         wait(&self.closing, CLOSE_GRACE + Duration::from_millis(500));
         self.closing.clear();
         if let Some(t) = self.save_thread.take() {

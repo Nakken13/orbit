@@ -8,6 +8,7 @@ pub mod claude;
 pub mod geometry;
 pub mod git;
 pub mod icons;
+pub mod launch;
 pub mod model;
 pub mod objects;
 pub mod persist;
