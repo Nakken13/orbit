@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use eframe::App as _;
-use eframe::egui::{Key, Modifiers};
+use eframe::egui::{Key, Modifiers, ViewportCommand, ViewportEvent};
 use orbit::app::status::Kind as Status;
 
 use super::{CTRL, CTRL_SHIFT, Ui, fixture_runs};
@@ -39,6 +39,37 @@ fn closing_asks_and_layout_survives_a_restart() {
     assert_eq!((s.rect, s.name.as_str()), (rect, "keep"));
     assert_eq!(again.app.status(s).kind, Status::Stopped, "nothing starts by itself");
     assert_eq!(again.app.doc.current().sessions.len(), 1);
+}
+
+#[test]
+fn closing_a_minimized_window_brings_it_back_to_ask() {
+    use ViewportCommand::{CancelClose, Focus, Minimized};
+    let mut ui = Ui::new();
+    let close = |ui: &mut Ui| ui.no_frame(true, vec![ViewportEvent::Close]);
+    assert_eq!(close(&mut ui), [], "nothing runs, so nothing is lost");
+    let id = ui.add("raw", &["raw"], 100.0);
+    ui.wait(&id, "raw ready");
+    // Canceled the first time.
+    for answer in [&[Key::Enter][..], &[Key::Tab, Key::Enter]] {
+        assert_eq!(close(&mut ui), [CancelClose, Minimized(false), Focus]);
+        ui.settle();
+        assert_eq!(ui.texts("Quit Orbit?").len(), 1);
+        assert!(ui.rings()[0].contains(ui.texts("Cancel")[0]), "Enter would end the terminal");
+        answer.iter().for_each(|k| ui.key(*k, Modifiers::NONE));
+        assert!(!ui.app.dialog_open() && ui.app.terminal(&id).unwrap().pty().is_running());
+    }
+    assert_eq!(close(&mut ui), [], "the answer was to quit");
+}
+
+#[test]
+fn closing_while_a_frame_is_late_asks_too() {
+    let mut ui = Ui::new();
+    let id = ui.add("raw", &["raw"], 100.0);
+    ui.wait(&id, "raw ready");
+    let asked = ui.no_frame(false, vec![ViewportEvent::Close]);
+    assert_eq!(asked, [ViewportCommand::CancelClose], "the window is in view already");
+    ui.settle();
+    assert_eq!(ui.texts("Quit Orbit?").len(), 1);
 }
 
 #[test]

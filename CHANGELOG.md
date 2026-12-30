@@ -31,6 +31,7 @@ What changes for the user, newest first. Nothing has been released yet: Orbit is
 ### Fixed
 
 - Quitting while a terminal was opening left its program running.
+- Closing Orbit while it was minimized, or while it was slow to draw, ended every session without a question.
 - A settings or workspace file that could not be read was overwritten.
 - After Windows set its clock back, permission requests stayed hidden and a finished session ignored the next prompts.
 - An answered request of a subagent stayed open. A background session or a `/fork` copy could replace the conversation that Orbit follows, and `/resume` to an earlier conversation was not followed.

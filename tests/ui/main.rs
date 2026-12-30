@@ -136,20 +136,26 @@ impl Ui {
     fn draw(&mut self, mut input: egui::RawInput) {
         self.app.raw_input_hook(&self.ctx, &mut input);
         let (app, frame) = (&mut self.app, &mut self.frame);
-        let mut output = self.ctx.run_ui(input, |ui| app.ui(ui, frame));
+        let mut output = self.ctx.run_ui(input, |ui| {
+            app.logic(ui.ctx(), frame);
+            app.ui(ui, frame);
+        });
         output.textures_delta.clear();
         self.next_frame = output.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
         self.shapes = output.shapes;
     }
 
-    /// What eframe does in place of a frame while the window is minimized.
-    fn hidden(&mut self) {
+    /// What eframe does in place of a frame while the window is minimized, or when the frame is late.
+    /// Returns what Orbit asks of the window.
+    fn no_frame(&mut self, minimized: bool, events: Vec<egui::ViewportEvent>) -> Vec<egui::ViewportCommand> {
         let mut input = self.input(vec![]);
-        input.focused = false;
-        input.viewports.entry(egui::ViewportId::ROOT).or_default().minimized = Some(true);
+        input.focused = !minimized;
+        let window = input.viewports.entry(egui::ViewportId::ROOT).or_default();
+        (window.minimized, window.events) = (Some(minimized), events);
         self.app.raw_input_hook(&self.ctx, &mut input);
         let (app, frame) = (&mut self.app, &mut self.frame);
-        let _ = self.ctx.run_logic(&input, |ctx| app.logic(ctx, frame));
+        let mut output = self.ctx.run_logic(&input, |ctx| app.logic(ctx, frame));
+        output.viewport_commands.remove(&egui::ViewportId::ROOT).unwrap_or_default()
     }
 
     /// Every shape with its clip rectangle, in the order of painting.

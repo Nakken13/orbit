@@ -117,7 +117,7 @@ mod queue {
         let end = Instant::now() + Duration::from_secs(10);
         while !ui.app.launches().iter().all(|l| l.1 == State::Started) {
             assert!(Instant::now() < end, "{:?}", ui.app.launches());
-            ui.hidden();
+            ui.no_frame(true, vec![]);
             std::thread::sleep(Duration::from_millis(10));
         }
     }

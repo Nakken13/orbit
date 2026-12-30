@@ -523,6 +523,17 @@ impl App {
         }
     }
 
+    /// Keeps a window that is being closed, for the question, when programs still run. Tells whether it did.
+    fn ask_to_quit(&mut self, ctx: &Context) -> bool {
+        let closing = ctx.input(|i| i.viewport().close_requested());
+        let ask = closing && !self.allow_close && self.running_count() > 0;
+        if ask {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            self.dialog = Some(Dialog::Quit);
+        }
+        ask
+    }
+
     /// What goes on whether the window is drawn or not.
     fn advance(&mut self, focused: bool) {
         self.receive();
@@ -550,15 +561,24 @@ impl eframe::App for App {
         self.routed = input.events.len();
     }
 
-    /// The only call that eframe makes while the window is minimized or covered.
+    /// The only call that eframe makes while the window is minimized or covered, or when a frame is late.
+    /// It also comes before every `ui`.
     fn logic(&mut self, ctx: &Context, _: &mut eframe::Frame) {
         // The first frame measures the letters, and the size of a terminal depends on them.
-        if self.frames == 0 || ctx.input(|i| i.viewport().visible()) != Some(false) {
+        if self.frames == 0 {
             return;
         }
-        self.advance(false);
-        for t in self.live.values().filter_map(|l| l.term.as_ref()) {
-            t.set_cadence(NEVER);
+        let hidden = ctx.input(|i| i.viewport().visible()) == Some(false);
+        if hidden {
+            self.advance(false);
+            for t in self.live.values().filter_map(|l| l.term.as_ref()) {
+                t.set_cadence(NEVER);
+            }
+        }
+        if self.ask_to_quit(ctx) && hidden {
+            // The question is in the window.
+            ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(ViewportCommand::Focus);
         }
     }
 
@@ -566,7 +586,7 @@ impl eframe::App for App {
         let started = Instant::now();
         let ctx = ui.ctx().clone();
         self.routed = 0;
-        let (focused, closing) = ctx.input(|i| (i.focused, i.viewport().close_requested()));
+        let focused = ctx.input(|i| i.focused);
         self.measure_font();
         if self.frames == 0 || (focused && !self.focused) {
             self.animated = (self.animations)();
@@ -582,10 +602,7 @@ impl eframe::App for App {
         }
         // An action may have changed the settings, and nothing can be drawn before.
         self.measure_font();
-        if closing && !self.allow_close && self.running_count() > 0 {
-            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
-            self.dialog = Some(Dialog::Quit);
-        }
+        self.ask_to_quit(&ctx);
         let style = (ctx.pixels_per_point(), self.reduced_motion());
         if self.style != Some(style) {
             theme::restyle(&ctx, style.0, style.1);
