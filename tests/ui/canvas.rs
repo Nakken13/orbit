@@ -122,3 +122,297 @@ fn wheel_scrolls_the_active_terminal_and_pans_elsewhere() {
     assert_eq!(offset(&ui), 12);
     assert!(ui.app.doc.current().camera.origin.y > camera.origin.y);
 }
+
+/// Views, fitting and flights. `canvas::camera` selects these tests.
+mod camera {
+    use eframe::egui::{Event, MouseWheelSource, MouseWheelUnit, TouchPhase};
+    use orbit::geometry::MAX_ZOOM;
+    use orbit::model::Workspace;
+
+    use super::*;
+    use crate::CTRL_SHIFT;
+
+    /// Clear of the bars, and of the invitation that an empty workspace shows in its middle.
+    const FREE: Pos2 = pos2(800.0, 800.0);
+
+    fn now(ui: &Ui) -> Camera {
+        ui.app.doc.current().camera
+    }
+
+    fn go(ui: &mut Ui, action: Action) -> Camera {
+        ui.app.trigger(action);
+        ui.frame(vec![]);
+        now(ui)
+    }
+
+    fn sees(ui: &Ui, r: Rect) -> bool {
+        let s = now(ui).rect_to_screen(r);
+        s.x >= 0.0 && s.y >= 0.0 && s.right() <= 1600.0 && s.bottom() <= 1000.0
+    }
+
+    fn press(button: PointerButton, pressed: bool) -> Vec<Event> {
+        let modifiers = Modifiers::NONE;
+        vec![Event::PointerMoved(FREE), Event::PointerButton { pos: FREE, button, pressed, modifiers }]
+    }
+
+    fn notch(lines: f32, modifiers: Modifiers) -> Vec<Event> {
+        let (unit, delta, phase) = (MouseWheelUnit::Line, vec2(0.0, lines), TouchPhase::Move);
+        let source = MouseWheelSource::Wheel;
+        vec![Event::PointerMoved(FREE), Event::MouseWheel { unit, delta, modifiers, phase, source }]
+    }
+
+    /// A camera that has just left for a distant terminal, and where it goes.
+    fn flying() -> (Ui, Camera) {
+        let mut ui = Ui::new();
+        ui.add("far", &["idle"], 20_000.0);
+        let start = now(&ui);
+        let to = go(&mut ui, Action::FitAll);
+        assert_eq!(go(&mut ui, Action::Back), start);
+        ui.app.settings.reduced_motion = false;
+        ui.frame(vec![]);
+        ui.app.fit_all();
+        assert_eq!(now(&ui), start, "it has only just left");
+        (ui, to)
+    }
+
+    fn rest(ui: &mut Ui) -> Camera {
+        std::thread::sleep(Duration::from_millis(350));
+        ui.frame(vec![]);
+        now(ui)
+    }
+
+    #[test]
+    fn back_then_forward_returns_to_the_same_view() {
+        let mut ui = Ui::new();
+        let a = ui.add("a", &["idle"], 100.0);
+        let b = ui.add("b", &["idle"], 5000.0);
+        ui.app.focus_session(&a);
+        ui.frame(vec![]);
+        let first = now(&ui);
+        ui.app.focus_session(&b);
+        ui.frame(vec![]);
+        let second = now(&ui);
+        assert_ne!(first, second);
+        ui.key(Key::B, CTRL_SHIFT);
+        assert_eq!(now(&ui), first);
+        ui.key(Key::Y, CTRL_SHIFT);
+        assert_eq!(now(&ui), second);
+    }
+
+    #[test]
+    fn a_pan_by_hand_is_one_step_and_a_small_one_is_none() {
+        let mut ui = Ui::new();
+        let start = now(&ui);
+        ui.drag(pos2(1200.0, 800.0), pos2(200.0, 800.0), PointerButton::Middle);
+        let there = now(&ui);
+        assert!((there.origin.x - start.origin.x - 1000.0).abs() < 0.01);
+        assert_eq!(go(&mut ui, Action::Back), start);
+        assert_eq!(go(&mut ui, Action::Back), start, "one step, not one per frame");
+        assert_eq!(go(&mut ui, Action::Forward), there);
+        ui.drag(FREE, FREE - vec2(100.0, 0.0), PointerButton::Middle);
+        assert_ne!(now(&ui), there);
+        assert_eq!(go(&mut ui, Action::Back), start, "the small move is not a step");
+    }
+
+    #[test]
+    fn each_workspace_has_its_own_views() {
+        let mut ui = Ui::new();
+        ui.add("far", &["idle"], 20_000.0);
+        let start = now(&ui);
+        let fitted = go(&mut ui, Action::FitAll);
+        let first = ui.app.view_token();
+        ui.app.doc.workspaces.push(Workspace::new("Other"));
+        ui.app.doc.active = 1;
+        let second = ui.app.view_token();
+        assert_eq!(go(&mut ui, Action::Back), Camera::default(), "nothing to return to here");
+        ui.app.return_to(&first);
+        ui.frame(vec![]);
+        assert_eq!((ui.app.doc.active, now(&ui)), (0, fitted));
+        assert_eq!(go(&mut ui, Action::Back), start);
+        ui.app.return_to(&first);
+        assert_eq!(now(&ui), fitted, "also within a workspace");
+        ui.app.doc.workspaces.remove(1);
+        ui.app.return_to(&second);
+        ui.frame(vec![]);
+        assert_eq!((ui.app.doc.active, now(&ui)), (0, fitted), "that workspace is gone");
+    }
+
+    #[test]
+    fn fit_selection_shows_one_terminal_several_or_a_wide_group() {
+        let mut ui = Ui::new();
+        let a = ui.add("a", &["idle"], 100.0);
+        let b = ui.add("b", &["idle"], 20_000.0);
+        let (ra, rb) = (ui.rect(&a), ui.rect(&b));
+        ui.app.select(vec![b.clone()]);
+        ui.key(Key::L, CTRL_SHIFT);
+        assert!(sees(&ui, rb) && !sees(&ui, ra) && now(&ui).zoom == 1.0);
+        ui.app.select(vec![a, b]);
+        go(&mut ui, Action::FitSelection);
+        assert!(sees(&ui, ra) && sees(&ui, rb));
+
+        go(&mut ui, Action::Group);
+        let group = ui.app.doc.current().groups[0].rect;
+        ui.app.doc.current_mut().camera = Camera::default();
+        go(&mut ui, Action::FitSelection);
+        assert!(sees(&ui, group), "the selected group");
+        let title = now(&ui).rect_to_screen(group);
+        ui.app.doc.current_mut().camera.zoom *= 0.8;
+        ui.frame(vec![]);
+        let title = pos2(title.x as f32 + 60.0, (title.y * 0.8) as f32 - 8.0);
+        ui.menu_at(title);
+        ui.click_text("Fit group");
+        assert!(sees(&ui, group) && now(&ui).zoom > 0.07);
+    }
+
+    #[test]
+    fn fitting_nothing_leaves_the_view_and_says_why() {
+        let mut ui = Ui::new();
+        let start = now(&ui);
+        assert_eq!(go(&mut ui, Action::FitAll), start);
+        assert!(ui.app.notices().is_empty());
+        assert_eq!(go(&mut ui, Action::FitSelection), start);
+        assert_eq!(ui.app.notices(), ["Select a terminal or a group first"]);
+    }
+
+    #[test]
+    fn a_flight_arrives_and_then_asks_for_no_more_frames() {
+        let (mut ui, to) = flying();
+        ui.frame(vec![]);
+        assert!(ui.app.camera_flying() && ui.next_frame.is_zero());
+        assert_eq!(rest(&mut ui), to, "after 350 ms");
+        std::thread::sleep(Duration::from_millis(100));
+        // The interface itself asks for a few frames after a change.
+        ui.settle();
+        assert!(!ui.app.camera_flying() && !ui.next_frame.is_zero(), "{:?}", ui.next_frame);
+    }
+
+    #[test]
+    fn reduced_motion_jumps_without_a_flight() {
+        let (mut ui, to) = flying();
+        ui.app.settings.reduced_motion = true;
+        ui.app.doc.current_mut().camera = Camera::default();
+        ui.frame(vec![]);
+        assert_eq!(now(&ui), to, "a flight under way ends");
+        go(&mut ui, Action::Back);
+        ui.app.fit_all();
+        assert_eq!(now(&ui), to, "before any frame");
+    }
+
+    #[test]
+    fn a_press_or_the_wheel_stops_a_flight_where_it_is() {
+        for events in [
+            press(PointerButton::Middle, true),
+            press(PointerButton::Primary, true),
+            press(PointerButton::Secondary, true),
+            notch(-1.0, Modifiers::NONE),
+        ] {
+            let (mut ui, to) = flying();
+            ui.frame(events.clone());
+            let stopped = now(&ui);
+            assert_ne!(stopped, to);
+            assert_eq!(rest(&mut ui), stopped, "{events:?}");
+        }
+    }
+
+    #[test]
+    fn dragging_and_the_minimap_stop_a_flight() {
+        let (mut ui, to) = flying();
+        ui.app.trigger(Action::Back);
+        ui.frame(press(PointerButton::Middle, true));
+        rest(&mut ui);
+        ui.app.fit_all();
+        ui.frame(vec![]);
+        ui.frame(vec![Event::PointerMoved(FREE + vec2(10.0, 0.0))]);
+        let stopped = now(&ui);
+        assert_ne!(stopped, to);
+        assert_eq!(rest(&mut ui), stopped, "a flight that began during a drag");
+
+        let (mut ui, to) = flying();
+        let map = pos2(1410.0, 835.0);
+        ui.frame(vec![Event::PointerMoved(map)]);
+        ui.button(map, PointerButton::Primary, true);
+        ui.button(map, PointerButton::Primary, false);
+        let stopped = now(&ui);
+        assert_ne!(stopped, to);
+        assert_eq!(rest(&mut ui), stopped, "the minimap");
+    }
+
+    #[test]
+    fn a_stopped_flight_leaves_no_view_behind() {
+        let (mut ui, _) = flying();
+        ui.frame(notch(-1.0, Modifiers::NONE));
+        ui.app.settings.reduced_motion = true;
+        ui.frame(notch(-30.0, Modifiers::NONE));
+        assert_ne!(now(&ui), Camera::default());
+        assert_eq!(go(&mut ui, Action::Back), Camera::default(), "neither its goal nor where it stopped");
+    }
+
+    #[test]
+    fn zooming_stops_a_flight_and_its_notches_add_up() {
+        let mut ui = Ui::new();
+        ui.frame(notch(2.0, CTRL));
+        ui.frame(notch(2.0, CTRL));
+        let expected = now(&ui);
+        assert!(expected.zoom > 1.5);
+        ui.app.doc.current_mut().camera = Camera::default();
+        ui.app.settings.reduced_motion = false;
+        ui.frame(notch(2.0, CTRL));
+        ui.frame(notch(2.0, CTRL));
+        assert!(now(&ui).zoom < expected.zoom, "it takes time");
+        let end = rest(&mut ui);
+        assert!((end.zoom - expected.zoom).abs() < 1e-9, "{end:?}");
+        let (x, y) = (end.origin.x - expected.origin.x, end.origin.y - expected.origin.y);
+        assert!(x.hypot(y) < 0.01, "about the pointer: {end:?}");
+
+        let (mut ui, _) = flying();
+        ui.frame(notch(1.0, CTRL));
+        let stopped = now(&ui);
+        let under = |c: Camera| c.to_world(point(FREE.x.into(), FREE.y.into()));
+        let end = rest(&mut ui);
+        let (a, b) = (under(stopped), under(end));
+        assert!((a.x - b.x).hypot(a.y - b.y) < 0.01 && end.zoom > stopped.zoom, "from where it was");
+    }
+
+    #[test]
+    fn a_workspace_left_during_a_flight_shows_where_it_went() {
+        let (mut ui, to) = flying();
+        ui.app.doc.workspaces.push(Workspace::new("Other"));
+        ui.app.doc.active = 1;
+        let other = ui.app.view_token();
+        ui.app.doc.active = 0;
+        let token = ui.app.view_token();
+        ui.frame(vec![]);
+        ui.app.return_to(&other);
+        assert_eq!((ui.app.doc.active, ui.app.doc.workspaces[0].camera), (1, to));
+        ui.app.settings.reduced_motion = true;
+        ui.app.return_to(&token);
+        assert_eq!(now(&ui), to, "a token taken during a flight holds its destination");
+    }
+
+    #[test]
+    fn duplicating_several_terminals_is_one_step() {
+        let mut ui = Ui::new();
+        let ids = [ui.add("a", &["idle"], 100.0), ui.add("b", &["idle"], 1500.0)];
+        let w = ui.app.doc.current_mut();
+        w.sessions.iter_mut().for_each(|s| s.rect.w = 1200.0);
+        w.camera.zoom = 0.3;
+        ui.frame(vec![]);
+        let start = now(&ui);
+        ui.app.select(ids.to_vec());
+        assert_ne!(go(&mut ui, Action::Duplicate), start, "the copies are too small to read from there");
+        assert_eq!(ui.app.doc.current().sessions.len(), 4);
+        assert_eq!(go(&mut ui, Action::Back), start, "the view of the first copy was never shown");
+    }
+
+    #[test]
+    fn a_notch_beyond_the_zoom_limit_does_nothing() {
+        let mut ui = Ui::new();
+        ui.app.settings.reduced_motion = false;
+        ui.app.doc.current_mut().camera.zoom = MAX_ZOOM;
+        rest(&mut ui);
+        ui.frame(notch(1.0, CTRL));
+        assert!(!ui.app.camera_flying());
+        ui.frame(notch(-1.0, CTRL));
+        assert!(ui.app.camera_flying());
+    }
+}

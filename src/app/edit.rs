@@ -97,6 +97,7 @@ impl App {
     }
 
     pub(super) fn duplicate(&mut self, ids: &[String]) {
+        let mut last = None;
         for id in ids {
             let Some(s) = self.doc.current().session(id) else { continue };
             let mut copy = s.duplicate();
@@ -104,11 +105,20 @@ impl App {
             copy.name = self.doc.current().unique_name(if base.is_empty() { "Terminal" } else { &base });
             let taken: Vec<_> = self.doc.current().sessions.iter().map(|s| s.rect).collect();
             copy.rect = free_slot((s.rect.w, s.rect.h), s.rect.center(), &taken);
-            let group = copy.group.clone();
-            self.add_session(copy, Start::Fresh);
+            let (id, group) = (copy.id.clone(), copy.group.clone());
+            self.doc.current_mut().sessions.push(copy);
+            self.start(&id, Start::Fresh);
             if let Some(g) = group {
                 self.doc.current_mut().fit_group(&g);
             }
+            last = Some(id);
+        }
+        // Once: the history would keep the view of every copy.
+        if let Some(id) = last {
+            self.select_only(&id);
+            self.give_keyboard(&id);
+            self.reveal(&id);
+            self.touch();
         }
     }
 

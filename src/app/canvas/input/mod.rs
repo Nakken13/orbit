@@ -121,6 +121,7 @@ impl App {
         for e in events {
             match e {
                 Event::PointerButton { pos, button, pressed: true, modifiers } if over => {
+                    self.stop_flight();
                     self.press(ui, pos, button, modifiers, space);
                 }
                 Event::PointerButton { pos, button, pressed: false, modifiers } => {
@@ -154,8 +155,7 @@ impl App {
         if button == PointerButton::Middle
             || (button == PointerButton::Primary && space && !keyboard_in_terminal)
         {
-            self.flight = None;
-            self.zoom_goal = None;
+            self.moves_by_hand(false);
             self.canvas.gesture = Gesture::Pan;
             return;
         }
@@ -192,7 +192,7 @@ impl App {
                 self.selection.clear();
                 self.selected_group = Some(id.clone());
                 if clicks == 2 {
-                    self.focus_group(&id);
+                    self.fit_group(&id);
                     return;
                 }
                 let w = self.doc.current();
@@ -235,6 +235,9 @@ impl App {
 
     fn drag(&mut self, ui: &Ui, p: Pos2, m: Modifiers) {
         let delta = ui.input(|i| i.pointer.delta());
+        if delta != Vec2::ZERO && !matches!(self.canvas.gesture, Gesture::None) {
+            self.stop_flight();
+        }
         let camera = self.doc.current().camera;
         let at = camera.to_world(world(p));
         let gesture = std::mem::take(&mut self.canvas.gesture);
@@ -242,6 +245,7 @@ impl App {
             Gesture::None => Gesture::None,
             Gesture::Pan => {
                 if delta != Vec2::ZERO {
+                    self.moves_by_hand(true);
                     self.doc.current_mut().camera.pan(delta.x.into(), delta.y.into());
                     self.touch();
                 }
@@ -371,6 +375,7 @@ impl App {
             self.zoom_toward(p, f64::from((notches.y * speed).clamp(-1.5, 1.5)).exp());
             return;
         }
+        self.stop_flight();
         if let Hit::Body(id) = self.hit(p)
             && self.active.as_ref() == Some(&id)
             && self.detail_of(&id) == Detail::Interactive
@@ -380,8 +385,7 @@ impl App {
             return;
         }
         let d = if m.shift && notches.x == 0.0 { vec2(notches.y, 0.0) } else { notches } * 60.0;
-        self.flight = None;
-        self.zoom_goal = None;
+        self.moves_by_hand(false);
         self.doc.current_mut().camera.pan(d.x.into(), d.y.into());
         self.touch();
         self.ctx.request_repaint();
