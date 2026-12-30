@@ -57,6 +57,11 @@ fn replace(path: &Path, fill: impl FnOnce(&Path) -> io::Result<()>) -> io::Resul
     result
 }
 
+/// The file that a copy was meant for, when a crash left one while [`write_atomic`] ran.
+pub(crate) fn leftover_of(name: &str) -> Option<&str> {
+    Some(name.strip_suffix(".tmp")?.rsplit_once('.')?.0)
+}
+
 /// Marks the moments between two changes on disk, where tests stop the program.
 fn checkpoint() {
     #[cfg(test)]
@@ -138,18 +143,24 @@ fn decode<T: Saved>(bytes: &[u8]) -> Content<T> {
     }
 }
 
-/// Waits up to 0.6 s for a program that holds the file, such as an antivirus or a backup tool.
 fn read(path: &Path) -> io::Result<Vec<u8>> {
+    patiently(|| std::fs::read(path))
+}
+
+/// Waits up to 0.6 s for a program that holds a file, such as an antivirus or a backup tool.
+pub(crate) fn patiently<T>(mut f: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    // Windows gives the first one when a file that is held would be replaced.
+    const ACCESS_DENIED: i32 = 5;
     const SHARING_VIOLATION: i32 = 32;
     for wait in [10, 20, 40, 80, 160, 320] {
-        match std::fs::read(path) {
-            Err(e) if e.raw_os_error() == Some(SHARING_VIOLATION) => {
+        match f() {
+            Err(e) if matches!(e.raw_os_error(), Some(ACCESS_DENIED | SHARING_VIOLATION)) => {
                 std::thread::sleep(Duration::from_millis(wait));
             }
             done => return done,
         }
     }
-    std::fs::read(path)
+    f()
 }
 
 /// Number of earlier saves kept beside each file.
@@ -335,6 +346,27 @@ mod tests {
             }
         }
         unreachable!()
+    }
+
+    #[test]
+    fn a_copy_left_by_a_crash_is_recognised() {
+        let left = Cell::new(0);
+        stopped_everywhere(
+            |_| {},
+            |dir| write_atomic(&dir.join("2027-01.jsonl"), b"{}").unwrap(),
+            |dir, n| {
+                std::fs::create_dir_all(dir).unwrap();
+                for file in std::fs::read_dir(dir).unwrap() {
+                    let name = file.unwrap().file_name().into_string().unwrap();
+                    if name != "2027-01.jsonl" {
+                        assert_eq!(leftover_of(&name), Some("2027-01.jsonl"), "stop {n}: {name}");
+                        left.set(left.get() + 1);
+                    }
+                }
+            },
+        );
+        assert!(left.get() > 0);
+        assert_eq!(leftover_of("2027-01.jsonl"), None);
     }
 
     #[derive(Debug, PartialEq, Serialize, Deserialize)]

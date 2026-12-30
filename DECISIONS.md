@@ -14,3 +14,6 @@
 10. **Permission is pink, and buttons that end something have a red of their own**. The two reds of
    Permission and Error had a contrast of 1.08. Error, Permission and Rate limited also have a shape
    in the minimap, drawn inside the block: a clip would cost one draw call each.
+11. **`memchr` to search the history** (MIT or Unlicense). Finding the lines of a full history byte by byte
+   took 36-41 ms; with `memchr`, 12 ms, on the same busy machine. Nothing is added to the build:
+   `serde_json` and `vte` already use it. The standard library has no backward search in bytes.

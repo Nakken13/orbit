@@ -36,6 +36,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 unicode-width = "0.2"
 memmap2 = "0.9"
+memchr = "2.8"
 windows = { version = "0.62", features = [
   "Data_Xml_Dom",
   "UI_Notifications",
