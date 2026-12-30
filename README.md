@@ -63,9 +63,10 @@ without `orbit-hook.exe`, Claude sessions run but report no state.
 Orbit starts `claude` with `--settings <file in Orbit's data folder>`. That file adds lifecycle hooks
 for this session only. They merge with your own hooks; your Claude settings files are not touched.
 
-Each hook runs `orbit-hook.exe`, which sends the event name, identifiers and tool name to Orbit over
-a named pipe restricted to your Windows account, with a per-terminal token. Prompts, tool input and
-output stay in the hook process. The bridge never answers a permission, prints nothing, and gives up
+Each hook runs `orbit-hook.exe`, which tells Orbit what happened: the event, identifiers, and the names
+of the tool, the model and its effort level ([full list](SECURITY.md#boundaries)). This goes over
+a named pipe restricted to your Windows account, with a per-terminal token. Prompts, tool input, output
+and paths stay in the hook process. The bridge never answers a permission, prints nothing, and gives up
 after 0.7 s if Orbit is unavailable. States it deduces rather than receives are marked "inferred".
 
 Versions older than 2.1.200 run as plain terminals, without states.
