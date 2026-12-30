@@ -4,9 +4,10 @@ use std::path::PathBuf;
 
 use eframe::egui::Context;
 
-use super::dialogs::{Outcome, actions, modal, title};
+use super::controls::{Button, actions};
+use super::dialogs::{Outcome, modal, title};
 use super::status::{count, elapsed};
-use super::widgets::{hint, primary, secondary};
+use super::widgets::hint;
 use super::{App, Change, Save, Start};
 use crate::model::Document;
 use crate::persist::{self, Loaded, Saved};
@@ -99,7 +100,8 @@ impl App {
         }
     }
 
-    /// Nothing is saved over the damaged file before an answer, so Escape does not close this.
+    /// Nothing is saved over the damaged file before an answer, so Escape does not close this
+    /// and Enter has no default: the question comes by itself, maybe while the user types.
     pub(super) fn restore_dialog(&mut self, ctx: &Context) -> Outcome {
         let Some(offer) = self.offers.first() else { return Outcome::Close };
         let age = offer.saved.elapsed().unwrap_or_default().as_millis() as u64;
@@ -125,10 +127,10 @@ impl App {
             hint(ui, "The damaged file is kept. Starting empty keeps the copy too.");
             let mut answer = None;
             actions(ui, |ui| {
-                if primary(ui, true, "Restore").clicked() {
+                if Button::main("Restore").show(ui).clicked() {
                     answer = Some(true);
                 }
-                if secondary(ui, without).clicked() {
+                if Button::new(without).show(ui).clicked() {
                     answer = Some(false);
                 }
             });
@@ -136,8 +138,6 @@ impl App {
         });
         let Some(restore) = answer else { return Outcome::Keep };
         self.answer_offer(restore);
-        // The next question must not start on the button that answered this one.
-        ctx.memory_mut(|m| m.stop_text_input());
         Outcome::Close
     }
 }

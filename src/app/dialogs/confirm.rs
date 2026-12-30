@@ -2,9 +2,10 @@
 
 use eframe::egui::{Context, RichText, Sense, Ui, Vec2, ViewportCommand};
 
-use super::{Outcome, actions, modal, title};
+use super::{Outcome, modal, title};
+use crate::app::controls::{Button, actions, safe};
 use crate::app::status::count;
-use crate::app::widgets::{danger, hint, secondary};
+use crate::app::widgets::hint;
 use crate::app::{App, Live};
 use crate::icons;
 use crate::theme::{self, icon};
@@ -17,15 +18,10 @@ impl App {
             body(ui);
             let mut r = None;
             actions(ui, |ui| {
-                if danger(ui, action).clicked() {
+                if Button::danger(action).show(ui).clicked() {
                     r = Some(true);
                 }
-                let cancel = secondary(ui, "Cancel");
-                // Enter must never confirm by accident.
-                if ui.memory(|m| m.focused().is_none()) {
-                    cancel.request_focus();
-                }
-                if cancel.clicked() {
+                if safe(ui, "Cancel") {
                     r = Some(false);
                 }
             });

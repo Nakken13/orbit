@@ -1,11 +1,12 @@
 //! Workspace selector.
 
-use eframe::egui::{Align2, Context, Popup, Ui, vec2};
+use eframe::egui::{Align2, Context, Ui, vec2};
 
 use super::floating;
 use crate::app::App;
+use crate::app::controls::{Entry, icon_label_button, menu, submenu};
 use crate::app::dialogs::{Dialog, Naming};
-use crate::app::widgets::{icon_label_button, panel};
+use crate::app::widgets::panel;
 use crate::icons::Icon;
 use crate::theme::{self, bar, space};
 
@@ -17,7 +18,7 @@ impl App {
                     ui.spacing_mut().item_spacing.x = space::XS;
                     let name = self.doc.current().name.clone();
                     let r = icon_label_button(ui, Icon::Orbit, theme::TEXT, &name, "Switch workspace");
-                    Popup::menu(&r).show(|ui| self.workspace_menu(ui));
+                    menu(&r, |ui| self.workspace_menu(ui));
                 });
             });
         });
@@ -33,32 +34,32 @@ impl App {
             if alerts > 0 {
                 label.push_str(&format!("   {alerts} waiting"));
             }
-            if ui.selectable_label(i == self.doc.active, label).clicked() {
+            if Entry::new(&label).chosen(i == self.doc.active).show(ui).clicked() {
                 self.switch_workspace(i);
             }
         }
         ui.separator();
-        if ui.button("New workspace").clicked() {
+        if Entry::new("New workspace").show(ui).clicked() {
             self.dialog = Some(Dialog::name("New workspace", "", Naming::NewWorkspace));
         }
         let (id, name) = (self.doc.current().id.clone(), self.doc.current().name.clone());
-        if ui.button("Rename workspace").clicked() {
+        if Entry::new("Rename workspace").show(ui).clicked() {
             self.dialog = Some(Dialog::name("Rename workspace", &name, Naming::Workspace(id)));
         }
-        if ui.button("Save as template").clicked() {
+        if Entry::new("Save as template").show(ui).clicked() {
             self.dialog = Some(Dialog::name("Save as template", &name, Naming::Template));
         }
         if !self.doc.templates.is_empty() {
-            ui.menu_button("New from template", |ui| {
+            submenu(ui, "New from template", |ui| {
                 for i in 0..self.doc.templates.len() {
-                    if ui.button(self.doc.templates[i].name.clone()).clicked() {
+                    if Entry::new(&self.doc.templates[i].name).show(ui).clicked() {
                         self.open_template(i);
                     }
                 }
             });
-            ui.menu_button("Delete template", |ui| {
+            submenu(ui, "Delete template", |ui| {
                 for i in 0..self.doc.templates.len() {
-                    if ui.button(self.doc.templates[i].name.clone()).clicked() {
+                    if Entry::new(&self.doc.templates[i].name).show(ui).clicked() {
                         self.doc.templates.remove(i);
                         self.touch();
                         break;
@@ -66,7 +67,7 @@ impl App {
                 }
             });
         }
-        if self.doc.workspaces.len() > 1 && ui.button("Delete workspace").clicked() {
+        if self.doc.workspaces.len() > 1 && Entry::new("Delete workspace").show(ui).clicked() {
             self.dialog = Some(Dialog::DeleteWorkspace);
         }
     }

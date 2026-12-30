@@ -2,15 +2,19 @@
 
 use std::path::{Path, PathBuf};
 
-use eframe::egui::{self, Align, Context, Key, Layout, RichText, ScrollArea, TextEdit, Ui};
+use eframe::egui::{Align, Context, Event, Key, Layout, Modifiers, Rangef, RichText, Ui, vec2};
 
-use super::{Dialog, FIELD_MARGIN, LABEL, Outcome, actions, autofocus, field, input, modal, title};
-use crate::app::widgets::{hint, icon_button, note, primary, secondary};
+use super::{Dialog, Outcome, modal, title};
+use crate::app::controls::{
+    Button, Entry, Field, LABEL, actions, answer, autofocus, context_menu, dropdown, field, icon_button,
+    menu, scroll, segmented,
+};
+use crate::app::widgets::{hint, note};
 use crate::app::{App, CliState, Live, Msg, Start};
 use crate::geometry as geo;
 use crate::icons::Icon;
 use crate::model::{Kind, Session};
-use crate::theme::{self, space};
+use crate::theme::{self, icon, space};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Choice {
@@ -39,10 +43,10 @@ pub struct New {
     begin: Begin,
     env: String,
     more: bool,
-    /// A multi-line field has the keyboard, so Enter adds a line instead of confirming.
-    multiline: bool,
     pub(super) missing: Vec<PathBuf>,
     error: Option<String>,
+    /// It came by itself, and the user has not done anything in it yet.
+    pub(super) unasked: bool,
 }
 
 const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
@@ -94,9 +98,9 @@ impl App {
             begin: Begin::New,
             env: String::new(),
             more: false,
-            multiline: false,
             missing: Vec::new(),
             error: None,
+            unasked: false,
         })));
         self.check_favorites();
     }
@@ -121,8 +125,8 @@ impl App {
         let on = self.settings.is_favorite(&dir);
         let (icon, tip) =
             if on { (Icon::StarFilled, "Remove from favorites") } else { (Icon::Star, "Add to favorites") };
-        let clicked = ui.add_enabled_ui(dir.is_absolute(), |ui| icon_button(ui, icon, tip).clicked()).inner;
-        if !clicked {
+        let blocked = (!dir.is_absolute()).then_some("Enter a whole path, such as C:\\projects");
+        if !Button::icon(icon, tip).blocked(blocked).show(ui).clicked() {
             return;
         }
         if on || dir.is_dir() {
@@ -145,10 +149,8 @@ impl App {
                 ui.set_min_size(LABEL);
                 ui.label(RichText::new("Favorites").color(theme::SECONDARY));
             });
-            // The row is one line high, so the area must claim the height of three by itself.
-            let area =
-                ScrollArea::vertical().id_salt("favorites").max_height(100.0).min_scrolled_height(100.0);
-            area.show(ui, |ui| {
+            // Three lines of buttons.
+            scroll(ui, "favorites", Rangef::new(0.0, 100.0), |ui| {
                 ui.horizontal_wrapped(|ui| {
                     for d in &self.settings.favorites {
                         let missing = n.missing.contains(d);
@@ -156,22 +158,19 @@ impl App {
                         if label.chars().count() > 36 {
                             label = label.chars().take(35).chain(['…']).collect();
                         }
-                        let color = if missing { theme::SECONDARY } else { theme::TEXT };
-                        let r = ui.add(
-                            egui::Button::new(RichText::new(label).color(color))
-                                .wrap_mode(egui::TextWrapMode::Extend),
-                        );
+                        let button = if missing { Button::quiet(&label) } else { Button::new(&label) };
+                        let note = if missing { "\nFolder not found" } else { "" };
+                        let path = format!("{}{note}", d.display());
+                        let r = button.at_least(vec2(0.0, icon::HIT)).tip(&path).show(ui);
                         if r.clicked() {
                             n.folder = d.display().to_string();
                             n.error = missing.then(|| "This folder does not exist".into());
                         }
-                        r.context_menu(|ui| {
-                            if ui.button("Remove from favorites").clicked() {
+                        context_menu(&r, |ui| {
+                            if Entry::new("Remove from favorites").show(ui).clicked() {
                                 remove = Some(d.clone());
                             }
                         });
-                        let note = if missing { "\nFolder not found" } else { "" };
-                        r.on_hover_text(format!("{}{note}", d.display()));
                     }
                 });
             });
@@ -196,66 +195,62 @@ impl App {
     }
 
     pub(super) fn new_dialog(&mut self, ctx: &Context, n: &mut New) -> Outcome {
+        if n.unasked {
+            let noticed = |e: &Event| match e {
+                Event::Key { key, pressed, .. } => *pressed && *key != Key::Enter,
+                Event::Text(_) | Event::Paste(_) => true,
+                Event::PointerButton { pressed, .. } => *pressed,
+                _ => false,
+            };
+            n.unasked = !ctx.input(|i| i.events.iter().any(noticed));
+        }
+        if n.unasked {
+            // Pressed for the dialog that was here before. It would start a program.
+            ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
+        }
         let mut create = false;
         let (cancel, dismissed) = modal(ctx, 470.0, |ui| {
             title(ui, "New terminal");
-            n.multiline = false;
-            ui.horizontal(|ui| {
-                for (c, l) in [
-                    (Choice::Claude, "Claude Code"),
-                    (Choice::PowerShell, "PowerShell"),
-                    (Choice::Cmd, "Command Prompt"),
-                    (Choice::Custom, "Other"),
-                ] {
-                    if ui.selectable_label(n.choice == c, l).clicked() {
-                        n.choice = c;
-                    }
-                }
-            });
+            let kinds = [
+                (Choice::Claude, "Claude Code"),
+                (Choice::PowerShell, "PowerShell"),
+                (Choice::Cmd, "Command Prompt"),
+                (Choice::Custom, "Other"),
+            ];
+            segmented(ui, &mut n.choice, &kinds, None);
             ui.add_space(space::S);
             let suggested = Path::new(n.folder.trim())
                 .file_name()
                 .map_or("Terminal".into(), |f| f.to_string_lossy().into_owned());
             field(ui, "Name", |ui| {
-                autofocus(ui, &mut n.name, &suggested, 330.0);
+                autofocus(ui, Field::new(&mut n.name).hint(&suggested));
             });
             field(ui, "Folder", |ui| {
-                ui.add(input(&mut n.folder).desired_width(216.0));
+                let buttons = 3.0 * (space::S + icon::HIT);
+                Field::new(&mut n.folder).path().width(ui.available_width() - buttons).show(ui);
                 self.favorite_star(ui, n);
                 if icon_button(ui, Icon::Folder, "Browse").clicked() {
                     self.pick_folder();
                 }
                 let recent = self.recent_folders();
-                ui.add_enabled_ui(!recent.is_empty(), |ui| {
-                    let r = icon_button(ui, Icon::ChevronDown, "Recent folders");
-                    egui::Popup::menu(&r).show(|ui| {
-                        for d in recent {
-                            if ui.button(d.display().to_string()).clicked() {
-                                n.folder = d.display().to_string();
-                            }
+                let blocked = recent.is_empty().then_some("No terminal has a folder yet");
+                let r = Button::icon(Icon::ChevronDown, "Recent folders").blocked(blocked).show(ui);
+                menu(&r, |ui| {
+                    for d in recent {
+                        let path = d.display().to_string();
+                        if Entry::new(&path).show(ui).clicked() {
+                            n.folder = path;
                         }
-                    });
+                    }
                 });
             });
             self.favorite_list(ui, n);
             if n.choice == Choice::Custom {
                 field(ui, "Program", |ui| {
-                    ui.add(
-                        input(&mut n.program)
-                            .hint_text("python, wsl, C:\\tools\\app.exe")
-                            .desired_width(330.0),
-                    );
+                    Field::new(&mut n.program).hint("python, wsl, C:\\tools\\app.exe").show(ui);
                 });
                 field(ui, "Arguments", |ui| {
-                    n.multiline |= ui
-                        .add(
-                            TextEdit::multiline(&mut n.args)
-                                .hint_text("One per line")
-                                .desired_rows(2)
-                                .desired_width(330.0)
-                                .margin(FIELD_MARGIN),
-                        )
-                        .has_focus();
+                    Field::new(&mut n.args).hint("One per line").lines(2).show(ui);
                 });
             }
             if n.choice == Choice::Claude {
@@ -266,8 +261,8 @@ impl App {
                     );
                 }
                 field(ui, "Conversation", |ui| {
-                    ui.selectable_value(&mut n.begin, Begin::New, "New");
-                    ui.selectable_value(&mut n.begin, Begin::Pick, "Choose existing");
+                    let ways = [(Begin::New, "New"), (Begin::Pick, "Choose existing")];
+                    segmented(ui, &mut n.begin, &ways, None);
                 });
                 if let Some(count) = self.agents_in(Path::new(n.folder.trim())) {
                     let agents = if count == 1 { "agent already uses" } else { "agents already use" };
@@ -275,50 +270,30 @@ impl App {
                     note(ui, format!("{count} running {agents} this working tree. {advice}"), theme::WAITING);
                 }
             }
-            if ui
-                .add(
-                    egui::Button::new(
-                        RichText::new(if n.more { "Fewer options" } else { "More options" })
-                            .color(theme::SECONDARY),
-                    )
-                    .frame(false),
-                )
-                .clicked()
-            {
+            if Button::quiet(if n.more { "Fewer options" } else { "More options" }).show(ui).clicked() {
                 n.more = !n.more;
             }
             if n.more {
                 if n.choice == Choice::Claude {
                     field(ui, "Model", |ui| {
-                        ui.add(input(&mut n.model).hint_text("Default").desired_width(150.0));
-                        egui::ComboBox::from_id_salt("effort")
-                            .selected_text(n.effort.unwrap_or("Default effort"))
-                            .show_ui(ui, |ui| {
-                                ui.selectable_value(&mut n.effort, None, "Default effort");
-                                for e in EFFORTS {
-                                    ui.selectable_value(&mut n.effort, Some(e), e);
+                        Field::new(&mut n.model).hint("Default").width(150.0).show(ui);
+                        let any = "Default effort";
+                        dropdown(ui, n.effort.unwrap_or(any), ui.available_width(), None, |ui| {
+                            for e in std::iter::once(None).chain(EFFORTS.map(Some)) {
+                                let entry = Entry::new(e.unwrap_or(any)).chosen(n.effort == e);
+                                if entry.show(ui).clicked() {
+                                    n.effort = e;
                                 }
-                            });
+                            }
+                        });
                     });
                 } else if n.choice != Choice::Custom {
                     field(ui, "First command", |ui| {
-                        ui.add(
-                            input(&mut n.startup)
-                                .hint_text("Runs every time this terminal starts")
-                                .desired_width(330.0),
-                        );
+                        Field::new(&mut n.startup).hint("Runs every time this terminal starts").show(ui);
                     });
                 }
                 field(ui, "Environment", |ui| {
-                    n.multiline |= ui
-                        .add(
-                            TextEdit::multiline(&mut n.env)
-                                .hint_text("NAME=value, one per line")
-                                .desired_rows(2)
-                                .desired_width(330.0)
-                                .margin(FIELD_MARGIN),
-                        )
-                        .has_focus();
+                    Field::new(&mut n.env).hint("NAME=value, one per line").lines(2).show(ui);
                 });
                 hint(ui, "Environment values are kept in memory only and never saved.");
             }
@@ -327,13 +302,12 @@ impl App {
             }
             let mut cancel = false;
             actions(ui, |ui| {
-                create = primary(ui, true, "Open").clicked();
-                cancel = secondary(ui, "Cancel").clicked();
+                create = answer(ui, "Open", None);
+                cancel = Button::new("Cancel").show(ui).clicked();
             });
             cancel
         });
-        let enter = ctx.input(|i| i.key_pressed(Key::Enter) && !i.modifiers.any()) && !n.multiline;
-        if create || enter {
+        if create {
             match self.build_session(n) {
                 Ok(s) => {
                     let start = if n.choice == Choice::Claude && n.begin == Begin::Pick {

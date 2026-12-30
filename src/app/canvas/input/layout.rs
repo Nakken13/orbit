@@ -37,7 +37,7 @@ impl App {
             self.select_only(id);
         }
         self.selected_group = None;
-        self.active = Some(id.to_owned());
+        self.give_keyboard(id);
         self.raise(id);
     }
 

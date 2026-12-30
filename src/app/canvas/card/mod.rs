@@ -136,7 +136,7 @@ impl App {
         } else if status.needs_attention() {
             (border::NORMAL, theme::alpha(status.kind.color(), 0.5))
         } else if active {
-            (border::STATE, theme::FOCUS)
+            (border::STATE, theme::SELECTED)
         } else if hovered {
             (border::NORMAL, theme::BORDER_HOVER)
         } else {
@@ -144,14 +144,15 @@ impl App {
         };
         p.rect_stroke(r, radius, line(p.ctx(), width, color), StrokeKind::Inside);
         if selected && (self.selection.len() > 1 || status.needs_attention() || !active) {
-            let ring = line(p.ctx(), border::STATE, theme::FOCUS);
+            let ring = line(p.ctx(), border::STATE, theme::SELECTED);
             p.rect_stroke(r.expand(space::XS), radius + space::XS, ring, StrokeKind::Inside);
         }
         // One quiet pulse when something new needs attention, then only the steady border.
+        let reduced = self.reduced_motion();
         if let Some(l) = self.live.get_mut(&s.id)
             && let Some(start) = l.pulse
         {
-            let t = motion::progress(start.elapsed(), motion::PULSE, self.settings.reduced_motion);
+            let t = motion::progress(start.elapsed(), motion::PULSE, reduced);
             if t >= 1.0 || !status.alerting() {
                 l.pulse = None;
             } else {

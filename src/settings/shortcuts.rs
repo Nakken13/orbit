@@ -22,8 +22,8 @@ pub enum Context {
 pub enum Owner {
     /// A terminal or a text field.
     Typing,
-    /// The window, with something other than the canvas in use: an open menu, or an active terminal
-    /// that does not accept input.
+    /// The window, with something other than the canvas in use: an open menu, a control that Tab
+    /// reached, or an active terminal that does not accept input.
     Window,
     Canvas,
 }

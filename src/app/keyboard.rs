@@ -8,36 +8,49 @@ use crate::geometry::Detail;
 use crate::settings::{Action, Owner};
 use crate::terminal::input::{Peer, encode_key};
 
+/// What the first press of a key went to. The key stays with it until it is released.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Taker {
+    Terminal(String),
+    Interface,
+    /// Orbit itself. No one else sees the key.
+    Shortcut,
+}
+
 impl App {
-    /// The terminal that owns the keyboard: active, readable, running and not covered by a dialog
-    /// or a focused text field.
+    /// The terminal that owns the keyboard: active, readable, running, not covered by a dialog, and
+    /// no control has the ring.
     pub(super) fn keyboard_target(&self, ctx: &egui::Context) -> Option<String> {
         let id = self.active.as_ref()?;
         let live = self.live.get(id)?;
         let free = self.dialog.is_none()
-            && !ctx.text_edit_focused()
+            && ctx.memory(|m| m.focused()).is_none()
             && !egui::Popup::is_any_open(ctx)
             && live.detail == Some(Detail::Interactive)
             && live.running();
         free.then(|| id.clone())
     }
 
-    /// Decides the shortcuts that may act, given the terminal that receives the keys.
-    fn keyboard_owner(&self, ctx: &egui::Context, target: Option<&String>) -> Owner {
-        // The user may be typing ahead of the camera, or into a terminal that has just ended.
-        let expects_text = self.active.as_ref().is_some_and(|id| {
-            self.camera_flying() || self.live.get(id).is_some_and(|l| l.detail == Some(Detail::Interactive))
-        });
-        if target.is_some() || self.dialog.is_some() || ctx.text_edit_focused() {
-            Owner::Typing
-        } else if expects_text || egui::Popup::is_any_open(ctx) {
-            Owner::Window
-        } else {
-            Owner::Canvas
+    /// Takes the keyboard from any control and gives it to this terminal, once it can be read.
+    pub(super) fn give_keyboard(&mut self, id: &str) {
+        self.active = Some(id.to_owned());
+        if self.dialog.is_none() {
+            self.ctx.memory_mut(|m| m.stop_text_input());
         }
     }
 
+    /// Whether the user may be typing ahead of the camera, or into a terminal that has just ended.
+    fn expects_text(&self) -> bool {
+        self.active.as_ref().is_some_and(|id| {
+            self.camera_flying() || self.live.get(id).is_some_and(|l| l.detail == Some(Detail::Interactive))
+        })
+    }
+
     pub(super) fn route_keyboard(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
+        if !input.focused {
+            // Another window gets the releases.
+            self.keys_down.clear();
+        }
         let has_keys = input
             .events
             .iter()
@@ -46,19 +59,54 @@ impl App {
             return;
         }
         let target = self.keyboard_target(ctx);
-        let owner = self.keyboard_owner(ctx, target.as_ref());
+        let taker = target.clone().map_or(Taker::Interface, Taker::Terminal);
+        let control = ctx.memory(|m| m.focused()).is_some() || egui::Popup::is_any_open(ctx);
+        let typing = target.is_some() || self.dialog.is_some() || ctx.text_edit_focused();
+        // Meant for the active terminal, which cannot take it now.
+        let lost = !typing && !control && self.expects_text();
+        let owner = match (typing, control || lost) {
+            (true, _) => Owner::Typing,
+            (_, true) => Owner::Window,
+            _ => Owner::Canvas,
+        };
         let mut swallow_text = false;
         let mut kept = Vec::with_capacity(input.events.len());
         for e in std::mem::take(&mut input.events) {
-            if let Event::Key { key, pressed: true, modifiers, repeat, .. } = &e {
+            if let Event::Key { key, physical_key, pressed: false, .. } = &e {
+                // egui must see the release of every key that it saw pressed.
+                let pressed_for = self.keys_down.remove(&place(*key, *physical_key));
+                if pressed_for.unwrap_or_else(|| taker.clone()) == Taker::Interface {
+                    kept.push(e);
+                }
+                continue;
+            }
+            if let Event::Key { key, physical_key, pressed: true, modifiers, .. } = &e {
+                // The event itself does not tell a repeated press.
+                let place = place(*key, *physical_key);
+                let first = self.keys_down.get(&place).cloned();
                 let action = self.settings.action_for(*key, *modifiers, owner);
-                if let Some(a) = action.filter(|_| self.dialog.is_none()) {
-                    if !repeat || matches!(a, Action::ZoomIn | Action::ZoomOut | Action::Paste) {
+                let action = action.filter(|_| self.dialog.is_none());
+                if first.is_none() {
+                    let to = if action.is_some() { Taker::Shortcut } else { taker.clone() };
+                    self.keys_down.insert(place, to);
+                }
+                swallow_text = true;
+                if let Some(a) = action {
+                    if first.is_none() || matches!(a, Action::ZoomIn | Action::ZoomOut | Action::Paste) {
                         self.actions.push(a);
                     }
-                    swallow_text = true;
                     continue;
                 }
+                let elsewhere = first.as_ref().is_some_and(|f| *f != taker);
+                // One press of a control for each press of the key.
+                let again = first.is_some() && target.is_none() && !ctx.text_edit_focused();
+                if elsewhere
+                    || (again && matches!(key, Key::Enter | Key::Space))
+                    || (lost && *key == Key::Tab)
+                {
+                    continue;
+                }
+                swallow_text = false;
             }
             match (&target, e) {
                 (Some(id), e) => {
@@ -76,6 +124,7 @@ impl App {
                         _ => kept.extend(self.clipboard_text().map(Event::Paste)),
                     }
                 }
+                (None, Event::Text(_)) if std::mem::take(&mut swallow_text) => {}
                 (None, e) => kept.push(e),
             }
         }
@@ -85,11 +134,13 @@ impl App {
     /// Consumes an event for terminal `id`, or hands it back when it is not keyboard input.
     fn terminal_event(&mut self, id: &str, e: Event, swallow_text: &mut bool) -> Option<Event> {
         match e {
-            Event::Key { key, pressed: true, modifiers, .. } => {
+            Event::Key { key, physical_key, pressed: true, modifiers, .. } => {
                 *swallow_text = false;
+                let place = place(key, physical_key);
                 if modifiers == Modifiers::NONE && key == Key::Escape {
                     // Escape first dismisses Orbit's own transient surfaces.
                     if self.find.take().is_some() || std::mem::take(&mut self.queue_open) {
+                        self.keys_down.insert(place, Taker::Shortcut);
                         return None;
                     }
                 }
@@ -98,6 +149,7 @@ impl App {
                         key == Key::C && self.terminal(id).is_some_and(|t| t.selected_text().is_some());
                     if selected {
                         self.copy();
+                        self.keys_down.insert(place, Taker::Shortcut);
                         if let Some(t) = self.terminal(id) {
                             t.clear_selection();
                         }
@@ -156,6 +208,11 @@ impl App {
             h.user_answered(id);
         }
     }
+}
+
+/// What tells a key from the others while it is down: the layout or the modifiers may change its name.
+fn place(key: Key, physical: Option<Key>) -> Key {
+    physical.unwrap_or(key)
 }
 
 fn clipboard_key(k: Key) -> bool {

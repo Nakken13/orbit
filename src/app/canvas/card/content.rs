@@ -3,19 +3,17 @@
 use std::time::Duration;
 
 use alacritty_terminal::grid::Dimensions;
-use eframe::egui::{self, Align, Align2, Painter, Pos2, Rect, Shape, StrokeKind, Ui, Vec2, pos2, vec2};
+use eframe::egui::{self, Align, Painter, Pos2, Rect, Shape, Ui, Vec2, pos2, vec2};
 
+use crate::app::controls::{Button, DIALOG_BUTTON};
 use crate::app::status::{Kind as StatusKind, Status};
-use crate::app::widgets::{BUTTON, elided, line, measure, text};
+use crate::app::widgets::{elided, line, text};
 use crate::app::{App, CliState, HEADER, PAD, Start};
 use crate::geometry::Detail;
 use crate::model::Session;
 use crate::terminal::render::{CursorLook, Spec, cell_size, last_content_row};
 use crate::theme::size::{self, Size};
 use crate::theme::{self, border, radius, space};
-
-/// What a button inside a frame adds to the width of its label.
-const BUTTON_SIDES: f32 = 2.0 * space::M;
 
 impl App {
     #[allow(clippy::too_many_arguments)]
@@ -156,25 +154,22 @@ impl App {
 
     /// Row of text buttons inside a frame, centred on `at` or ending there.
     fn button_row(&mut self, ui: &mut Ui, s: &Session, at: Pos2, align: Align, labels: &[&'static str]) {
-        let font = theme::ui_font(size::BODY);
-        let p = ui.painter().clone();
-        let widths: Vec<f32> = labels.iter().map(|l| measure(&p, l, font.clone()) + BUTTON_SIDES).collect();
+        let high = DIALOG_BUTTON.y;
+        let buttons: Vec<Button<'_>> = labels
+            .iter()
+            .enumerate()
+            .map(|(i, l)| if i == 0 { Button::main(l) } else { Button::new(l) }.at_least(vec2(0.0, high)))
+            .collect();
+        let widths: Vec<f32> = buttons.iter().map(|b| b.measure(ui.painter()).x + 2.0 * space::XS).collect();
         let total: f32 = widths.iter().sum::<f32>() + space::S * (labels.len() as f32 - 1.0);
         let mut x = at.x - if align == Align::Max { total } else { total / 2.0 };
-        for (i, (label, w)) in labels.iter().zip(widths).enumerate() {
-            let r = Rect::from_min_size(pos2(x, at.y - BUTTON.y / 2.0), vec2(w, BUTTON.y));
+        for ((label, button), w) in labels.iter().zip(buttons).zip(widths) {
+            let r = Rect::from_min_size(pos2(x, at.y - high / 2.0), vec2(w, high));
             x += w + space::S;
             let resp = self.frame_button(ui, r, &s.id, label);
-            let (fill, ink) =
-                if i == 0 { (theme::TEXT, theme::CANVAS) } else { (theme::RAISED, theme::TEXT) };
-            p.rect_filled(r, radius::CONTROL, if resp.hovered() { fill.gamma_multiply(0.88) } else { fill });
-            if i > 0 {
-                let edge = line(p.ctx(), border::NORMAL, theme::BORDER_HOVER);
-                p.rect_stroke(r, radius::CONTROL, edge, StrokeKind::Inside);
-            }
-            p.text(r.center(), Align2::CENTER_CENTER, label, font.clone(), ink);
+            button.paint(ui, &resp);
             if resp.clicked() {
-                self.active = Some(s.id.clone());
+                self.give_keyboard(&s.id);
                 match *label {
                     "Resume conversation" => self.start(&s.id, Start::Resume),
                     "Settings" => self.actions.push(crate::settings::Action::Settings),

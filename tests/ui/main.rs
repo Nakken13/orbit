@@ -2,6 +2,7 @@
 //! window. Uses its own data directory and clipboard, and never starts Claude Code.
 
 mod canvas;
+mod controls;
 mod keyboard;
 mod look;
 mod session;
@@ -12,10 +13,12 @@ use std::time::{Duration, Instant};
 
 use eframe::App as _;
 use eframe::egui::epaint::{ClippedShape, Shape};
-use eframe::egui::{self, Event, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2, pos2, vec2};
+use eframe::egui::{self, Event, Id, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2, pos2, vec2};
 use orbit::app::{App, HEADER, PAD, Start};
 use orbit::geometry::{Camera, Rect, point};
 use orbit::model::{Kind, Session};
+use orbit::settings::Action;
+use orbit::theme::{self, border};
 
 const CTRL: Modifiers = Modifiers { ctrl: true, command: true, ..Modifiers::NONE };
 const CTRL_SHIFT: Modifiers = Modifiers { ctrl: true, command: true, shift: true, ..Modifiers::NONE };
@@ -28,6 +31,10 @@ struct Ui {
     clock: Instant,
     modifiers: Modifiers,
     shapes: Vec<ClippedShape>,
+    /// Of the window, in points.
+    size: egui::Vec2,
+    /// How long the last frame lets the window rest.
+    next_frame: Duration,
 }
 
 fn fixture() -> String {
@@ -64,25 +71,58 @@ impl Ui {
         let ctx = egui::Context::default();
         let mut app = App::with_dir(&ctx, dir.clone());
         app.test_clipboard = Some(String::new());
+        app.animations = || true;
         let frame = eframe::Frame::_new_kittest();
         let modifiers = Modifiers::NONE;
-        let mut ui = Self { ctx, app, frame, dir, clock: Instant::now(), modifiers, shapes: Vec::new() };
+        let mut ui = Self {
+            ctx,
+            app,
+            frame,
+            dir,
+            clock: Instant::now(),
+            modifiers,
+            shapes: Vec::new(),
+            size: vec2(1600.0, 1000.0),
+            next_frame: Duration::ZERO,
+        };
         ui.frame(vec![]);
         ui
     }
 
     fn frame(&mut self, events: Vec<Event>) {
-        let mut input = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 1000.0))),
+        self.draw(self.input(events));
+    }
+
+    /// The window loses the focus and gets it back.
+    fn refocus(&mut self) {
+        self.draw(egui::RawInput { focused: false, ..self.input(vec![]) });
+        self.settle();
+    }
+
+    /// What the close button of the window asks for.
+    fn close_window(&mut self) {
+        let mut input = self.input(vec![]);
+        input.viewports.entry(egui::ViewportId::ROOT).or_default().events.push(egui::ViewportEvent::Close);
+        self.draw(input);
+        self.settle();
+    }
+
+    fn input(&self, events: Vec<Event>) -> egui::RawInput {
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, self.size)),
             time: Some(self.clock.elapsed().as_secs_f64()),
             focused: true,
             events,
             ..Default::default()
-        };
+        }
+    }
+
+    fn draw(&mut self, mut input: egui::RawInput) {
         self.app.raw_input_hook(&self.ctx, &mut input);
         let (app, frame) = (&mut self.app, &mut self.frame);
         let mut output = self.ctx.run_ui(input, |ui| app.ui(ui, frame));
         output.textures_delta.clear();
+        self.next_frame = output.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
         self.shapes = output.shapes;
     }
 
@@ -123,17 +163,68 @@ impl Ui {
     /// Lets a dialog find its size and a list finish scrolling.
     fn settle(&mut self) {
         for _ in 0..20 {
+            // At the pace of a screen, whatever the computer does.
+            self.clock -= Duration::from_millis(16);
             self.frame(vec![]);
         }
     }
 
     fn until(&mut self, what: &str, mut f: impl FnMut(&App) -> bool) {
+        self.until_drawn(what, |ui| f(&ui.app));
+    }
+
+    /// Waits for what a thread reads.
+    fn wait_text(&mut self, what: &str) {
+        self.until_drawn(what, |ui| !ui.texts(what).is_empty());
+    }
+
+    fn until_drawn(&mut self, what: &str, mut f: impl FnMut(&Self) -> bool) {
         let end = Instant::now() + Duration::from_secs(25);
-        while !f(&self.app) {
+        while !f(self) {
             assert!(Instant::now() < end, "timed out waiting for {what}");
             self.frame(vec![]);
             std::thread::sleep(Duration::from_millis(10));
         }
+    }
+
+    /// The control that has the keyboard and the rings in view.
+    fn focus(&self) -> Option<(Id, egui::Rect, Vec<egui::Rect>)> {
+        let id = self.ctx.memory(|m| m.focused())?;
+        let control = self.ctx.read_response(id)?.rect;
+        Some((id, control, self.rings()))
+    }
+
+    fn rings(&self) -> Vec<egui::Rect> {
+        let ring = |(clip, s): (egui::Rect, &Shape)| match s {
+            Shape::Rect(r) if r.stroke.color == theme::FOCUS && r.stroke.width >= border::STATE => {
+                Some(r.rect.intersect(clip)).filter(|r| r.is_positive())
+            }
+            _ => None,
+        };
+        self.flat().into_iter().filter_map(ring).collect()
+    }
+
+    fn tab_to(&mut self, label: &str) {
+        for _ in 0..60 {
+            self.key(Key::Tab, Modifiers::NONE);
+            let at = self.texts(label);
+            if self.focus().is_some_and(|(_, control, _)| at.iter().any(|p| control.contains(*p))) {
+                return;
+            }
+        }
+        panic!("Tab does not reach {label}");
+    }
+
+    fn show(&mut self, action: Action) {
+        self.app.trigger(action);
+        self.settle();
+        assert!(self.app.dialog_open());
+    }
+
+    fn menu_at(&mut self, at: Pos2) {
+        self.button(at, PointerButton::Secondary, true);
+        self.button(at, PointerButton::Secondary, false);
+        self.settle();
     }
 
     fn add(&mut self, name: &str, args: &[&str], x: f64) -> String {

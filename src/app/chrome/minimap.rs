@@ -16,7 +16,7 @@ impl App {
         let above = if self.settings.blocks.load.show_load { bar::HEIGHT + 10.0 } else { 0.0 };
         floating("minimap", Align2::RIGHT_BOTTOM, vec2(-bar::EDGE, -bar::EDGE - above)).show(ctx, |ui| {
             panel(ui.ctx()).show(ui, |ui| {
-                let (rect, r) = ui.allocate_exact_size(size, Sense::click_and_drag());
+                let (rect, r) = ui.allocate_exact_size(size, Sense::CLICK | Sense::DRAG);
                 let w: &Workspace = self.doc.current();
                 let visible = w.camera.visible(self.view.w, self.view.h);
                 let Some(content) = w.content() else { return };

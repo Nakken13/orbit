@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use super::floating;
 use crate::app::App;
+use crate::app::controls::option;
 use crate::app::widgets::{panel, text};
 use crate::platform::load::Monitor;
 use crate::theme::{self, bar, icon, size, space};
@@ -23,7 +24,8 @@ impl Default for LoadBar {
 
 impl App {
     pub(in crate::app) fn load_block(&mut self, ui: &mut Ui) {
-        ui.checkbox(&mut self.settings.blocks.load.show_load, "Show CPU, memory and GPU load");
+        let show = &mut self.settings.blocks.load.show_load;
+        option(ui, show, "Show CPU, memory and GPU load", "", None);
     }
 
     pub(super) fn load_bar(&mut self, ctx: &Context) {

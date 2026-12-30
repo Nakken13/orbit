@@ -5,7 +5,8 @@ use std::time::Duration;
 use eframe::egui::{self, Align2, Context, Rect, Sense, Ui, Vec2, vec2};
 
 use super::floating;
-use crate::app::widgets::{icon_label_button, panel, secondary};
+use crate::app::controls::{Button, icon_label_button};
+use crate::app::widgets::panel;
 use crate::app::{App, Notice};
 use crate::icons::{self, Icon};
 use crate::theme::{self, bar, icon, space};
@@ -51,7 +52,7 @@ impl App {
                             ui.set_max_width(480.0);
                             ui.add(egui::Label::new(egui::RichText::new(words).color(theme::TEXT)).wrap());
                         });
-                        secondary(ui, "Dismiss").clicked()
+                        Button::new("Dismiss").show(ui).clicked()
                     };
                     panel(ui.ctx()).inner_margin(space::S).show(ui, |ui| ui.horizontal(row).inner).inner
                 })

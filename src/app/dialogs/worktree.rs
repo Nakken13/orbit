@@ -2,10 +2,11 @@
 
 use std::path::{Path, PathBuf};
 
-use eframe::egui::{self, Context, RichText, ScrollArea, Sense, vec2};
+use eframe::egui::{Context, Rangef, RichText, Sense, Ui, vec2};
 
-use super::{Dialog, Outcome, actions, input, modal, title};
-use crate::app::widgets::{hint, note, secondary, text};
+use super::{Dialog, Outcome, modal, title};
+use crate::app::controls::{Button, Field, actions, answer, autofocus, checkbox, scroll};
+use crate::app::widgets::{hint, note, text};
 use crate::app::{App, Msg};
 use crate::git::Worktree;
 use crate::model::Kind;
@@ -47,15 +48,17 @@ impl App {
         let mut open = None;
         let (cancel, dismissed) = modal(ctx, 500.0, |ui| {
             title(ui, "Git worktrees");
-            match &t.list {
+            // A scope counts as one widget, so the field below keeps its identity, and with it the
+            // keyboard, when the list arrives.
+            ui.scope(|ui| match &t.list {
                 None => hint(ui, "Reading worktrees"),
                 Some(Err(e)) => {
                     ui.label(RichText::new(e).color(theme::ERROR));
                 }
                 Some(Ok(list)) => {
-                    ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
+                    scroll(ui, "worktrees", Rangef::new(0.0, 220.0), |ui| {
                         for w in list {
-                            ui.horizontal(|ui| {
+                            let line = |ui: &mut Ui| {
                                 let (rect, _) = ui.allocate_exact_size(vec2(390.0, 38.0), Sense::hover());
                                 let branch = w.branch.as_deref().unwrap_or("Detached");
                                 text(
@@ -74,27 +77,37 @@ impl App {
                                     theme::MUTED,
                                     380.0,
                                 );
-                                if ui.button("Open here").clicked() {
+                                if Button::new("Open here").show(ui).clicked() {
                                     open = Some(w.path.clone());
                                 }
-                            });
+                            };
+                            ui.horizontal(line);
                         }
                     });
                 }
-            }
+            });
             ui.separator();
             ui.label(RichText::new("New worktree").color(theme::TEXT));
             let root = self.git.get(&t.dir).map(|g| g.worktree).unwrap_or_else(|| t.dir.clone());
             let target = crate::git::valid_branch(t.branch.trim())
                 .then(|| crate::git::worktree_path(&root, t.branch.trim()))
                 .flatten();
+            let blocked = if t.creating {
+                Some("Git is creating the worktree")
+            } else if t.branch.trim().is_empty() {
+                Some("Enter the name of a new branch")
+            } else if !crate::git::valid_branch(t.branch.trim()) {
+                Some("Branch names may use letters, digits, - _ . and /")
+            } else if target.is_none() {
+                Some("Unsupported repository location")
+            } else if t.runs_programs && !t.trusted {
+                Some("Say first that you trust this repository")
+            } else {
+                None
+            };
             ui.horizontal(|ui| {
-                ui.add(input(&mut t.branch).hint_text("New branch name").desired_width(280.0));
-                let ready = target.is_some() && !t.creating && (t.trusted || !t.runs_programs);
-                if ui
-                    .add_enabled(ready, egui::Button::new(if t.creating { "Creating" } else { "Create" }))
-                    .clicked()
-                {
+                autofocus(ui, Field::new(&mut t.branch).hint("New branch name").width(280.0));
+                if answer(ui, if t.creating { "Creating" } else { "Create" }, blocked) {
                     t.creating = true;
                     t.error = None;
                     let (tx, ctx, dir, branch, trusted) = (
@@ -117,7 +130,7 @@ impl App {
                     "This repository has its own Git settings, which can start programs when files are checked out.",
                     theme::WAITING,
                 );
-                ui.checkbox(&mut t.trusted, "I trust this repository");
+                checkbox(ui, &mut t.trusted, "I trust this repository", None);
             }
             match &target {
                 Some(p) => hint(ui, format!("Creates a branch and a folder at {}", p.display())),
@@ -127,7 +140,7 @@ impl App {
                 ui.label(RichText::new(e).color(theme::ERROR));
             }
             let mut cancel = false;
-            actions(ui, |ui| cancel = secondary(ui, "Close").clicked());
+            actions(ui, |ui| cancel = Button::new("Close").show(ui).clicked());
             cancel
         });
         if let Some(d) = open {

@@ -51,7 +51,7 @@ impl App {
         let id = s.id.clone();
         self.doc.current_mut().sessions.push(s);
         self.select_only(&id);
-        self.active = Some(id.clone());
+        self.give_keyboard(&id);
         self.start(&id, start);
         self.reveal(&id);
         self.touch();

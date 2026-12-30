@@ -3,6 +3,7 @@
 use eframe::egui::{self, Align2, Area, Context, Id, Order, Rect, Sense, StrokeKind, Vec2, pos2, vec2};
 
 use crate::app::App;
+use crate::app::controls::fill;
 use crate::app::status::Attention;
 use crate::app::widgets::line;
 use crate::icons;
@@ -54,13 +55,7 @@ impl App {
                     let color = a.status.kind.color();
                     let p = ui.painter();
                     let line = line(ctx, border::STATE, color);
-                    p.rect(
-                        rect,
-                        radius::PANEL,
-                        if r.hovered() { theme::HOVER } else { theme::RAISED },
-                        line,
-                        StrokeKind::Inside,
-                    );
+                    p.rect(rect, radius::PANEL, fill(ui, &r), line, StrokeKind::Inside);
                     icons::draw(
                         p,
                         a.status.kind.icon(),

@@ -86,7 +86,7 @@ pub const SCENES: &[Scene] = &[
     },
 ];
 
-fn close(count: usize) -> Vec<Step> {
+pub fn close(count: usize) -> Vec<Step> {
     on_screen(Step::run(move |s| {
         s.app.select(s.ids[..count].to_vec());
         s.app.trigger(Action::CloseTerminal);

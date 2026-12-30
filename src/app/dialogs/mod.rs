@@ -10,11 +10,12 @@ mod paste;
 mod settings;
 mod worktree;
 
-use eframe::egui::{self, Align, Context, Id, Layout, RichText, TextEdit, Ui, Vec2, vec2};
+use eframe::egui::{self, Context, Id, RichText, Ui};
 
+use super::controls::let_go;
 use super::widgets::{hint, panel};
 use super::{App, Msg};
-use crate::theme::{self, icon, radius, size, space};
+use crate::theme::{self, radius, size, space};
 use new_terminal::New;
 use palette::Palette;
 use worktree::Trees;
@@ -23,11 +24,6 @@ pub use diagnostics::Diagnostics;
 pub use find::Find;
 pub use name::Naming;
 pub use settings::{Choice, Tab};
-
-/// Between the border of a text field and its text.
-const FIELD_MARGIN: Vec2 = vec2(space::S, 6.0);
-/// Column of the labels before the fields.
-const LABEL: Vec2 = vec2(96.0, icon::HIT);
 
 pub enum Dialog {
     New(Box<New>),
@@ -76,44 +72,18 @@ pub(super) fn title(ui: &mut Ui, t: &str) {
     ui.add_space(space::XS);
 }
 
-fn field(ui: &mut Ui, label: &str, f: impl FnOnce(&mut Ui)) {
-    ui.horizontal(|ui| {
-        ui.allocate_ui_with_layout(LABEL, Layout::left_to_right(Align::Center), |ui| {
-            ui.set_min_width(LABEL.x);
-            ui.label(RichText::new(label).color(theme::SECONDARY));
-        });
-        f(ui);
-    });
-}
-
-pub(super) fn actions(ui: &mut Ui, f: impl FnOnce(&mut Ui)) {
-    ui.add_space(space::M);
-    ui.with_layout(Layout::right_to_left(Align::Center), f);
-}
-
-fn input(value: &mut String) -> TextEdit<'_> {
-    TextEdit::singleline(value).margin(FIELD_MARGIN)
-}
-
-/// Text field that takes the keyboard when its dialog opens.
-fn autofocus(ui: &mut Ui, value: &mut String, hint: &str, width: f32) -> egui::Response {
-    let r = ui.add(input(value).hint_text(hint).desired_width(width));
-    let key = Id::unique("autofocus");
-    if ui.data(|d| d.get_temp::<bool>(key)) != Some(true) {
-        r.request_focus();
-        ui.data_mut(|d| d.insert_temp(key, true));
-    }
-    r
-}
-
 impl App {
     pub(super) fn draw_dialogs(&mut self, ctx: &Context) {
         self.find_bar(ctx);
         let Some(mut d) = self.dialog.take() else {
-            ctx.data_mut(|m| m.remove::<bool>(Id::unique("autofocus")));
+            self.drawn_dialog = None;
             self.diagnostics = None;
             return;
         };
+        let kind = Some(std::mem::discriminant(&d));
+        if std::mem::replace(&mut self.drawn_dialog, kind) != kind {
+            let_go(ctx);
+        }
         let outcome = match &mut d {
             Dialog::New(n) => self.new_dialog(ctx, n),
             Dialog::Name { title, value, target } => self.name_dialog(ctx, title, value, target),
@@ -139,7 +109,8 @@ impl App {
         if matches!(outcome, Outcome::Keep) && self.dialog.is_none() {
             self.dialog = Some(d);
         } else {
-            ctx.data_mut(|m| m.remove::<bool>(Id::unique("autofocus")));
+            self.drawn_dialog = None;
+            let_go(ctx);
             ctx.request_repaint();
         }
     }
@@ -161,6 +132,9 @@ impl App {
                 Ok(dir) => {
                     let kind = t.kind.clone();
                     self.open_new_in(dir, kind, None);
+                    if let Some(Dialog::New(n)) = &mut self.dialog {
+                        n.unasked = true;
+                    }
                 }
                 Err(e) => {
                     t.creating = false;

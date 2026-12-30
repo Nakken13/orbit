@@ -1,11 +1,12 @@
 //! Fixed tools, camera controls and the selection toolbar.
 
-use eframe::egui::{self, Align2, Context, Popup, RichText, Ui, vec2};
+use eframe::egui::{Align2, Context, RichText, Ui, vec2};
 
 use super::floating;
 use crate::app::App;
 use crate::app::canvas::Menu;
-use crate::app::widgets::{icon_button, icon_label_button, panel};
+use crate::app::controls::{Button, icon_button, icon_label_button, menu};
+use crate::app::widgets::panel;
 use crate::geometry::Arrange;
 use crate::icons::Icon;
 use crate::settings::Action;
@@ -42,11 +43,8 @@ impl App {
                         self.zoom_by(0.8);
                     }
                     let zoom = format!("{:.0}%", self.doc.current().camera.zoom * 100.0);
-                    let r = ui.add_sized(
-                        vec2(48.0, icon::HIT),
-                        egui::Button::new(RichText::new(zoom).color(theme::SECONDARY)).frame(false),
-                    );
-                    if r.on_hover_text("Zoom to 100%").clicked() {
+                    let real = Button::quiet(&zoom).at_least(vec2(48.0, icon::HIT)).tip("Zoom to 100%");
+                    if real.show(ui).clicked() {
                         let z = 1.0 / self.doc.current().camera.zoom;
                         self.zoom_by(z);
                     }
@@ -58,11 +56,10 @@ impl App {
                     }
                     let here = self.doc.current().id.clone();
                     let can_go_back = self.back.iter().any(|b| b.0 == here);
-                    ui.add_enabled_ui(can_go_back, |ui| {
-                        if icon_button(ui, Icon::Back, &self.tip(Action::Back)).clicked() {
-                            self.go_back();
-                        }
-                    });
+                    let blocked = (!can_go_back).then_some("There is no earlier view");
+                    if Button::icon(Icon::Back, &self.tip(Action::Back)).blocked(blocked).show(ui).clicked() {
+                        self.go_back();
+                    }
                 });
             });
         });
@@ -113,7 +110,7 @@ impl App {
                         if r.clicked() {
                             self.canvas.menu = Menu::Session(ids[0].clone());
                         }
-                        Popup::menu(&r).show(|ui| self.context_menu(ui));
+                        menu(&r, |ui| self.context_menu(ui));
                     }
                     if icon_button(ui, Icon::Close, &self.tip(Action::CloseTerminal)).clicked() {
                         self.request_close(ids);
@@ -146,7 +143,7 @@ impl App {
         if r.clicked() {
             self.canvas.menu = Menu::Group(id.to_owned());
         }
-        Popup::menu(&r).show(|ui| self.context_menu(ui));
+        menu(&r, |ui| self.context_menu(ui));
     }
 
     pub(super) fn open_folder(&mut self, id: &str) {

@@ -2,9 +2,9 @@
 
 use eframe::egui::{self, Align2, Context, Id, Key, RichText, vec2};
 
-use super::input;
 use crate::app::App;
-use crate::app::widgets::{icon_button, panel};
+use crate::app::controls::{Field, icon_button};
+use crate::app::widgets::panel;
 use crate::icons::Icon;
 use crate::theme::{self, bar, space};
 
@@ -35,8 +35,7 @@ impl App {
             .show(ctx, |ui| {
                 panel(ui.ctx()).show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        let r =
-                            ui.add(input(&mut f.query).hint_text("Find in terminal").desired_width(210.0));
+                        let r = Field::new(&mut f.query).hint("Find in terminal").width(210.0).show(ui);
                         if std::mem::take(&mut f.fresh) {
                             r.request_focus();
                         }
@@ -62,7 +61,10 @@ impl App {
         if let (Some(forward), Some(t)) = (step, self.live.get_mut(&f.id).and_then(|l| l.term.as_mut())) {
             f.found = t.find(&f.query, forward);
         }
-        if !close {
+        if close {
+            // The next key is for the terminal again.
+            ctx.memory_mut(|m| m.stop_text_input());
+        } else {
             self.find = Some(f);
         }
     }

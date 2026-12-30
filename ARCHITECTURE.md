@@ -17,7 +17,8 @@
 | `src/settings/shortcuts.rs` | Actions with their context and default shortcut, reserved defaults, conflicts |
 | `src/app/mod.rs` | Window state, lifecycle and the frame loop |
 | `src/app/{sessions,camera,edit,clipboard,restore}.rs` | Starting and ending sessions; camera movement; layout edits; copy and paste; damaged files and reopening |
-| `src/app/{keyboard,status,widgets}.rs` | Keyboard owner; session states shown to the user; shared controls |
+| `src/app/{keyboard,status,widgets}.rs` | Keyboard owner; session states shown to the user; painting helpers |
+| `src/app/controls/` | Buttons, fields, choices, menus, lists and parts of forms with all their states, and the ring of the keyboard |
 | `src/app/canvas/` | Order of drawing (`mod`), terminal frames (`card/`), pointer input (`input/`), group frames (`frames`) |
 | `src/app/chrome/` | Floating bars, one file each: `identity`, `attention`, `toolbar`, `minimap`, `monitor`, `marks`, `menus`, `notices`, `empty` |
 | `src/app/dialogs/` | Shared parts (`mod`) and one file per dialog |

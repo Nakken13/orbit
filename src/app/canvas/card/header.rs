@@ -4,6 +4,7 @@ use eframe::egui::{self, Painter, Rect, Sense, Ui, Vec2, pos2, vec2};
 
 use crate::app::canvas::Menu;
 use crate::app::canvas::input::Hit;
+use crate::app::controls::{behind, menu};
 use crate::app::status::Status;
 use crate::app::widgets::{line, status_pill, text};
 use crate::app::{App, HEADER};
@@ -40,10 +41,7 @@ impl App {
             for (icon, tip) in [(Icon::Close, "Close terminal"), (Icon::More, "More actions")] {
                 let b = Rect::from_center_size(pos2(right - size / 2.0 + space::XS, y), Vec2::splat(size));
                 let resp = self.frame_button(ui, b, &s.id, tip);
-                let tint = if resp.hovered() { theme::TEXT } else { theme::SECONDARY };
-                if resp.hovered() {
-                    p.rect_filled(b, radius::CONTROL, theme::HOVER);
-                }
+                let tint = behind(ui, &p, &resp);
                 icons::draw(&p, icon, b.shrink(space::XS * scale), tint);
                 if resp.clicked() {
                     if icon == Icon::Close {
@@ -54,7 +52,7 @@ impl App {
                     }
                 }
                 if icon == Icon::More {
-                    egui::Popup::menu(&resp).show(|ui| self.context_menu(ui));
+                    menu(&resp, |ui| self.context_menu(ui));
                 }
                 resp.on_hover_text(tip);
                 right -= size + 2.0;

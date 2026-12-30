@@ -1,13 +1,21 @@
 //! Command palette.
 
-use eframe::egui::{self, Align2, Context, Id, Key, ScrollArea, Sense, vec2};
+use eframe::egui::{self, Align2, Context, FocusDirection, Id, Key, Rangef, vec2};
 
-use super::{Outcome, autofocus};
+use super::Outcome;
 use crate::app::App;
+use crate::app::controls::{Field, autofocus, refocus, row, scroll, was_enter};
 use crate::app::widgets::{elided, hint, panel, text};
 use crate::icons::{self, Icon};
 use crate::settings::Action;
 use crate::theme::{self, icon, radius, size, space};
+
+const ROW: f32 = 32.0;
+const GAP: f32 = 1.0;
+/// Most rows in view. Fewer when the window is low, but always whole ones.
+const ROWS: f32 = 12.0;
+/// Between the top of the window and the palette.
+const TOP: f32 = 90.0;
 
 pub struct Palette {
     pub(super) query: String,
@@ -90,10 +98,12 @@ impl App {
             .collect();
         ranked.sort();
         let (up, down, enter) = ctx.input_mut(|i| {
+            let enter = was_enter(i);
+            i.consume_key(egui::Modifiers::NONE, Key::Enter);
             (
                 i.consume_key(egui::Modifiers::NONE, Key::ArrowUp),
                 i.consume_key(egui::Modifiers::NONE, Key::ArrowDown),
-                i.consume_key(egui::Modifiers::NONE, Key::Enter),
+                enter,
             )
         });
         if !ranked.is_empty() {
@@ -104,37 +114,48 @@ impl App {
             if up {
                 p.cursor = (p.cursor + ranked.len() - 1) % ranked.len();
             }
+            if up || down {
+                refocus(ctx);
+                // egui has already read the arrow, and would go to another row after this frame.
+                ctx.memory_mut(|m| m.move_focus(FocusDirection::None));
+            }
         }
         let mut chosen = enter.then(|| ranked.get(p.cursor).map(|r| r.1)).flatten();
         let r = egui::Modal::new(Id::unique("palette"))
-            .area(
-                egui::Modal::default_area(Id::unique("palette")).anchor(Align2::CENTER_TOP, vec2(0.0, 90.0)),
-            )
+            .area(egui::Modal::default_area(Id::unique("palette")).anchor(Align2::CENTER_TOP, vec2(0.0, TOP)))
             .backdrop_color(egui::Color32::from_black_alpha(90))
             .frame(panel(ctx).inner_margin(space::S).corner_radius(radius::DIALOG))
             .show(ctx, |ui| {
                 ui.set_width(520.0);
                 let words = if p.sessions_only { "Search sessions" } else { "Search sessions and commands" };
-                if autofocus(ui, &mut p.query, words, 504.0).changed() {
+                if autofocus(ui, Field::new(&mut p.query).hint(words)).changed() {
                     p.cursor = 0;
                 }
-                ScrollArea::vertical().max_height(380.0).show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 1.0;
+                let room = ui.ctx().content_rect().bottom() - ui.cursor().top() - space::XL;
+                let rows = ((room + GAP) / (ROW + GAP)).floor().clamp(1.0, ROWS);
+                let height = rows * (ROW + GAP) - GAP;
+                scroll(ui, "palette", Rangef::new(0.0, height), |ui| {
+                    ui.spacing_mut().item_spacing.y = GAP;
                     if ranked.is_empty() {
                         ui.add_space(space::S);
                         ui.vertical_centered(|ui| hint(ui, "Nothing matches"));
                     }
-                    for (row, (_, i)) in ranked.iter().enumerate() {
+                    for (n, (_, i)) in ranked.iter().enumerate() {
                         let it = &items[*i];
-                        let (rect, r) =
-                            ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::click());
-                        if row == p.cursor {
-                            ui.painter().rect_filled(rect, radius::CONTROL, theme::HOVER);
-                            if up || down {
-                                r.scroll_to_me(None);
-                            }
-                        } else if r.hovered() {
-                            ui.painter().rect_filled(rect, radius::CONTROL, theme::RAISED);
+                        let r = row(ui, ROW, n == p.cursor, || it.label.clone(), None);
+                        if n == p.cursor && (up || down) {
+                            r.scroll_to_me(None);
+                        }
+                        // Enter opens the row that Tab reached.
+                        if r.gained_focus() {
+                            p.cursor = n;
+                        }
+                        if r.clicked() {
+                            chosen = Some(*i);
+                        }
+                        let rect = r.rect;
+                        if !ui.is_rect_visible(rect) {
+                            continue;
                         }
                         let c = rect.left_center();
                         icons::draw(
@@ -163,10 +184,6 @@ impl App {
                         );
                         let at = rect.right_center() - vec2(space::M + g.size().x, g.size().y / 2.0);
                         ui.painter().galley(at, g, theme::SECONDARY);
-                        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &it.label));
-                        if r.clicked() {
-                            chosen = Some(*i);
-                        }
                     }
                 });
             });

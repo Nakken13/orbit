@@ -1,10 +1,13 @@
 //! Settings.
 
-use eframe::egui::{self, Align, Event, Key, Layout, RichText, ScrollArea, Sense, Ui, Vec2, vec2};
+use eframe::egui::{self, Align, Event, Key, Layout, Rangef, RichText, Sense, Ui, Vec2, vec2};
 
-use super::{Outcome, actions, field, input, modal, title};
+use super::{Outcome, modal, title};
+use crate::app::controls::{
+    Button, Entry, Field, actions, answer, dropdown, field, option, scroll, segmented, tabs,
+};
 use crate::app::status::Kind as StatusKind;
-use crate::app::widgets::{hint, note, primary};
+use crate::app::widgets::{hint, note};
 use crate::app::{App, CliState};
 use crate::icons;
 use crate::model::Kind;
@@ -33,6 +36,18 @@ const BLOCKS: &[(Tab, Block)] = &[
     (Tab::Diagnostics, App::diagnostics_tab),
 ];
 
+const TABS: &[(Tab, &str)] = &[
+    (Tab::General, "General"),
+    (Tab::Terminal, "Terminal"),
+    (Tab::Attention, "Attention"),
+    (Tab::Shortcuts, "Shortcuts"),
+    (Tab::Diagnostics, "Diagnostics"),
+];
+/// Height of every page, so that the tabs do not move when another one opens. Enough for General.
+const PAGE: f32 = 448.0;
+/// Height of the dialog without its page, and the distance to the edges of the window.
+const AROUND: f32 = 190.0;
+
 /// Where the user is in changing a shortcut.
 pub enum Choice {
     /// The next key pressed is for this action.
@@ -46,27 +61,16 @@ impl App {
         let before = self.settings.clone();
         let (done, dismissed) = modal(ctx, 560.0, |ui| {
             title(ui, "Settings");
-            ui.horizontal(|ui| {
-                for (t, l) in [
-                    (Tab::General, "General"),
-                    (Tab::Terminal, "Terminal"),
-                    (Tab::Attention, "Attention"),
-                    (Tab::Shortcuts, "Shortcuts"),
-                    (Tab::Diagnostics, "Diagnostics"),
-                ] {
-                    ui.selectable_value(tab, t, l);
-                }
-            });
-            ui.separator();
-            ScrollArea::vertical().max_height(400.0).min_scrolled_height(300.0).show(ui, |ui| {
-                ui.set_min_height(300.0);
-                ui.set_width(ui.available_width());
+            tabs(ui, tab, TABS, None);
+            let page = Rangef::point(PAGE.min(ui.ctx().content_rect().height() - AROUND));
+            let name = TABS.iter().find(|t| t.0 == *tab).map_or("", |t| t.1);
+            scroll(ui, name, page, |ui| {
                 for (_, block) in BLOCKS.iter().filter(|(t, _)| t == tab) {
                     block(self, ui);
                 }
             });
             let mut done = false;
-            actions(ui, |ui| done = primary(ui, true, "Done").clicked());
+            actions(ui, |ui| done = answer(ui, "Done", None));
             done
         });
         if *tab != Tab::Diagnostics {
@@ -89,29 +93,50 @@ impl App {
     }
 
     fn canvas_block(&mut self, ui: &mut Ui) {
+        let blocked = (!self.animated).then_some("Windows animations are off");
+        let mut reduced = self.reduced_motion();
+        if option(ui, &mut reduced, "Reduce motion", "", blocked).changed() {
+            self.settings.reduced_motion = reduced;
+        }
         let s = &mut self.settings;
-        ui.checkbox(&mut s.reduced_motion, "Reduce motion");
-        ui.checkbox(&mut s.snapping, "Snap to neighbours while moving (hold Alt to override)");
-        ui.checkbox(&mut s.show_grid, "Show the dot grid");
-        ui.checkbox(&mut s.show_minimap, "Show the minimap");
+        option(ui, &mut s.snapping, "Snap to neighbours while moving (hold Alt to override)", "", None);
+        option(ui, &mut s.show_grid, "Show the dot grid", "", None);
+        option(ui, &mut s.show_minimap, "Show the minimap", "", None);
     }
 
     fn general_block(&mut self, ui: &mut Ui) {
         let s = &mut self.settings;
-        ui.checkbox(&mut s.reopen_sessions, "Start every terminal when Orbit opens");
-        if s.reopen_sessions {
-            hint(ui, "Each Claude session is a separate process. Many at once can slow this computer.");
-        }
+        let many = "Each Claude session is a separate process. Many at once can slow this computer.";
+        let many = if s.reopen_sessions { many } else { "" };
+        option(ui, &mut s.reopen_sessions, "Start every terminal when Orbit opens", many, None);
         field(ui, "Zoom speed", |ui| {
             ui.add(egui::Slider::new(&mut s.zoom_sensitivity, 0.2..=4.0).logarithmic(true).show_value(true));
         });
-        ui.checkbox(&mut s.git_dirty, "Show uncommitted changes");
-        hint(
+        option(
             ui,
+            &mut s.git_dirty,
+            "Show uncommitted changes",
             "Runs git status in the background for your session folders. Repositories whose configuration can start programs are skipped.",
+            None,
         );
         ui.add_space(space::S);
         ui.label(RichText::new("Claude Code").color(theme::TEXT));
+        self.cli_state(ui);
+        let mut path = self.settings.claude_path.clone().unwrap_or_default();
+        let mut retry = false;
+        field(ui, "Location", |ui| {
+            Field::new(&mut path).hint("Found automatically").path().width(300.0).show(ui);
+            retry = Button::new("Check").show(ui).clicked();
+        });
+        self.settings.claude_path = Some(path).filter(|p| !p.trim().is_empty());
+        if retry {
+            self.find_cli();
+        }
+        let own = "Orbit adds its own hooks to each session it starts. Your Claude settings files are never changed.";
+        hint(ui, own);
+    }
+
+    fn cli_state(&self, ui: &mut Ui) {
         match &self.cli {
             CliState::Searching => hint(ui, "Looking for Claude Code"),
             CliState::Missing => {
@@ -131,59 +156,48 @@ impl App {
                 }
             }
         }
-        let mut path = self.settings.claude_path.clone().unwrap_or_default();
-        let mut retry = false;
-        field(ui, "Location", |ui| {
-            ui.add(input(&mut path).hint_text("Found automatically").desired_width(300.0));
-            retry = ui.button("Check").clicked();
-        });
-        self.settings.claude_path = Some(path).filter(|p| !p.trim().is_empty());
-        if retry {
-            self.find_cli();
-        }
-        hint(
-            ui,
-            "Orbit adds its own hooks to each session it starts. Your Claude settings files are never changed.",
-        );
     }
 
     fn terminal_tab(&mut self, ui: &mut Ui) {
         let s = &mut self.settings;
         field(ui, "Font", |ui| {
             let current = s.font_family.clone().unwrap_or_else(|| theme::MONO_FONTS[0].0.to_owned());
-            egui::ComboBox::from_id_salt("font").selected_text(&current).show_ui(ui, |ui| {
+            dropdown(ui, &current, 180.0, None, |ui| {
                 for (name, ..) in theme::MONO_FONTS {
-                    if ui.selectable_label(current == *name, *name).clicked() {
+                    if Entry::new(name).chosen(current == *name).show(ui).clicked() {
                         s.font_family = Some((*name).to_owned());
                     }
                 }
             });
         });
-        field(ui, "Size", |ui| {
-            ui.add(egui::Slider::new(&mut s.font_size, 8.0..=28.0).step_by(1.0));
+        ui.scope(|ui| {
+            field(ui, "Size", |ui| {
+                ui.add(egui::Slider::new(&mut s.font_size, 8.0..=28.0).step_by(1.0));
+            });
+            hint(ui, "Changing the font changes how many columns fit, so running programs redraw.");
         });
-        hint(ui, "Changing the font changes how many columns fit, so running programs redraw.");
         field(ui, "Scrollback", |ui| {
             ui.add(egui::Slider::new(&mut s.scrollback, 100..=50_000).logarithmic(true).suffix(" lines"));
         });
-        ui.checkbox(&mut s.terminal_clipboard, "Let the active terminal copy to the clipboard");
-        hint(ui, "Programs can never read the clipboard.");
+        option(
+            ui,
+            &mut s.terminal_clipboard,
+            "Let the active terminal copy to the clipboard",
+            "Programs can never read the clipboard.",
+            None,
+        );
         field(ui, "New terminals", |ui| {
-            for (k, l) in [
-                (Kind::Claude, "Claude Code"),
-                (Kind::PowerShell, "PowerShell"),
-                (Kind::Cmd, "Command Prompt"),
-            ] {
-                ui.selectable_value(&mut s.default_kind, k, l);
-            }
+            let kinds = [Kind::Claude, Kind::PowerShell, Kind::Cmd];
+            let kinds: Vec<_> = kinds.iter().map(|k| (k.clone(), k.label())).collect();
+            segmented(ui, &mut s.default_kind, &kinds, None);
         });
     }
 
     fn attention_tab(&mut self, ui: &mut Ui) {
         ui.label("Windows notifications, only while Orbit is in the background:");
-        ui.checkbox(&mut self.settings.notify_actions, "Permissions, questions and errors");
-        ui.checkbox(&mut self.settings.notify_finished, "Responses ready");
-        hint(ui, "Notifications contain the session name and the reason, never terminal content.");
+        option(ui, &mut self.settings.notify_actions, "Permissions, questions and errors", "", None);
+        let content = "Notifications contain the session name and the reason, never terminal content.";
+        option(ui, &mut self.settings.notify_finished, "Responses ready", content, None);
         ui.add_space(space::S);
         for k in [
             StatusKind::Error,
@@ -212,51 +226,57 @@ impl App {
             self.choice = self.choose_shortcut(a, pressed);
         }
         for a in Action::ALL.iter().copied() {
-            let shortcut = self.settings.shortcut(a);
-            let default = Shortcut::parse(a.default_shortcut());
-            ui.horizontal(|ui| {
-                ui.allocate_ui_with_layout(vec2(210.0, 26.0), Layout::left_to_right(Align::Center), |ui| {
-                    ui.set_min_width(210.0);
-                    ui.label(RichText::new(a.label()).color(theme::TEXT));
-                });
-                let label = if matches!(self.choice, Some(Choice::Press(b)) if b == a) {
-                    "Press keys".into()
-                } else {
-                    shortcut.map_or("None".into(), |s| s.to_string())
-                };
-                if ui.add_sized(vec2(150.0, 26.0), egui::Button::new(label)).clicked() {
-                    self.choice = Some(Choice::Press(a));
-                }
-                if self.settings.shortcuts.contains_key(&a) {
-                    let tip = default.map(|s| match self.settings.holder(s, a) {
-                        Some(o) => belongs(s, o),
-                        None => format!("Back to {s}"),
-                    });
-                    if ui.button("Restore").on_hover_text(tip.unwrap_or_default()).clicked() {
-                        self.settings.shortcuts.remove(&a);
-                        self.choice = None;
-                    }
-                }
-                let limited = |s: Option<Shortcut>| s.is_some_and(|s| !s.works_in_terminal());
-                if a.context() == Context::Canvas {
-                    note(ui, "Canvas only", theme::MUTED)
-                        .on_hover_text("Acts when you are not typing in a terminal or a field.");
-                } else if limited(shortcut) && !limited(default) {
-                    note(ui, "Not while typing", theme::WAITING)
-                        .on_hover_text("Terminals keep plain Ctrl and Alt combinations. Use Ctrl+Shift.");
-                }
-            });
-            let conflict = match self.choice {
-                Some(Choice::Refused(b, s, owner)) if b == a => Some((s, owner)),
-                _ => self.settings.wanted(a).zip(self.settings.taken_by(a)),
-            };
-            if let Some((s, owner)) = conflict {
-                note(ui, belongs(s, owner), theme::WAITING);
-            }
+            ui.scope(|ui| self.shortcut_row(ui, a));
         }
-        if ui.button("Restore defaults").clicked() {
+        if Button::new("Restore defaults").show(ui).clicked() {
             self.settings.shortcuts.clear();
             self.choice = None;
+        }
+    }
+
+    fn shortcut_row(&mut self, ui: &mut Ui, a: Action) {
+        let shortcut = self.settings.shortcut(a);
+        let default = Shortcut::parse(a.default_shortcut());
+        ui.horizontal(|ui| {
+            let name = vec2(210.0, icon::HIT);
+            ui.allocate_ui_with_layout(name, Layout::left_to_right(Align::Center), |ui| {
+                ui.set_min_width(name.x);
+                ui.label(RichText::new(a.label()).color(theme::TEXT));
+            });
+            let label = if matches!(self.choice, Some(Choice::Press(b)) if b == a) {
+                "Press keys".into()
+            } else {
+                shortcut.map_or("None".into(), |s| s.to_string())
+            };
+            if Button::new(&label).at_least(vec2(150.0, icon::HIT)).show(ui).clicked() {
+                self.choice = Some(Choice::Press(a));
+            }
+            if self.settings.shortcuts.contains_key(&a) {
+                let tip = default.map(|s| match self.settings.holder(s, a) {
+                    Some(o) => belongs(s, o),
+                    None => format!("Back to {s}"),
+                });
+                let tip = tip.unwrap_or_default();
+                if Button::new("Restore").at_least(vec2(0.0, icon::HIT)).tip(&tip).show(ui).clicked() {
+                    self.settings.shortcuts.remove(&a);
+                    self.choice = None;
+                }
+            }
+            let limited = |s: Option<Shortcut>| s.is_some_and(|s| !s.works_in_terminal());
+            if a.context() == Context::Canvas {
+                note(ui, "Canvas only", theme::MUTED)
+                    .on_hover_text("Acts when you are not typing in a terminal or a field.");
+            } else if limited(shortcut) && !limited(default) {
+                note(ui, "Not while typing", theme::WAITING)
+                    .on_hover_text("Terminals keep plain Ctrl and Alt combinations. Use Ctrl+Shift.");
+            }
+        });
+        let conflict = match self.choice {
+            Some(Choice::Refused(b, s, owner)) if b == a => Some((s, owner)),
+            _ => self.settings.wanted(a).zip(self.settings.taken_by(a)),
+        };
+        if let Some((s, owner)) = conflict {
+            note(ui, belongs(s, owner), theme::WAITING);
         }
     }
 
@@ -290,7 +310,8 @@ fn belongs(s: Shortcut, owner: Action) -> String {
 fn take_shortcut(ui: &Ui) -> Option<Shortcut> {
     ui.input_mut(|i| {
         let (at, pressed) = i.events.iter().enumerate().find_map(|(at, e)| match e {
-            Event::Key { key, pressed: true, modifiers, .. } => {
+            // The Enter that started this may still be down.
+            Event::Key { key, pressed: true, repeat: false, modifiers, .. } => {
                 Some((at, Shortcut::pressed(*key, *modifiers)?))
             }
             _ => None,

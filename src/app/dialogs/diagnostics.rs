@@ -2,12 +2,12 @@
 
 use std::time::{Duration, Instant};
 
-use eframe::egui::{self, RichText, Ui, vec2};
+use eframe::egui::{Color32, Sense, Ui, pos2, vec2};
 
 use crate::app::App;
-use crate::app::widgets::hint;
+use crate::app::widgets::{hint, text};
 use crate::platform::process::{Usage, own_usage, pid_usage};
-use crate::theme;
+use crate::theme::{self, icon, size, space};
 
 /// Sampled only while the view is open.
 pub struct Diagnostics {
@@ -15,6 +15,18 @@ pub struct Diagnostics {
     own: Usage,
     cpu: f32,
     children: Vec<(String, usize, Usage, f32)>,
+}
+
+/// Line of the table. The columns have fixed widths, so each line can be a row of the list.
+fn table_line(ui: &mut Ui, name: &str, ink: Color32, cells: [String; 4]) {
+    const NAME: f32 = 180.0;
+    const CELL: f32 = 90.0;
+    let (rect, _) = ui.allocate_exact_size(vec2(NAME + 4.0 * CELL, icon::TEXT + space::XS), Sense::hover());
+    let cells = cells.iter().enumerate().map(|(i, c)| (NAME + i as f32 * CELL, CELL, c.as_str(), ink));
+    for (x, width, words, ink) in std::iter::once((0.0, NAME, name, theme::TEXT)).chain(cells) {
+        let at = pos2(rect.left() + x, rect.center().y);
+        text(ui.painter(), at, words, theme::ui_font(size::BODY), ink, width - space::M);
+    }
 }
 
 impl App {
@@ -26,43 +38,27 @@ impl App {
         ui.ctx().request_repaint_after(Duration::from_secs(2));
         let Some(d) = &self.diagnostics else { return };
         let mb = |b: u64| format!("{:.0} MB", b as f64 / 1_048_576.0);
-        egui::Grid::new("diagnostics").num_columns(5).spacing(vec2(18.0, 6.0)).show(ui, |ui| {
-            for h in ["", "Processes", "Private", "Working set", "CPU"] {
-                ui.label(RichText::new(h).color(theme::MUTED));
-            }
-            ui.end_row();
-            ui.label(RichText::new("Orbit").color(theme::TEXT));
-            ui.label("1");
-            ui.label(mb(d.own.private_bytes));
-            ui.label(mb(d.own.working_set));
-            ui.label(format!("{:.1}%", d.cpu));
-            ui.end_row();
-            for (name, n, u, cpu) in &d.children {
-                ui.add_sized(
-                    vec2(150.0, 18.0),
-                    egui::Label::new(RichText::new(name).color(theme::TEXT)).truncate(),
-                );
-                ui.label(n.to_string());
-                ui.label(mb(u.private_bytes));
-                ui.label(mb(u.working_set));
-                ui.label(format!("{cpu:.1}%"));
-                ui.end_row();
-            }
-        });
+        table_line(ui, "", theme::MUTED, ["Processes", "Private", "Working set", "CPU"].map(Into::into));
+        let mut usage = |name: &str, processes: usize, u: &Usage, cpu: f32| {
+            let cells = [processes.to_string(), mb(u.private_bytes), mb(u.working_set), format!("{cpu:.1}%")];
+            table_line(ui, name, theme::SECONDARY, cells);
+        };
+        usage("Orbit", 1, &d.own, d.cpu);
+        for (name, n, u, cpu) in &d.children {
+            usage(name, *n, u, *cpu);
+        }
         ui.separator();
         let mut times = self.frame_times.clone();
         times.sort_by(f32::total_cmp);
         if !times.is_empty() {
             let at = |q: f32| times[((times.len() - 1) as f32 * q) as usize];
-            ui.label(format!("Frame work: median {:.1} ms, 95th percentile {:.1} ms", at(0.5), at(0.95)));
+            let work = format!("Frame work: median {:.1} ms, 95th percentile {:.1} ms", at(0.5), at(0.95));
+            ui.label(work);
         }
         if let Some(h) = &self.hub {
             use std::sync::atomic::Ordering::Relaxed;
-            ui.label(format!(
-                "Claude events: {} accepted, {} rejected",
-                h.accepted.load(Relaxed),
-                h.rejected.load(Relaxed)
-            ));
+            let (accepted, rejected) = (h.accepted.load(Relaxed), h.rejected.load(Relaxed));
+            ui.label(format!("Claude events: {accepted} accepted, {rejected} rejected"));
         }
         hint(ui, format!("Data folder: {}", self.dir.display()));
         hint(ui, format!("Orbit {}", env!("CARGO_PKG_VERSION")));

@@ -611,7 +611,7 @@ fn dashed(p: &Painter, r: Rect, stroke: Stroke) {
 }
 
 fn signs(p: &Painter, r: Rect, look: &Look, mark: Mark) {
-    let grey = Stroke::new(2.0, theme::FOCUS);
+    let grey = Stroke::new(2.0, theme::SELECTED);
     let white = Stroke::new(2.0, OWNER);
     match look.sign {
         Sign::RailCorners => {
@@ -643,10 +643,10 @@ fn signs(p: &Painter, r: Rect, look: &Look, mark: Mark) {
         }
         Sign::Tab => {
             if mark.selected {
-                p.rect_stroke(r.expand(3.0), 8.0, Stroke::new(1.0, theme::FOCUS), StrokeKind::Outside);
+                p.rect_stroke(r.expand(3.0), 8.0, Stroke::new(1.0, theme::SELECTED), StrokeKind::Outside);
                 let o = r.expand(3.0);
                 for c in [o.left_top(), o.right_top(), o.right_bottom(), o.left_bottom()] {
-                    p.rect_filled(Rect::from_center_size(c, Vec2::splat(6.0)), 0.0, theme::FOCUS);
+                    p.rect_filled(Rect::from_center_size(c, Vec2::splat(6.0)), 0.0, theme::SELECTED);
                 }
             }
             if mark.owner {
@@ -1202,7 +1202,7 @@ fn contrast() {
         ("Response ready", theme::FINISHED),
         ("Rate limited", theme::LIMITED),
         ("Keyboard owner", OWNER),
-        ("Selection", theme::FOCUS),
+        ("Selection", theme::SELECTED),
     ];
     let names: Vec<&str> = surfaces.iter().map(|s| s.0).collect();
     println!("| Role | Value | {} |", names.join(" | "));
@@ -1225,7 +1225,7 @@ fn contrast() {
         );
     }
     println!("\nTyping tag text on its fill: {:.1}", theme::contrast(theme::CANVAS, OWNER));
-    println!("Keyboard owner against selection: {:.1}", theme::contrast(OWNER, theme::FOCUS));
+    println!("Keyboard owner against selection: {:.1}", theme::contrast(OWNER, theme::SELECTED));
 }
 
 // ---- Window ---------------------------------------------------------------------------------------

@@ -41,6 +41,15 @@ impl Drop for Handle {
     }
 }
 
+/// The Windows setting "Animation effects". Counts as on when Windows does not answer.
+pub fn animations_enabled() -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW};
+    let mut on: windows_sys::core::BOOL = 1;
+    // SAFETY: Windows writes one BOOL, for which the pointer is valid.
+    let answered = unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut on).cast(), 0) };
+    answered == 0 || on != 0
+}
+
 /// Current time in 100 ns ticks since 1601. Shared clock between Orbit and the hook bridge.
 pub fn filetime_now() -> u64 {
     use windows_sys::Win32::System::SystemInformation::GetSystemTimePreciseAsFileTime;

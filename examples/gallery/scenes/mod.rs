@@ -1,6 +1,7 @@
 //! What each capture shows. One file per family; a new family adds its file to `all`.
 
 mod canvas;
+mod controls;
 mod dialogs;
 mod menus;
 mod messages;
@@ -10,6 +11,7 @@ mod start;
 use std::fs::File;
 use std::path::Path;
 
+use eframe::egui;
 use orbit::app::Start;
 use orbit::app::status::Kind as Status;
 use orbit::geometry::{GAP, Rect, bounds};
@@ -32,6 +34,10 @@ pub struct Scene {
     pub undo: fn() -> Vec<Step>,
     /// The scene is a question that Escape does not close.
     pub stays: bool,
+    /// Drawn over the window.
+    pub draw: Option<fn(&mut egui::Ui)>,
+    /// The window acts as the one that has the keyboard, which shows where the keyboard is.
+    pub focused: bool,
 }
 
 /// Starting point for the entries of a family.
@@ -43,10 +49,14 @@ const SCENE: Scene = Scene {
     shows: "",
     undo: Vec::new,
     stays: false,
+    draw: None,
+    focused: false,
 };
 
 pub fn all() -> impl Iterator<Item = &'static Scene> {
-    [start::SCENES, canvas::SCENES, menus::SCENES, dialogs::SCENES, messages::SCENES].into_iter().flatten()
+    let families =
+        [start::SCENES, canvas::SCENES, menus::SCENES, dialogs::SCENES, controls::SCENES, messages::SCENES];
+    families.into_iter().flatten()
 }
 
 pub fn find(name: &str) -> Option<&'static Scene> {

@@ -3,7 +3,8 @@
 use eframe::egui::{Align2, Context, RichText, Sense, Vec2};
 
 use super::floating;
-use crate::app::widgets::{hint, primary};
+use crate::app::controls::Button;
+use crate::app::widgets::hint;
 use crate::app::{App, CliState};
 use crate::icons::{self, Icon};
 use crate::settings::Action;
@@ -20,7 +21,7 @@ impl App {
                 ui.label(RichText::new("Open your first terminal").font(theme::semibold(size::TITLE)).color(theme::TEXT));
                 ui.label(RichText::new("Place Claude Code sessions and shells side by side, then zoom out to see which ones need you.").color(theme::SECONDARY));
                 ui.add_space(space::M);
-                if primary(ui, true, "New terminal").clicked() {
+                if Button::main("New terminal").show(ui).clicked() {
                     self.actions.push(Action::NewTerminal);
                 }
                 if let Some(s) = self.settings.shortcut(Action::NewTerminal) {

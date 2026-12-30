@@ -2,11 +2,12 @@
 
 use std::time::Duration;
 
-use eframe::egui::{Key, Modifiers, PointerButton, pos2};
+use eframe::App as _;
+use eframe::egui::{Event, Key, Modifiers, PointerButton, pos2};
 use orbit::app::{HEADER, PAD};
 use orbit::settings::{Action, Shortcut};
 
-use super::{CTRL, CTRL_SHIFT, Ui};
+use super::{CTRL, CTRL_SHIFT, Ui, press};
 
 #[test]
 fn keys_reach_only_the_active_terminal() {
@@ -152,7 +153,9 @@ fn a_canvas_key_does_nothing_while_the_camera_goes_to_the_active_terminal() {
     ui.frame(vec![]);
     ui.app.focus_session(&id);
     ui.letter(Key::R, "r");
+    ui.key(Key::Tab, Modifiers::NONE);
     assert!(ui.app.camera_flying() && !ui.app.dialog_open());
+    assert!(ui.rings().is_empty(), "Tab was typed ahead");
 
     ui.until("the end of the flight", |a| !a.camera_flying());
     ui.app.doc.current_mut().camera.zoom = 0.2;
@@ -167,9 +170,7 @@ fn a_canvas_key_does_nothing_while_the_camera_goes_to_the_active_terminal() {
 fn a_canvas_key_does_nothing_while_a_menu_is_open() {
     let mut ui = Ui::new();
     let at = pos2(1300.0, 800.0);
-    ui.button(at, PointerButton::Secondary, true);
-    ui.button(at, PointerButton::Secondary, false);
-    ui.settle();
+    ui.menu_at(at);
     assert_eq!(ui.texts("Arrange all").len(), 1);
     ui.key(Key::F2, Modifiers::NONE);
     assert!(ui.app.notices().is_empty());
@@ -264,4 +265,272 @@ fn choosing_a_shortcut_refuses_one_in_use_and_escape_only_cancels() {
     ui.click_text("Ctrl+Shift+P");
     ui.key(Key::K, CTRL_SHIFT);
     assert!(ui.app.settings.shortcuts.is_empty());
+}
+
+#[test]
+fn keys_typed_into_a_terminal_that_has_just_ended_press_nothing() {
+    let mut ui = Ui::new();
+    let id = ui.add("echo", &["echo", "E"], 100.0);
+    ui.wait(&id, "echo E ready");
+    ui.click(ui.at(&id, 0.5, 0.6));
+    ui.text("exit");
+    ui.key(Key::Enter, Modifiers::NONE);
+    ui.until("the end", |a| a.terminal(&id).is_some_and(|t| !t.pty().is_running()));
+    ui.settle();
+    // The pointer is over the frame, so its buttons are there to be pressed.
+    for key in [Key::Tab, Key::Enter, Key::Tab, Key::Space, Key::Tab, Key::Enter] {
+        ui.key(key, Modifiers::NONE);
+        assert!(ui.rings().is_empty(), "{key:?}");
+    }
+    ui.settle();
+    assert_eq!(ui.app.doc.current().sessions.len(), 1, "closed without a question");
+    assert!(!ui.app.terminal(&id).unwrap().pty().is_running(), "started again");
+    // Once the user has left it, Tab goes from control to control.
+    ui.click(pos2(1300.0, 800.0));
+    ui.key(Key::Tab, Modifiers::NONE);
+    assert_eq!(ui.rings().len(), 1);
+}
+
+#[test]
+fn a_held_key_stays_with_what_it_was_pressed_for() {
+    let mut ui = Ui::new();
+    let id = ui.add("raw", &["raw"], 100.0);
+    ui.wait(&id, "raw ready");
+    let name = |ui: &Ui| ui.app.doc.current().session(&id).unwrap().name.clone();
+    ui.app.activate(None);
+    ui.show(Action::Palette);
+    ui.text("raw");
+    ui.settle();
+    for _ in 0..6 {
+        ui.frame(vec![press(Key::Enter, true, Modifiers::NONE)]);
+    }
+    std::thread::sleep(Duration::from_millis(200));
+    ui.settle();
+    assert!(!ui.app.dialog_open() && !ui.screen(&id).contains("<0d>"), "{}", ui.screen(&id));
+    ui.frame(vec![press(Key::Enter, false, Modifiers::NONE)]);
+    // The terminal had the keyboard at the release, but the next Enter is a new one everywhere.
+    ui.show(Action::Rename);
+    ui.text("2");
+    ui.key(Key::Enter, Modifiers::NONE);
+    assert!(!ui.app.dialog_open() && name(&ui) == "raw2", "{}", name(&ui));
+    ui.key(Key::Enter, Modifiers::NONE);
+    ui.wait(&id, "<0d>");
+
+    // The other way round.
+    let a = || vec![press(Key::A, true, Modifiers::NONE), Event::Text("a".into())];
+    ui.app.activate(Some(&id));
+    ui.frame(a());
+    ui.wait(&id, "<61>");
+    ui.show(Action::Rename);
+    (0..3).for_each(|_| ui.frame(a()));
+    ui.frame(vec![press(Key::A, false, Modifiers::NONE)]);
+    ui.key(Key::Enter, Modifiers::NONE);
+    assert_eq!(name(&ui), "raw2", "a letter meant for the terminal");
+
+    // The same for a key of which Windows does not say where it is.
+    let enter = |pressed| Event::Key {
+        key: Key::Enter,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    for name_so_far in ["raw23", "raw233"] {
+        ui.show(Action::Rename);
+        ui.text("3");
+        ui.frame(vec![enter(true)]);
+        assert!(!ui.app.dialog_open() && name(&ui) == name_so_far, "{}", name(&ui));
+        ui.frame(vec![enter(true)]);
+        ui.frame(vec![enter(false)]);
+    }
+
+    // Windows does not report the release when another window takes the keyboard.
+    ui.app.activate(Some(&id));
+    ui.frame(vec![press(Key::B, true, Modifiers::NONE), Event::Text("b".into())]);
+    ui.refocus();
+    ui.show(Action::Rename);
+    ui.frame(vec![press(Key::B, true, Modifiers::NONE), Event::Text("b".into())]);
+    ui.key(Key::Enter, Modifiers::NONE);
+    assert_eq!(name(&ui), "raw233b");
+}
+
+/// Gives output that should not come the time to come.
+fn wait_for_nothing(ui: &mut Ui) {
+    std::thread::sleep(Duration::from_millis(250));
+    ui.settle();
+}
+
+#[test]
+fn a_key_that_orbit_used_does_not_reach_the_terminal_while_it_stays_down() {
+    let mut ui = Ui::new();
+    let id = ui.add("raw", &["raw"], 100.0);
+    ui.wait(&id, "raw ready");
+    ui.click(ui.at(&id, 0.5, 0.6));
+    for action in [Action::Queue, Action::FindInTerminal] {
+        ui.app.trigger(action);
+        ui.settle();
+        // The find bar is open, but the terminal has the keyboard.
+        ui.app.activate(Some(&id));
+        (0..4).for_each(|_| ui.frame(vec![press(Key::Escape, true, Modifiers::NONE)]));
+        ui.frame(vec![press(Key::Escape, false, Modifiers::NONE)]);
+        assert!(ui.texts("No session needs your attention").is_empty() && ui.rings().is_empty());
+    }
+    let r = ui.rect(&id);
+    let left = pos2((r.x + PAD) as f32, (r.y + HEADER + PAD) as f32 + 8.0);
+    ui.drag(left, pos2(left.x + 23.0, left.y), PointerButton::Primary);
+    (0..4).for_each(|_| ui.frame(vec![press(Key::C, true, CTRL)]));
+    ui.frame(vec![press(Key::C, false, CTRL)]);
+    assert_eq!(ui.app.test_clipboard.as_deref(), Some("raw"));
+    wait_for_nothing(&mut ui);
+    assert!(!ui.screen(&id).contains('<'), "{}", ui.screen(&id));
+    // A new press is for the program.
+    ui.key(Key::C, CTRL);
+    ui.wait(&id, "<03>");
+    ui.key(Key::Escape, Modifiers::NONE);
+    ui.wait(&id, "<1b>");
+}
+
+#[test]
+fn a_key_counts_once_when_the_window_could_not_be_drawn_in_between() {
+    let mut ui = Ui::new();
+    let id = ui.add("raw", &["raw"], 100.0);
+    ui.wait(&id, "raw ready");
+    // eframe asks what to do with its input, keeps it, and asks again with what came since.
+    let late = |ui: &mut Ui, first: Vec<Event>, then: Vec<Event>| {
+        let mut input = ui.input(first);
+        ui.app.raw_input_hook(&ui.ctx, &mut input);
+        ui.app.raw_input_hook(&ui.ctx, &mut input);
+        input.events.extend(then);
+        ui.draw(input);
+    };
+    ui.show(Action::Settings);
+    late(&mut ui, vec![press(Key::Enter, true, Modifiers::NONE)], vec![]);
+    ui.frame(vec![press(Key::Enter, false, Modifiers::NONE)]);
+    assert!(!ui.app.dialog_open(), "Done");
+
+    ui.app.activate(Some(&id));
+    let typed = |k, t: &str| vec![press(k, true, Modifiers::NONE), Event::Text(t.into())];
+    late(&mut ui, typed(Key::A, "a"), typed(Key::B, "b"));
+    ui.wait(&id, "<62>");
+    wait_for_nothing(&mut ui);
+    let screen = ui.screen(&id);
+    assert!(screen.matches("<61>").count() == 1 && screen.matches("<62>").count() == 1, "{screen}");
+}
+
+#[test]
+fn a_dialog_open_over_a_terminal_keeps_the_keyboard() {
+    let mut ui = Ui::new();
+    let id = ui.add("raw", &["raw"], 100.0);
+    ui.wait(&id, "raw ready");
+    ui.show(Action::Rename);
+    // A click on a notification of Windows does this at any moment.
+    ui.app.focus_session(&id);
+    ui.settle();
+    ui.text("2");
+    ui.key(Key::Enter, Modifiers::NONE);
+    assert_eq!(ui.app.doc.current().session(&id).unwrap().name, "raw2");
+}
+
+#[test]
+fn held_down_zoom_and_paste_repeat_and_space_does_not() {
+    let mut ui = Ui::new();
+    let id = ui.add("raw", &["raw"], 100.0);
+    ui.wait(&id, "raw ready");
+    ui.app.activate(None);
+    let mut zoom = ui.app.doc.current().camera.zoom;
+    for held in 1..4 {
+        ui.frame(vec![press(Key::ArrowDown, true, CTRL_SHIFT)]);
+        ui.frame(vec![]);
+        let now = ui.app.doc.current().camera.zoom;
+        assert!(now < zoom, "after {held}: {now}");
+        zoom = now;
+    }
+    ui.frame(vec![press(Key::ArrowDown, false, CTRL_SHIFT)]);
+
+    ui.show(Action::Settings);
+    ui.tab_to("Show the dot grid");
+    let grid = ui.app.settings.show_grid;
+    for held in 1..4 {
+        ui.frame(vec![press(Key::Space, true, Modifiers::NONE), Event::Text(" ".into())]);
+        ui.frame(vec![]);
+        assert_eq!(ui.app.settings.show_grid, !grid, "after {held}");
+    }
+    ui.frame(vec![press(Key::Space, false, Modifiers::NONE)]);
+    ui.key(Key::Escape, Modifiers::NONE);
+
+    ui.app.doc.current_mut().camera = Default::default();
+    ui.app.activate(Some(&id));
+    ui.settle();
+    ui.app.test_clipboard = Some("x".into());
+    (0..3).for_each(|_| ui.frame(vec![press(Key::V, true, CTRL)]));
+    ui.until("three pastes", |a| a.terminal(&id).unwrap().screen_text().matches("<78>").count() == 3);
+}
+
+#[test]
+fn a_shortcut_held_down_acts_once() {
+    let mut ui = Ui::new();
+    let id = ui.add("raw", &["raw"], 100.0);
+    ui.wait(&id, "raw ready");
+    ui.app.settings.shortcuts.insert(Action::Queue, "F9".into());
+    ui.app.activate(None);
+    for held in 1..5 {
+        ui.frame(vec![press(Key::F9, true, Modifiers::NONE)]);
+        ui.frame(vec![]);
+        assert_eq!(ui.texts("No session needs your attention").len(), 1, "after {held}");
+    }
+}
+
+#[test]
+fn a_button_with_the_ring_keeps_enter_from_the_active_terminal() {
+    let mut ui = Ui::new();
+    let id = ui.add("raw", &["raw"], 100.0);
+    ui.wait(&id, "raw ready");
+    ui.click(ui.at(&id, 0.5, 0.6));
+    ui.app.trigger(Action::FindInTerminal);
+    ui.settle();
+    ui.text("nothing like it");
+    ui.settle();
+    assert_eq!(ui.texts("No match").len(), 1);
+    for _ in 0..2 {
+        ui.key(Key::Tab, Modifiers::NONE);
+        assert_eq!(ui.rings().len(), 1);
+        ui.key(Key::Enter, Modifiers::NONE);
+    }
+    std::thread::sleep(Duration::from_millis(200));
+    ui.settle();
+    assert!(!ui.screen(&id).contains("<0d>"), "{}", ui.screen(&id));
+    assert!(ui.texts("No match").is_empty() && ui.rings().is_empty(), "the second button closes the bar");
+    ui.key(Key::Enter, Modifiers::NONE);
+    ui.wait(&id, "<0d>");
+}
+
+#[test]
+fn the_first_key_after_a_bar_or_dialog_is_gone_is_for_the_terminal() {
+    let mut ui = Ui::new();
+    let id = ui.add("raw", &["raw"], 100.0);
+    ui.wait(&id, "raw ready");
+    ui.click(ui.at(&id, 0.5, 0.6));
+    // The last control of each closes it.
+    let cases = [
+        (Action::FindInTerminal, 2, Key::Enter, "g"),
+        (Action::FindInTerminal, 0, Key::Escape, "h"),
+        (Action::Rename, 1, Key::Enter, "i"),
+        (Action::Rename, 0, Key::Escape, "j"),
+    ];
+    for (action, tabs, close, letter) in cases {
+        ui.app.trigger(action);
+        ui.settle();
+        (0..tabs).for_each(|_| ui.key(Key::Tab, Modifiers::NONE));
+        assert_eq!(ui.rings().len(), 1, "{action:?}");
+        ui.frame(vec![press(close, true, Modifiers::NONE)]);
+        ui.frame(vec![Event::Text(letter.into())]);
+        ui.frame(vec![press(close, false, Modifiers::NONE)]);
+        assert!(ui.rings().is_empty(), "{action:?} {close:?}");
+        ui.wait(&id, &format!("<{:02x}>", letter.as_bytes()[0]));
+    }
+    ui.menu_at(ui.at(&id, 0.5, 0.6));
+    ui.tab_to("Select all");
+    ui.frame(vec![press(Key::Enter, true, Modifiers::NONE)]);
+    ui.frame(vec![Event::Text("k".into())]);
+    ui.wait(&id, "<6b>");
 }

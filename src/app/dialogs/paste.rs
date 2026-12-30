@@ -2,9 +2,9 @@
 
 use eframe::egui::{self, Context, RichText, ScrollArea};
 
-use super::{Outcome, actions, modal, title};
+use super::{Outcome, modal, title};
 use crate::app::App;
-use crate::app::widgets::{primary, secondary};
+use crate::app::controls::{Button, actions, safe};
 use crate::theme::{self, radius, space};
 
 const PASTE_COLUMNS: usize = 56;
@@ -32,8 +32,9 @@ impl App {
             });
             let mut r = (false, false);
             actions(ui, |ui| {
-                r.0 = primary(ui, true, "Paste").clicked();
-                r.1 = secondary(ui, "Cancel").clicked();
+                r.0 = Button::main("Paste").show(ui).clicked();
+                // Enter right after pasting is a habit, and here it would run every line.
+                r.1 = safe(ui, "Cancel");
             });
             r
         });

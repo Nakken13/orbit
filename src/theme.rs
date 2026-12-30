@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use eframe::egui::{
     self, Color32, FontData, FontDefinitions, FontFamily, FontId, FontTweak, Stroke, TextStyle,
-    epaint::Shadow, epaint::text::VariationCoords, style::ScrollAnimation,
+    epaint::Shadow, epaint::text::VariationCoords, style::ScrollAnimation, style::ScrollStyle,
 };
 
 const fn c(v: u32) -> Color32 {
@@ -20,7 +20,15 @@ pub const RAISED: Color32 = c(0x1d1d20);
 pub const HOVER: Color32 = c(0x27272b);
 pub const BORDER: Color32 = c(0x2a2a2e);
 pub const BORDER_HOVER: Color32 = c(0x414147);
-pub const FOCUS: Color32 = c(0x8a8a94);
+/// What is selected, open or switched on.
+pub const SELECTED: Color32 = c(0x8a8a94);
+/// Only the ring of the control that has the keyboard. Not white, which means typing in a terminal.
+pub const FOCUS: Color32 = c(0xffffb8);
+/// The main button of a dialog under the pointer, then pressed.
+pub const MAIN_HOVER: Color32 = c(0xd6d6da);
+pub const MAIN_PRESSED: Color32 = c(0xbdbdc4);
+/// Icons and boxes of disabled controls. Their texts are `MUTED`.
+pub const DISABLED: Color32 = c(0x6a6a72);
 pub const TEXT: Color32 = c(0xededef);
 /// Slightly lighter than first proposed so small text keeps a 4.5:1 contrast on every surface.
 pub const SECONDARY: Color32 = c(0x9a9aa2);
@@ -35,6 +43,7 @@ pub const LIMITED: Color32 = c(0xab91db);
 pub const ERROR: Color32 = c(0xff5f5f);
 /// Buttons that end or delete something. Not a state.
 pub const DANGER: Color32 = c(0xf87171);
+/// Behind selected text.
 pub const SELECTION: Color32 = c(0x2f3b54);
 
 /// Muted group accents.
@@ -149,6 +158,8 @@ pub mod motion {
 
     pub const PANEL: f32 = 0.12;
     pub const CAMERA: f32 = 0.22;
+    /// How long the pointer rests on a control before its tooltip appears.
+    pub const TOOLTIP: f32 = 0.4;
     /// Ring that spreads once from a terminal that starts to alert.
     pub const PULSE: f32 = 0.9;
 
@@ -280,12 +291,17 @@ pub fn restyle(ctx: &egui::Context, scale: f32, reduced: bool) {
         v.selection.bg_fill = SELECTION;
         v.selection.stroke = edge(TEXT);
         v.hyperlink_color = FINISHED;
+        // Disabled controls have colors of their own.
+        v.disabled_alpha = 1.0;
+        // A blinking cursor would draw the window twice a second.
+        v.text_cursor.blink = false;
         let w = &mut v.widgets;
         for (state, fill, frame, text) in [
             (&mut w.noninteractive, SURFACE, BORDER, SECONDARY),
             (&mut w.inactive, RAISED, BORDER, TEXT),
             (&mut w.hovered, HOVER, BORDER_HOVER, TEXT),
-            (&mut w.active, HOVER, FOCUS, TEXT),
+            // Also what has the keyboard, which has a ring of its own.
+            (&mut w.active, HOVER, BORDER_HOVER, TEXT),
             (&mut w.open, RAISED, BORDER_HOVER, TEXT),
         ] {
             state.bg_fill = fill;
@@ -300,6 +316,13 @@ pub fn restyle(ctx: &egui::Context, scale: f32, reduced: bool) {
         s.spacing.interact_size = egui::vec2(32.0, icon::HIT);
         s.spacing.window_margin = space::L.into();
         s.spacing.menu_margin = space::XS.into();
+        s.spacing.scroll = ScrollStyle {
+            foreground_color: true,
+            dormant_background_opacity: 0.0,
+            dormant_handle_opacity: 0.4,
+            ..ScrollStyle::thin()
+        };
+        s.interaction.tooltip_delay = motion::TOOLTIP;
         (s.animation_time, s.scroll_animation) = if reduced {
             (0.0, ScrollAnimation::none())
         } else {
@@ -343,6 +366,16 @@ mod tests {
         }
         readable(CANVAS, TEXT);
         readable(TEXT, SELECTION);
+    }
+
+    #[test]
+    fn signs_of_controls_stand_out_on_every_surface() {
+        for surface in SURFACES {
+            assert!(contrast(FOCUS, surface) >= 3.0 && contrast(SELECTED, surface) >= 3.0, "{surface:?}");
+        }
+        assert!(contrast(DISABLED, SURFACE) >= 3.0);
+        // The line inside the ring separates it from the light main button.
+        assert!(contrast(CANVAS, FOCUS) >= 3.0);
     }
 
     #[test]
@@ -477,31 +510,61 @@ mod tests {
         assert_eq!(literals("Stroke::new(border::NORMAL, c); Stroke::NONE").len(), 1);
     }
 
-    #[test]
-    fn the_interface_takes_its_sizes_from_the_tokens() {
-        fn sources(dir: &Path, all: &mut Vec<PathBuf>) {
+    /// Code of the interface without its tests, by file.
+    fn interface() -> Vec<(PathBuf, String)> {
+        fn visit(dir: &Path, all: &mut Vec<(PathBuf, String)>) {
             for e in std::fs::read_dir(dir).unwrap() {
                 let path = e.unwrap().path();
                 if path.is_dir() {
-                    sources(&path, all);
+                    visit(&path, all);
                 } else if path.extension().is_some_and(|e| e == "rs") {
-                    all.push(path);
+                    let source = std::fs::read_to_string(&path).unwrap();
+                    let code = source.split("#[cfg(test)]").next().unwrap_or_default();
+                    all.push((path, code.to_owned()));
                 }
             }
         }
-        let mut files = Vec::new();
-        sources(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app"), &mut files);
-        assert!(files.len() > 30, "{} files", files.len());
-        let found: Vec<String> = files
-            .iter()
-            .flat_map(|f| {
-                let source = std::fs::read_to_string(f).unwrap();
-                let source = source.split("#[cfg(test)]").next().unwrap_or_default();
+        let mut all = Vec::new();
+        visit(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app"), &mut all);
+        assert!(all.len() > 30, "{} files", all.len());
+        all
+    }
+
+    #[test]
+    fn the_interface_takes_its_sizes_from_the_tokens() {
+        let found: Vec<String> = interface()
+            .into_iter()
+            .flat_map(|(path, code)| {
                 // The one place that makes strokes.
-                let source = source.replace("Stroke::new(border::whole(", "");
-                literals(&source).into_iter().map(move |l| format!("{}: {l}", f.display()))
+                let code = code.replace("Stroke::new(border::whole(", "");
+                literals(&code).into_iter().map(move |l| format!("{}: {l}", path.display()))
             })
             .collect();
         assert!(found.is_empty(), "{} literals\n{}", found.len(), found.join("\n"));
+    }
+
+    #[test]
+    fn the_interface_uses_the_shared_controls() {
+        const OWN: &[&str] = &[
+            "egui::Button",
+            "ui.button(",
+            "ui.checkbox(",
+            "ui.radio",
+            "selectable_label(",
+            "selectable_value(",
+            "ComboBox",
+            "TextEdit::",
+            "menu_button(",
+            "Popup::menu(",
+            ".context_menu(|",
+        ];
+        let others = interface().into_iter().filter(|(p, _)| !p.parent().unwrap().ends_with("app/controls"));
+        let found: Vec<String> = others
+            .flat_map(|(path, code)| {
+                let used = OWN.iter().filter(move |w| code.contains(**w));
+                used.map(move |w| format!("{}: {w}", path.display()))
+            })
+            .collect();
+        assert!(found.is_empty(), "widgets of egui without the states of Orbit\n{}", found.join("\n"));
     }
 }

@@ -1,7 +1,7 @@
 //! What is drawn: contrast and size of texts, words of the states, movement.
 
 use eframe::egui::epaint::Shape;
-use eframe::egui::{Color32, Event, Key, PointerButton, Pos2, pos2};
+use eframe::egui::{Color32, Event, Key, Pos2, pos2};
 use orbit::app::Start;
 use orbit::app::status::Kind as Status;
 use orbit::geometry::{Camera, Rect, bounds, point};
@@ -116,9 +116,7 @@ fn every_text_is_readable_where_it_is_drawn() {
     ui.key(Key::Escape, Default::default());
 
     let empty = pos2(30.0, 500.0);
-    ui.button(empty, PointerButton::Secondary, true);
-    ui.button(empty, PointerButton::Secondary, false);
-    ui.settle();
+    ui.menu_at(empty);
     let item = ui.texts("Fit all")[0];
     ui.frame(vec![Event::PointerMoved(item)]);
     ui.settle();

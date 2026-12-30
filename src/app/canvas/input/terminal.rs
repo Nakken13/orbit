@@ -34,12 +34,12 @@ impl App {
                 self.focus_session(id);
                 return;
             }
-            self.active = Some(id.to_owned());
+            self.give_keyboard(id);
             self.select_only(id);
             self.raise(id);
             return;
         }
-        self.active = Some(id.to_owned());
+        self.give_keyboard(id);
         self.select_only(id);
         self.raise(id);
         let Some((col, row, side)) = self.cell_at(id, p) else { return };

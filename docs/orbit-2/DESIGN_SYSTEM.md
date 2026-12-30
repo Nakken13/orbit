@@ -27,6 +27,8 @@ Contrast measured with `design_lab contrast` on each surface. A dash means the p
 | Rate limited | `#AB91DB` | 7.3 | 7.0 | 6.8 | 6.6 | 6.2 | 5.5 |
 | Keyboard owner | `#FFFFFF` | 19.7 | 18.9 | 18.2 | 17.7 | 16.8 | 14.9 |
 | Selection | `#8A8A94` | 5.8 | 5.5 | 5.3 | 5.2 | 4.9 | 4.4 |
+| Keyboard focus | `#FFFFB8` | 19.0 | 18.2 | 17.6 | 17.1 | 16.2 | 14.3 |
+| Disabled icon or box | `#6A6A72` | - | - | 3.4 | - | - | - |
 
 Muted gives 4.46 on header, 4.2 on raised and 3.7 on hover: use Secondary there.
 
@@ -42,7 +44,7 @@ Tint of a group over the canvas: 5% of its accent, 10% when collapsed. Muted tex
 
 Other pairs: Typing tag, `#0B0B0C` on `#FFFFFF`, 19.7; keyboard owner against selection, 3.4. Decoration without a contrast target: grid `#242426`, border `#2A2A2E`, hover border `#414147`; a border is never the only sign of a control.
 
-Text needs 4.5:1, controls and state marks 3:1. Color is never the only sign. White rail and tag mean typing, `#8A8A94` means selected, state colors mean state only. The keyboard focus of ordinary controls is still open (`e02-control-states`): none of these three.
+Text needs 4.5:1, controls and state marks 3:1. Color is never the only sign. White rail and tag mean typing, `#8A8A94` means selected, state colors mean state only. A pale yellow ring, `#FFFFB8`, means that a control has the keyboard, and nothing else.
 
 ## Scales
 
@@ -63,7 +65,35 @@ All sizes in this document are logical pixels.
 
 Button (main, normal, destructive), icon button with tooltip and shortcut, segmented control, text field, checkbox row, menu, dropdown, list row, panel, tab strip, notice, confirmation, tooltip, state badge, empty, loading, error and unavailable states.
 
-Each interactive component has: rest, hover, pressed, keyboard focus, selected, disabled with a reason.
+Each interactive component has: rest, hover, pressed, keyboard focus, selected, disabled with a reason. They are in `src/app/controls/`; interface code uses them and not the widgets of egui, except the slider. The gallery scene `controls` shows every one in every state.
+
+| Fill, border, text | Rest | Hover | Pressed | Selected, open or on | Disabled |
+|---|---|---|---|---|---|
+| Main button | Text, none, Canvas | `#D6D6DA` | `#BDBDC4` | - | none, Border, Muted |
+| Button, dropdown | Raised, Border, Text | Hover, Hover border, Text | Canvas, Hover border, Text | as hover | none, Border, Muted |
+| Destructive button | Raised, red at 60%, red | Hover, red, red | Canvas, red, red | - | none, Border, Muted |
+| Icon button, segment | none, none, Secondary | Hover, none, Text | Canvas, none, Text | Hover, Selection, Text | none, none, Muted |
+| Tab: the border is a line below | none, none, Secondary | none, Hover border, Text | none, Selection, Text | none, Selection, Text | none, none, Muted |
+| Text field | Canvas, Border, Text | Canvas, Hover border, Text | as hover | - | none, Border, Muted |
+| Checkbox with label, menu entry | none, none, Text | Hover, none, Text | Canvas, none, Text | a check mark | none, none, Muted |
+| List row | none, none, Text | Hover, none, Text | Canvas, none, Text | Hover, Selection, Text | none, none, Muted |
+
+Keyboard focus adds a ring to any of these: 2 wide in `#FFFFB8`, wholly inside the control, then a line of 1 in Canvas that separates it from a light button. A control keeps 4 px free inside for it. Nothing else changes, so a selected and a focused row can be told apart. A click does not give a button the ring.
+
+Keyboard:
+
+- Tab goes through the controls, not through the canvas and the minimap. In a list the row that gets the focus comes into view.
+- Enter and Space press the control with the ring. When no control has it and no list is open, Enter presses the main button; a one-line field gives the focus up at Enter, so there Enter confirms.
+- A key that stays down belongs to what it was pressed for. It never answers a dialog that has just opened, and never reaches a terminal that has just got the keyboard. A shortcut acts once for each press, except zoom and paste.
+- Escape closes what is on top: a menu, then the dialog.
+- A choice with the keyboard closes its menu and gives the ring back to the button that opened it.
+- When something could be lost, on closing, ending, deleting or pasting several lines, the safe answer has the ring from the start.
+- One exception: the question to restore workspaces has no default answer and Escape does not close it, because it appears by itself, maybe while the user types. "New terminal" after a new worktree also appears by itself: Enter does nothing there until the user has typed, clicked or pressed Tab.
+- While a control has the ring, the single keys of the canvas do not act. A terminal that gets the keyboard takes the ring away, and gets nothing while a control has it. Tab does nothing while the active terminal cannot take it yet, or has just ended.
+
+Lists show whole rows or none. Each thing put in a list is a row; a control and the text that explains it go in one `Ui::scope`. A line at the bottom means that more follows. The scroll bar is in the margin, so rows are as wide as what is above them.
+
+Movement is reduced when Windows has its animation effects off or when the switch in the settings is on.
 
 Rules: one main button per dialog; the safe answer has the focus in a destructive confirmation; Escape closes the topmost surface; a tooltip appears after 400 ms with the shortcut; menus use the same words as the palette.
 
@@ -162,4 +192,4 @@ Known limits, for later tasks:
 - The panel can cover part of a neighbour card, also just after Focus; marks out of view can cover text of neighbour cards (`e02-shell-layout`, `e02-compact-scaling`).
 - The corners inside a card are grey on the alert border: check them with real sessions.
 
-Not rendered or not tested: the minimap opened from Map, the panel that becomes a bar near the active terminal at normal size, minimap or load turned off, a long workspace name, the tooltip and hover of any control, keyboard focus of controls, movement, real terminals under the new header. Regular overview cards were drawn only as a fixed choice, since the three sizes give Roomy and Compact. No color-blind person has tried the colors. The images of this section have a reduced palette: do not sample colors from them.
+Not rendered or not tested: the minimap opened from Map, the panel that becomes a bar near the active terminal at normal size, minimap or load turned off, a long workspace name, movement, real terminals under the new header. Regular overview cards were drawn only as a fixed choice, since the three sizes give Roomy and Compact. No color-blind person has tried the colors. The images of this section have a reduced palette: do not sample colors from them.

@@ -1,10 +1,10 @@
 //! Naming a workspace, terminal, group or template.
 
-use eframe::egui::{Context, Key};
+use eframe::egui::Context;
 
-use super::{Dialog, Outcome, actions, autofocus, modal, title};
+use super::{Dialog, Outcome, modal, title};
 use crate::app::App;
-use crate::app::widgets::{primary, secondary};
+use crate::app::controls::{Button, Field, actions, answer, autofocus};
 use crate::model::{Group, Session, Template, Workspace};
 
 pub enum Naming {
@@ -47,12 +47,11 @@ impl App {
     ) -> Outcome {
         let ((ok, cancel), dismissed) = modal(ctx, 340.0, |ui| {
             title(ui, heading);
-            let r = autofocus(ui, value, "Name", 320.0);
-            let enter = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-            let mut result = (enter, false);
+            autofocus(ui, Field::new(value).hint("Name"));
+            let mut result = (false, false);
             actions(ui, |ui| {
-                result.0 |= primary(ui, !value.trim().is_empty(), "Save").clicked();
-                result.1 = secondary(ui, "Cancel").clicked();
+                result.0 = answer(ui, "Save", value.trim().is_empty().then_some("Enter a name"));
+                result.1 = Button::new("Cancel").show(ui).clicked();
             });
             result
         });

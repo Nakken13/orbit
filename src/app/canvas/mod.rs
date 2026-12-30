@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use eframe::egui::{self, Painter, Pos2, Rect, Sense, Shape, Ui, Vec2, pos2, vec2};
 
 use super::App;
+use super::controls::context_menu;
 use crate::geometry::{self as geo, point};
 use crate::model::Session;
 use crate::terminal::NEVER;
@@ -56,7 +57,8 @@ impl App {
 
     pub(super) fn draw_canvas(&mut self, ui: &mut Ui) {
         let area = ui.max_rect();
-        let response = ui.interact(area, ui.scope_id().with("canvas"), Sense::click_and_drag());
+        // Not focusable, so Tab goes from control to control and skips the canvas.
+        let response = ui.interact(area, ui.scope_id().with("canvas"), Sense::CLICK | Sense::DRAG);
         self.gestures(ui, &response);
         self.paint(ui, area);
         if response.secondary_clicked()
@@ -64,7 +66,7 @@ impl App {
         {
             self.open_menu_at(p);
         }
-        response.context_menu(|ui| self.context_menu(ui));
+        context_menu(&response, |ui| self.context_menu(ui));
     }
 
     fn paint(&mut self, ui: &mut Ui, area: Rect) {

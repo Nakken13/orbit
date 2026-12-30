@@ -285,7 +285,7 @@ impl eframe::App for Window {
     fn raw_input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
         // The person using this computer must not be able to type into the capture.
         input.events = std::mem::take(&mut self.events);
-        input.focused = false;
+        input.focused = self.scene.focused;
         if std::mem::take(&mut self.close)
             && let Some(v) = input.viewports.get_mut(&input.viewport_id)
         {
@@ -297,6 +297,9 @@ impl eframe::App for Window {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.stage.app.ui(ui, frame);
+        if let Some(draw) = self.scene.draw {
+            draw(ui);
+        }
         (self.labels, self.moved) = fixed::apply(&ctx);
         // A discarded pass is drawn again; the script moves on once per frame.
         if !ctx.will_discard() {
@@ -337,7 +340,8 @@ pub fn run(scene: &'static Scene, base: PathBuf, views: Vec<View>) -> ! {
             let mut app = App::with_dir(&cc.egui_ctx, base.clone());
             // The clipboard belongs to whoever is using the computer.
             app.test_clipboard = Some(String::new());
-            cc.egui_ctx.all_styles_mut(|s| s.visuals.text_cursor.blink = false);
+            // The setting of this computer would show in the settings.
+            app.animations = || true;
             Ok(Box::new(Window::new(app, &base, scene, views)))
         }),
     );

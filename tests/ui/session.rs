@@ -65,7 +65,12 @@ fn favorite_folders_survive_a_restart_and_fill_the_dialog() {
     ui.key(Key::Tab, Modifiers::NONE);
     ui.key(Key::Tab, Modifiers::NONE);
     ui.key(Key::Space, Modifiers::NONE);
-    ui.key(Key::Enter, Modifiers::NONE);
+    // The favorite still has the keyboard, so Enter would press it again.
+    ui.click_text("Open");
     assert!(!ui.app.dialog_open());
-    assert_eq!(ui.app.doc.current().sessions.last().unwrap().cwd, Some(home));
+    let session = ui.app.doc.current().sessions.last().unwrap();
+    assert_eq!(session.cwd, Some(home));
+    // A program that is still starting when the test ends would stay behind.
+    let id = session.id.clone();
+    ui.until("the terminal to start", |a| a.terminal(&id).is_some());
 }

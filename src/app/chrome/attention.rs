@@ -1,14 +1,15 @@
 //! Attention bar and queue.
 
-use eframe::egui::{self, Align, Align2, Context, Layout, Rect, Sense, Ui, Vec2, pos2, vec2};
+use eframe::egui::{self, Align, Align2, Context, Layout, Rangef, Rect, Ui, Vec2, pos2, vec2};
 
 use super::floating;
 use crate::app::App;
+use crate::app::controls::{Button, icon_button, icon_label_button, row, scroll};
 use crate::app::status::{Attention, Kind as StatusKind, count, elapsed};
-use crate::app::widgets::{hint, icon_button, icon_label_button, icon_toggle, panel, text};
+use crate::app::widgets::{hint, panel, text};
 use crate::icons::{self, Icon};
 use crate::settings::Action;
-use crate::theme::{self, bar, icon, radius, size, space};
+use crate::theme::{self, bar, icon, size, space};
 
 impl App {
     pub(super) fn attention_bar(&mut self, ctx: &Context, queue: &[Attention]) {
@@ -58,7 +59,7 @@ impl App {
                         }
                     }
                     let tip = self.tip(Action::Queue);
-                    if icon_toggle(ui, Icon::Bell, &tip, self.queue_open).clicked() {
+                    if Button::icon(Icon::Bell, &tip).on(self.queue_open).show(ui).clicked() {
                         self.queue_open = !self.queue_open;
                     }
                 });
@@ -77,7 +78,8 @@ impl App {
                     ui.add_space(space::S);
                     return;
                 }
-                egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
+                let room = ui.ctx().content_rect().bottom() - ui.cursor().top() - bar::EDGE;
+                scroll(ui, "queue", Rangef::new(0.0, room.min(420.0)), |ui| {
                     ui.spacing_mut().item_spacing.y = space::XS;
                     for a in queue {
                         self.queue_row(ui, a, now);
@@ -88,11 +90,16 @@ impl App {
     }
 
     fn queue_row(&mut self, ui: &mut Ui, a: &Attention, now: u64) {
-        let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 46.0), Sense::click());
-        let inside = ui.rect_contains_pointer(rect);
-        if inside || r.has_focus() {
-            ui.painter().rect_filled(rect, radius::CONTROL, theme::RAISED);
+        let r = row(ui, 46.0, false, || format!("{}: {}", a.name, a.status.describe()), None);
+        if r.clicked() {
+            self.queue_open = false;
+            self.focus_session(&a.id);
         }
+        let rect = r.rect;
+        if !ui.is_rect_visible(rect) {
+            return;
+        }
+        let inside = ui.rect_contains_pointer(rect);
         let quiet = !a.status.alerting();
         let color = if quiet { theme::alpha(a.status.kind.color(), 0.6) } else { a.status.kind.color() };
         let p = ui.painter().clone();
@@ -150,17 +157,6 @@ impl App {
                 theme::ui_font(size::SMALL),
                 if quiet { theme::SECONDARY } else { color },
             );
-        }
-        r.widget_info(|| {
-            egui::WidgetInfo::labeled(
-                egui::Role::Button,
-                true,
-                format!("{}: {}", a.name, a.status.describe()),
-            )
-        });
-        if r.clicked() {
-            self.queue_open = false;
-            self.focus_session(&a.id);
         }
     }
 }

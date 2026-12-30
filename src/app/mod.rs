@@ -4,6 +4,8 @@ mod camera;
 mod canvas;
 pub(crate) mod chrome;
 mod clipboard;
+#[doc(hidden)]
+pub mod controls;
 mod dialogs;
 mod edit;
 mod keyboard;
@@ -184,6 +186,18 @@ pub struct App {
     /// Stands in for the system clipboard in tests, which must not touch the user's own.
     #[doc(hidden)]
     pub test_clipboard: Option<String>,
+    /// Asks Windows whether it allows animations. Tests answer in its place.
+    #[doc(hidden)]
+    pub animations: fn() -> bool,
+    /// The last answer. The setting can only change while another window has the focus.
+    animated: bool,
+    focused: bool,
+    /// Keys that are down.
+    keys_down: HashMap<egui::Key, keyboard::Taker>,
+    /// Events of the next frame that `route_keyboard` has already seen.
+    routed: usize,
+    /// The kind of dialog drawn in the last frame.
+    drawn_dialog: Option<std::mem::Discriminant<Dialog>>,
     /// Scale and reduced motion of the style in use.
     style: Option<(f32, bool)>,
     frame_times: Vec<f32>,
@@ -271,6 +285,12 @@ impl App {
             allow_close: false,
             clipboard: None,
             test_clipboard: None,
+            animations: crate::platform::animations_enabled,
+            animated: true,
+            focused: false,
+            keys_down: HashMap::new(),
+            routed: 0,
+            drawn_dialog: None,
             style: None,
             frame_times: Vec::new(),
             frames: 0,
@@ -320,7 +340,10 @@ impl App {
 
     #[doc(hidden)]
     pub fn activate(&mut self, id: Option<&str>) {
-        self.active = id.map(Into::into);
+        self.active = None;
+        if let Some(id) = id {
+            self.give_keyboard(id);
+        }
         self.selection = id.map(Into::into).into_iter().collect();
     }
 
@@ -348,8 +371,13 @@ impl App {
                 t.set_scrollback(self.settings.scrollback);
             }
         }
-        // Re-measured on the next frame; grids follow the new cell size.
+        // Measured again before anything is drawn; grids follow the new cell size.
         self.ratio = 0.0;
+    }
+
+    /// By the switch in the settings, or because Windows has its animations off.
+    fn reduced_motion(&self) -> bool {
+        self.settings.reduced_motion || !self.animated
     }
 
     fn save_settings(&mut self) {
@@ -481,17 +509,27 @@ impl App {
 
 impl eframe::App for App {
     fn raw_input_hook(&mut self, ctx: &Context, input: &mut egui::RawInput) {
+        // When eframe cannot draw, it keeps its input and brings it here again with what came since.
+        let new = input.events.split_off(self.routed.min(input.events.len()));
+        let seen = std::mem::replace(&mut input.events, new);
         self.route_keyboard(ctx, input);
+        input.events.splice(0..0, seen);
+        self.routed = input.events.len();
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         let started = Instant::now();
         let ctx = ui.ctx().clone();
+        self.routed = 0;
         let (focused, minimized, closing, dt) = ctx.input(|i| {
             let v = i.viewport();
             (i.focused, v.minimized == Some(true), v.close_requested(), i.stable_dt)
         });
         self.measure_font();
+        if self.frames == 0 || (focused && !self.focused) {
+            self.animated = (self.animations)();
+        }
+        self.focused = focused;
         if self.frames == 0 {
             self.reopen_sessions();
         }
@@ -502,6 +540,8 @@ impl eframe::App for App {
         for a in std::mem::take(&mut self.actions) {
             self.run(a);
         }
+        // An action may have changed the settings, and nothing can be drawn before.
+        self.measure_font();
         if closing && !self.allow_close && self.running_count() > 0 {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             self.dialog = Some(Dialog::Quit);
@@ -514,7 +554,7 @@ impl eframe::App for App {
             }
             return;
         }
-        let style = (ctx.pixels_per_point(), self.settings.reduced_motion);
+        let style = (ctx.pixels_per_point(), self.reduced_motion());
         if self.style != Some(style) {
             theme::restyle(&ctx, style.0, style.1);
             self.style = Some(style);
@@ -526,6 +566,7 @@ impl eframe::App for App {
         self.draw_canvas(ui);
         self.draw_chrome(&ctx);
         self.draw_dialogs(&ctx);
+        controls::ring_focused(&ctx);
         if self.glyphs.atlas_changed(&ctx) {
             ctx.request_discard("glyph atlas grew");
         }

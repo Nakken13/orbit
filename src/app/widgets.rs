@@ -4,16 +4,13 @@ use std::sync::Arc;
 
 use eframe::egui::text::{LayoutJob, TextWrapping};
 use eframe::egui::{
-    self, Align2, Color32, Context, FontId, Frame, Galley, Painter, Pos2, Rect, Response, Sense, Stroke,
-    StrokeKind, Ui, Vec2, pos2, vec2,
+    self, Align2, Color32, Context, FontId, Frame, Galley, Painter, Pos2, Rect, Response, Stroke, Ui, Vec2,
+    pos2,
 };
 
 use super::status::{Status, elapsed};
-use crate::icons::{self, Icon};
+use crate::icons;
 use crate::theme::{self, border, icon, radius, size, space};
-
-/// Smallest text button. Those inside a frame have the same height.
-pub const BUTTON: Vec2 = vec2(88.0, 30.0);
 
 /// Line of a width taken from `border`, in whole physical pixels.
 pub fn line(ctx: &Context, width: f32, color: Color32) -> Stroke {
@@ -48,76 +45,6 @@ pub fn panel(ctx: &Context) -> Frame {
         .stroke(line(ctx, border::NORMAL, theme::BORDER))
         .corner_radius(radius::PANEL)
         .inner_margin(space::XS)
-}
-
-/// Icon button with a tooltip that doubles as its accessible name.
-pub fn icon_button(ui: &mut Ui, icon: Icon, tip: &str) -> Response {
-    icon_toggle(ui, icon, tip, false)
-}
-
-pub fn icon_toggle(ui: &mut Ui, icon: Icon, tip: &str, on: bool) -> Response {
-    let (rect, r) = ui.allocate_exact_size(Vec2::splat(icon::HIT), Sense::click());
-    paint_button(ui, &r, rect, on);
-    let color = if !ui.is_enabled() {
-        theme::BORDER_HOVER
-    } else if r.hovered() || on || r.has_focus() {
-        theme::TEXT
-    } else {
-        theme::SECONDARY
-    };
-    icons::draw(ui.painter(), icon, Rect::from_center_size(rect.center(), Vec2::splat(icon::BAR)), color);
-    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), tip));
-    r.on_hover_text(tip)
-}
-
-/// Icon followed by a label.
-pub fn icon_label_button(ui: &mut Ui, icon: Icon, color: Color32, label: &str, tip: &str) -> Response {
-    let font = theme::ui_font(size::BODY);
-    let before = space::S + icon::BAR + space::XS;
-    let width = before + measure(ui.painter(), label, font.clone()) + space::S;
-    let (rect, r) = ui.allocate_exact_size(vec2(width, icon::HIT), Sense::click());
-    paint_button(ui, &r, rect, false);
-    let at = pos2(rect.left() + space::S + icon::BAR / 2.0, rect.center().y);
-    icons::draw(ui.painter(), icon, Rect::from_center_size(at, Vec2::splat(icon::BAR)), color);
-    text(ui.painter(), pos2(rect.left() + before, rect.center().y), label, font, theme::TEXT, width);
-    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), tip));
-    r.on_hover_text(tip)
-}
-
-fn paint_button(ui: &Ui, r: &Response, rect: Rect, on: bool) {
-    if r.is_pointer_button_down_on() || on {
-        ui.painter().rect_filled(rect, radius::CONTROL, theme::HOVER);
-    } else if r.hovered() {
-        ui.painter().rect_filled(rect, radius::CONTROL, theme::RAISED);
-    }
-    if r.has_focus() {
-        let focus = line(ui.ctx(), border::NORMAL, theme::FOCUS);
-        ui.painter().rect_stroke(rect, radius::CONTROL, focus, StrokeKind::Inside);
-    }
-}
-
-/// Primary action: light on dark, one per dialog.
-pub fn primary(ui: &mut Ui, enabled: bool, label: &str) -> Response {
-    ui.add_enabled(
-        enabled,
-        egui::Button::new(
-            egui::RichText::new(label)
-                .color(theme::CANVAS)
-                .family(egui::FontFamily::Name(theme::SEMIBOLD.into())),
-        )
-        .fill(theme::TEXT)
-        .stroke(Stroke::NONE)
-        .min_size(BUTTON),
-    )
-}
-
-pub fn danger(ui: &mut Ui, label: &str) -> Response {
-    let border = line(ui.ctx(), border::NORMAL, theme::alpha(theme::DANGER, 0.6));
-    ui.add(egui::Button::new(egui::RichText::new(label).color(theme::DANGER)).stroke(border).min_size(BUTTON))
-}
-
-pub fn secondary(ui: &mut Ui, label: &str) -> Response {
-    ui.add(egui::Button::new(label).min_size(BUTTON))
 }
 
 /// Small text that wraps.

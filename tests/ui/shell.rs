@@ -1,5 +1,7 @@
 //! Attention queue and minimap.
 
+use std::time::{Duration, Instant};
+
 use eframe::egui::{Event, Key, Modifiers, PointerButton, pos2};
 use orbit::app::Start;
 use orbit::app::status::Kind as Status;
@@ -91,4 +93,15 @@ fn the_load_bar_can_be_hidden_in_settings() {
     ui.key(Key::Escape, Modifiers::NONE);
     ui.settle();
     assert!(!ui.app.dialog_open() && ui.texts("CPU").is_empty());
+}
+
+#[test]
+fn the_shortcut_of_the_minimap_does_not_stop_the_window() {
+    let mut ui = Ui::new();
+    let id = ui.add("raw", &["raw"], 100.0);
+    ui.wait(&id, "raw ready");
+    // The font must be measured again before the terminal is drawn, or its glyphs are enormous.
+    let start = Instant::now();
+    ui.key(Key::M, CTRL_SHIFT);
+    assert!(start.elapsed() < Duration::from_secs(4), "{:?}", start.elapsed());
 }

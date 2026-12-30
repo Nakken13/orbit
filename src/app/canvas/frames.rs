@@ -38,7 +38,7 @@ impl App {
             theme::alpha(accent, if g.collapsed { theme::COLLAPSED_TINT } else { theme::GROUP_TINT }),
         );
         let edge = if selected {
-            line(p.ctx(), border::STATE, theme::FOCUS)
+            line(p.ctx(), border::STATE, theme::SELECTED)
         } else {
             line(p.ctx(), border::NORMAL, theme::alpha(accent, 0.45))
         };
@@ -109,8 +109,8 @@ impl App {
                         p.rect(
                             r,
                             radius::MARK,
-                            theme::alpha(theme::FOCUS, 0.10),
-                            line(p.ctx(), border::NORMAL, theme::FOCUS),
+                            theme::alpha(theme::SELECTED, 0.10),
+                            line(p.ctx(), border::NORMAL, theme::SELECTED),
                             StrokeKind::Inside,
                         );
                     }

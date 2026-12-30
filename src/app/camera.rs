@@ -69,7 +69,7 @@ impl App {
             *g = false;
         }
         self.select_only(id);
-        self.active = Some(id.to_owned());
+        self.give_keyboard(id);
         self.doc.current_mut().raise(id);
         self.fly_to(Camera::fitting(rect, self.free_view(), 1.25));
     }
@@ -112,7 +112,7 @@ impl App {
     pub(super) fn step_camera(&mut self, dt: f32) {
         let view = point(self.view.w, self.view.h);
         if let Some(f) = &self.flight {
-            let t = motion::progress(f.start.elapsed(), motion::CAMERA, self.settings.reduced_motion);
+            let t = motion::progress(f.start.elapsed(), motion::CAMERA, self.reduced_motion());
             let eased = 1.0 - (1.0 - f64::from(t)).powi(3);
             self.doc.current_mut().camera = Camera::lerp(f.from, f.to, eased, view);
             if t >= 1.0 {
@@ -150,7 +150,7 @@ impl App {
         let current = self.zoom_goal.map_or(self.doc.current().camera.zoom, |g| g.1);
         let goal = (current * factor).clamp(geo::MIN_ZOOM, geo::MAX_ZOOM);
         self.flight = None;
-        if self.settings.reduced_motion {
+        if self.reduced_motion() {
             let c = &mut self.doc.current_mut().camera;
             c.zoom_at(point(at.x.into(), at.y.into()), goal / c.zoom);
             self.camera_moved = Instant::now();

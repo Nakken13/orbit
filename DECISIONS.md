@@ -17,3 +17,7 @@
 11. **`memchr` to search the history** (MIT or Unlicense). Finding the lines of a full history byte by byte
    took 36-41 ms; with `memchr`, 12 ms, on the same busy machine. Nothing is added to the build:
    `serde_json` and `vte` already use it. The standard library has no backward search in bytes.
+12. **One module draws every control** (`src/app/controls/`). egui's own widgets stay underneath for input and
+   accessibility. The keyboard ring has a color of its own, since the white of a selected control would hide it.
+13. **Motion stops when Windows or the switch says so**. The switch reduces motion, as in version 1; it
+   cannot bring back animations that Windows turned off.
