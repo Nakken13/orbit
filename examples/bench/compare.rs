@@ -312,4 +312,35 @@ mod tests {
             assert!(SET.iter().any(|&(s, n, _)| label(s, n) == *scenario), "{scenario}");
         }
     }
+
+    /// The baseline may only make a budget stricter than what the owner asked for.
+    #[test]
+    fn the_stored_budgets_are_never_looser_than_the_targets() {
+        let b = Budgets::load(Path::new(crate::cli::BUDGETS)).unwrap();
+        for (scenario, limits) in &b.max {
+            let memory = match scenario.rsplit(' ').next().unwrap() {
+                "0" => 80.0,
+                "4" => 130.0,
+                "10" => 220.0,
+                "20" => 350.0,
+                // The brief names no target for the other counts.
+                _ => f64::INFINITY,
+            };
+            for (metric, &max) in limits {
+                let target = match metric.as_str() {
+                    "private_mb" => memory,
+                    "cpu_percent" => 1.0,
+                    "frame_cpu_p99_ms" | "frame_gap_p99_ms" => 1000.0 / 60.0,
+                    _ => continue,
+                };
+                assert!(max <= target, "{scenario} {metric}: {max} for a target of {target}");
+            }
+        }
+        for scenario in ["idle 0", "idle 4", "idle 10", "idle 20"] {
+            assert!(b.max[scenario].contains_key("private_mb"), "{scenario}");
+        }
+        for scenario in ["floods 10", "camera 10"] {
+            assert!(b.max[scenario].contains_key("frame_gap_p99_ms"), "{scenario}");
+        }
+    }
 }

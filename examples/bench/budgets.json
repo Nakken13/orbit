@@ -1,12 +1,15 @@
 {
-  "note": "Provisional figures of docs/orbit-2/PERFORMANCE_PLAN.md, until e17-baseline-budgets replaces them.",
+  "note": "Median of the valid runs of 2026-12-24 on fe27c05 plus 10%, never above the brief's targets. Reasons in PERFORMANCE.md.",
   "runs": 3,
   "max": {
-    "idle 0": { "private_mb": 80, "cpu_percent": 0.5 },
-    "idle 4": { "private_mb": 130, "cpu_percent": 0.5 },
-    "idle 10": { "private_mb": 180, "cpu_percent": 0.5 },
-    "idle 20": { "private_mb": 235, "cpu_percent": 0.5 },
-    "floods 10": { "frame_cpu_p99_ms": 8 },
-    "camera 10": { "frame_cpu_p99_ms": 6 }
+    "idle 0": { "private_mb": 80, "cpu_percent": 0.16 },
+    "idle 4": { "private_mb": 130, "cpu_percent": 0.16 },
+    "idle 10": { "private_mb": 168, "cpu_percent": 0.16 },
+    "idle 20": { "private_mb": 229, "cpu_percent": 0.16 },
+    "claude 15": { "private_mb": 198 },
+    "floods 10": { "private_mb": 220, "frame_cpu_p99_ms": 5.01, "frame_gap_p99_ms": 8.8 },
+    "camera 10": { "private_mb": 179, "frame_cpu_p99_ms": 1.99, "frame_gap_p99_ms": 6.58 },
+    "latency 1": { "private_mb": 110, "latency_p50_ms": 5.62, "latency_p95_ms": 5.99 },
+    "minimized 10": { "private_mb": 168 }
   }
 }

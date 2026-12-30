@@ -1,39 +1,78 @@
 # Performance
 
-Release build, 2026-12-23. i5-11300H, 23.7 GB, Windows 11 build 26300, 1600x900 window at 100%.
-**Other programs kept the CPU at 100% throughout.** Memory and Orbit's own CPU time are usable;
-frame rates and latency are pessimistic and must be measured again on a quiet machine.
-Runs last 4-5 s. Terminals run a small fixture, not Claude Code, whose own memory comes on top.
-**Memory with terminals is too high in these tables**: the bench opened them before Orbit knew the size
-of a character, with 1000 x 1000 cells each. Corrected on 2026-12-24, figures to be measured again.
+Baseline of 2026-12-24, commit `fe27c05`, release build, before the interface changes of 2.0.
+i5-11300H, 23.7 GB, RTX 3050 Laptop, Windows 11 build 26300, display at 180 Hz, 1600x900 window at 100%.
+**Quiet machine**: other programs used 2.0-8.1% of the processor while the terminals started and 1.4-5.6%
+during the measurement. Three valid runs per scenario, each in a new process, 4-7 s long. A 28th run was
+spoiled by other programs, made again and is not counted.
+Terminals run a small fixture, not Claude Code, whose own memory comes on top.
 
-| Terminals, idle | Private | Working set | CPU | Target (private) |
+| Scenario | Private memory, 3 runs | Median | Budget | Brief's target |
 |---|---|---|---|---|
-| 0 | 79-80 MB (see below) | 70 MB | 0-0.4% | < 80 MB: borderline |
-| 1 | 93 MB | 77 MB | 0.1% | |
-| 4 | 120 MB | 99 MB | < 0.1% | < 130 MB: met |
-| 10 | 164 MB | 124 MB | < 0.1% | < 220 MB: met |
-| 20 | 213 MB | 150 MB | < 0.1% | < 350 MB: met |
+| Empty | 89.2, 88.0, 88.1 MB | 88 MB | 80 MB | < 80 MB: **not reached** |
+| 4 idle | 122.2, 123.3, 121.7 MB | 122 MB | 130 MB | < 130 MB: met |
+| 10 idle | 153.1, 152.9, 156.1 MB | 153 MB | 168 MB | < 220 MB: met |
+| 20 idle | 207.7, 208.6, 211.1 MB | 209 MB | 229 MB | < 350 MB: met |
+| 15 fake Claude sessions | 181.1, 180.8, 180.4 MB | 181 MB | 198 MB | |
+| 10 all flooding, visible | 214.8, 216.2, 218.7 MB | 216 MB | 220 MB | |
+| Camera moving over 10 | 161.8, 167.5, 163.5 MB | 163 MB | 179 MB | |
+| 1, typing | 98.9, 104.3, 100.0 MB | 100 MB | 110 MB | |
+| 10 minimized | 153.4, 153.1, 153.2 MB | 153 MB | 168 MB | |
 
-The real `orbit.exe`, empty, used 114 MB in one launch and 59 MB in another. The first launch of a new
-binary is the higher one each time; the OpenGL driver is the suspected cause, not confirmed.
+| Figure | 3 runs | Budget | Brief's target |
+|---|---|---|---|
+| Processor, empty | 0.12, 0.12, 0.12% | 0.16% | < 1%: met |
+| Processor, 4 idle | 0.08, 0.12, 0.00% | 0.16% | < 1%: met |
+| Processor, 10 idle | 0.00, 0.12, 0.00% | 0.16% | < 1%: met |
+| Processor, 20 idle | 0.00, 0.00, 0.04% | 0.16% | < 1%: met |
+| 10 flooding: frame processor time p99 | 4.56, 4.60, 4.40 ms | 5.01 ms | |
+| 10 flooding: time between frames p99 | 8.06, 7.98, 8.00 ms | 8.80 ms | 60 images per second (16.7 ms): met |
+| Camera over 10: frame processor time p99 | 1.94, 1.81, 1.81 ms | 1.99 ms | |
+| Camera over 10: time between frames p99 | 6.05, 5.94, 5.99 ms | 6.58 ms | 60 images per second (16.7 ms): met |
+| Key to drawn echo p50 | 5.11, 5.15, 5.09 ms | 5.62 ms | |
+| Key to drawn echo p95 | 5.43, 5.46, 5.45 ms | 5.99 ms | |
+
+## What is reached and what is not
+
+- **Empty window under 80 MB: not reached.** 88 MB in every run. The budget stays at the target, so
+  `bench compare` ends with 1 until the memory goes down or the owner accepts another figure.
+- **60 images per second: reached in the two scenarios measured**, 10 terminals flooding (171-173 per
+  second) and the camera moving over 10 (173-174). Each camera run holds one gap of 245 ms: the bench
+  waits that long for its first measured frame, before the camera moves. Two later runs, on a busy
+  machine, placed it there.
+  The bench window is outside the visible screen, so these are the frames Orbit draws, not images seen.
+  Not measured: 20 terminals in motion, a larger window, 150% scale, battery power.
+- **Key to drawn echo**: p99 is 13.1, 20.0 and 17.4 ms, too spread for a budget. The share of the
+  pseudoconsole (`examples/echo_latency.rs`) has not been measured on a quiet machine.
+- **Graphics memory**: 24-29 MB dedicated and 13-24 MB shared, without a budget.
+- **Not measured**: long runs (hours), Claude Code's own memory, the real `orbit.exe` on a quiet machine.
+  On 2026-12-23, on a busy one, it used 114 MB empty in one launch and 59 MB in another.
+
+## Budgets
+
+`examples/bench/budgets.json` holds the median of the three runs plus 10%, rounded down, and never more
+than the brief's target. Two choices:
+
+- Idle processor time is counted in steps of 0.04%, and several runs show 0. All idle scenarios share the
+  highest median, 0.12%, plus 10%, rounded up to the next step.
+- The 220 MB asked for 10 terminals also limits the flooding scenario, which leaves it 4 MB of room.
+
+Time between frames and echo depend on the display rate: on a 60 Hz display they go over these budgets
+without any regression.
+
+## Older figures, not valid
+
+Scenarios outside the standard set, last measured on 2026-12-23 with the processor at 100% and with
+terminals of 1000 x 1000 cells, a fault of the bench corrected since. Memory is too high, frame times are
+pessimistic, no budget uses them.
 
 | Scenario | Private | CPU | Frame CPU p50 / p99 |
 |---|---|---|---|
 | 10 with steady output | 167 MB | 0.5% | 1.5 / 2.4 ms |
 | 4, one flooding | 110 MB | 0.6% | 1.6 / 2.3 ms |
-| 10 all flooding, visible | 225 MB | 1.5% | 2.5 / 10.9 ms |
 | 10 all flooding, off-screen | 194 MB | 0.7% | almost no frames |
 | 20 in overview | 211 MB | < 0.1% | almost no frames |
-| Camera moving over 10 | 175 MB | 1.1% | 2.1 / 5.4 ms |
 | Opening and closing, 2 per second | 120 MB | 1.0% | 1.0 / 13.9 ms |
-| 10 minimized | 150 MB | 0.1% | none |
-
-- **60 FPS navigation**: not demonstrated. 130 fps in one run and 28 fps in another, both with p99 gaps
-  above 70 ms. Orbit needs about 5 ms per frame at p99, so the rest is waiting for the CPU.
-- **Input latency**: 71 ms median from key to drawn echo. A pseudoconsole echo with no window took
-  115 ms median at the same time, so the machine load dominates and Orbit's share is unknown.
-- **Not measured**: GPU memory, long runs (hours), Claude Code's own memory.
 
 ## Measuring
 

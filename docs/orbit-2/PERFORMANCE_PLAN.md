@@ -4,20 +4,20 @@ The measured figures are in `PERFORMANCE.md`. Orbit already beats the memory tar
 
 ## Budgets
 
-Provisional until `e17-baseline-budgets` replaces them with a quiet-machine baseline plus 10%.
+Measured on a quiet machine on 2026-12-24, commit `fe27c05`: median of three runs plus 10%, never above the brief's target. `examples/bench/budgets.json` holds every budget, `PERFORMANCE.md` the runs.
 
-| Scenario | Measured (busy machine) | Brief's target | Provisional budget |
+| Scenario | Baseline | Brief's target | Budget |
 |---|---|---|---|
-| Empty, private memory | 79-80 MB (59-114 for the real program) | under 80 MB | 80 MB, not reached reliably today |
-| 4 terminals | 120 MB | under 130 MB | 130 MB |
-| 10 terminals | 164 MB | under 220 MB | 180 MB |
-| 20 terminals | 213 MB | under 350 MB | 235 MB |
-| Idle processor | under 0.4% | under 1% | 0.5% |
-| Frame processor time, 10 flooding | p50 2.5, p99 10.9 ms | 60 images per second | p99 8 ms |
-| Camera over 10 terminals | p99 5.4 ms | 60 images per second | p99 6 ms |
-| Key to drawn echo | 71 ms, not meaningful | - | after the baseline |
+| Empty, private memory | 88 MB | under 80 MB | 80 MB, not reached |
+| 4 terminals | 122 MB | under 130 MB | 130 MB |
+| 10 terminals | 153 MB | under 220 MB | 168 MB |
+| 20 terminals | 209 MB | under 350 MB | 229 MB |
+| Idle processor | 0.12% | under 1% | 0.16% |
+| Frame processor time, 10 flooding | p99 4.6 ms | 60 images per second | p99 5.01 ms |
+| Camera over 10 terminals | p99 1.8 ms | 60 images per second | p99 1.99 ms |
+| Key to drawn echo | p50 5.1, p95 5.5 ms | - | p50 5.62, p95 5.99 ms |
 
-Not measured yet: GPU memory, 60 images per second, hours of use, children of Claude Code.
+Not measured yet: 60 images per second beyond these two scenarios, hours of use, children of Claude Code.
 
 ## Cost allowed per feature
 
