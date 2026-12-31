@@ -125,6 +125,7 @@ fn way_words(way: Way) -> &'static str {
         Way::Resume => "Resume conversation",
         Way::New => "New conversation",
         Way::Shell => "New shell, empty history",
+        Way::Command => "New shell, runs its command",
         Way::Program => "Start program",
     }
 }
@@ -150,6 +151,12 @@ impl Reopen {
     fn offer(&mut self, doc: &Document) {
         self.offered = doc.workspaces.iter().flat_map(|w| &w.sessions).map(|s| s.id.clone()).collect();
         self.picked = self.offered.iter().filter(|id| self.memory.is_chosen(id)).cloned().collect();
+    }
+
+    /// Starting is a use, even when the state becomes the one of last time.
+    pub(super) fn launched(&mut self, id: &str) {
+        self.memory.used(id, recovery::now());
+        self.unsaved.get_or_insert_with(Instant::now);
     }
 
     fn pick(&mut self, ids: Vec<String>, on: bool) {
@@ -332,7 +339,9 @@ impl App {
                     act = Some(does);
                 }
             }
-            if icon_button(ui, Icon::Close, "Dismiss. Each terminal keeps its own button").clicked() {
+            let r = icon_button(ui, Icon::Close, "Dismiss. Each terminal keeps its own button");
+            // It comes under the pointer when the button before it goes.
+            if r.clicked() && !r.double_clicked() && !r.triple_clicked() {
                 act = Some(Act::Dismiss);
             }
         };

@@ -567,6 +567,7 @@ impl App {
                                 t.resize(g);
                             }
                             l.term = Some(t);
+                            self.reopen.launched(&id);
                         }
                         Err(e) => l.failure = Some(e),
                     }

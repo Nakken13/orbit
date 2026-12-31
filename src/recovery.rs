@@ -65,7 +65,7 @@ impl Memory {
         true
     }
 
-    /// The user is in this terminal.
+    /// The user is in this terminal, or it was just started.
     pub fn used(&mut self, id: &str, now: u64) {
         if let Some(l) = self.last.get_mut(id) {
             l.used = now;
@@ -106,6 +106,8 @@ pub enum Way {
     /// A new Claude Code with a new conversation.
     New,
     Shell,
+    /// A shell that runs its startup command again.
+    Command,
     Program,
 }
 
@@ -114,6 +116,9 @@ impl Way {
         match s.kind {
             Kind::Claude if s.conversation.is_some() => Self::Resume,
             Kind::Claude => Self::New,
+            Kind::PowerShell | Kind::Cmd if s.startup.as_deref().is_some_and(|c| !c.trim().is_empty()) => {
+                Self::Command
+            }
             Kind::PowerShell | Kind::Cmd => Self::Shell,
             Kind::Custom { .. } => Self::Program,
         }

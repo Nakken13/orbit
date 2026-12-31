@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use eframe::App as _;
-use eframe::egui::{Event, Key, Modifiers, Pos2, pos2};
+use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, pos2};
 use orbit::app::App;
 use orbit::app::status::Kind as Status;
 use orbit::geometry::{Rect, point};
@@ -178,6 +178,8 @@ fn each_session_says_what_reopening_gives() {
         session(1, Kind::Claude, None),
         session(2, Kind::PowerShell, None),
         session(3, tool(&["raw"]), None),
+        Session { startup: Some("npm run dev".into()), ..session(4, Kind::Cmd, None) },
+        Session { startup: Some("  ".into()), ..session(5, Kind::Cmd, None) },
     ]);
     ui.click_text("Choose");
     for (name, words) in [
@@ -185,13 +187,16 @@ fn each_session_says_what_reopening_gives() {
         ("bravo", "New conversation"),
         ("charlie", "New shell, empty history"),
         ("delta", "Start program"),
+        ("echo", "New shell, runs its command"),
+        ("foxtrot", "New shell, empty history"),
     ] {
-        let (name, words) = (in_list(&ui, name), in_list(&ui, words));
-        assert_eq!((name.len(), words.len()), (1, 1), "{name:?} {words:?}");
-        assert!((name[0].y - words[0].y).abs() < 8.0, "in the same row");
+        let name = in_list(&ui, name);
+        assert_eq!(name.len(), 1, "{name:?}");
+        let same_row = in_list(&ui, words).iter().filter(|p| (name[0].y - p.y).abs() < 8.0).count();
+        assert_eq!(same_row, 1, "{words}");
     }
     assert_eq!(in_list(&ui, "No folder").len(), 1);
-    assert_eq!(in_list(&ui, "Last state not available").len(), 4);
+    assert_eq!(in_list(&ui, "Last state not available").len(), 6);
     for wrong in ["attach", "reconnect", "still running"] {
         assert!(ui.texts(wrong).is_empty(), "{wrong}");
     }
@@ -216,6 +221,49 @@ fn the_last_state_and_use_come_from_the_time_before() {
     assert_eq!(in_list(&ui, "Resume conversation").len(), 1, "it had a turn");
     assert_eq!(in_list(&ui, "Last state not available").len(), 1);
     assert!(ui.next_frame <= Duration::from_secs(1), "nothing else would draw the next second");
+}
+
+#[test]
+fn starting_a_terminal_counts_as_a_use_although_its_state_is_the_same() {
+    let mut ui = opened(vec![session(0, tool(&["echo", "E"]), None)]);
+    ui.click_text("Choose");
+    pick(&mut ui, "alfa");
+    press_reopen(&mut ui, 1);
+    launched(&mut ui, 1);
+    let dir = ui.dir.clone();
+    ui.app.on_exit(None);
+    ui.dir = dir.join("nothing");
+    drop(ui);
+    // As if that was long ago.
+    let file = dir.join("reopen.json");
+    let mut saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    let last = saved["data"]["last"].as_object_mut().unwrap().values_mut().next().unwrap();
+    last["used"] = 1000.into();
+    std::fs::write(&file, saved.to_string()).unwrap();
+    let mut ui = Ui::open(dir);
+    ui.settle();
+    ui.click_text("Reopen 1");
+    launched(&mut ui, 1);
+    let mut ui = again(ui);
+    ui.click(ui.texts("1 not running")[0]);
+    ui.settle();
+    let line = ui.texts("Last state Running, used ");
+    assert_eq!(line.len(), 1);
+    assert!(ui.texts("s ago").iter().any(|p| p.distance(line[0]) < 1.0), "seconds, not years");
+}
+
+#[test]
+fn quick_clicks_on_choose_do_not_dismiss() {
+    let mut ui = morning();
+    let at = ui.texts("Choose")[0];
+    ui.click(at);
+    for _ in 0..2 {
+        ui.button(at, PointerButton::Primary, true);
+        ui.button(at, PointerButton::Primary, false);
+    }
+    ui.settle();
+    assert_eq!(ui.texts("12 not running").len(), 1);
+    assert_eq!(in_list(&ui, "alfa").len(), 1, "the list stays open");
 }
 
 #[test]
