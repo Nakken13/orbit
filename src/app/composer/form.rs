@@ -4,7 +4,7 @@ use eframe::egui::{Align, FontId, Label, Layout, Rangef, Response, RichText, Ui,
 
 use super::dialog::Room;
 use super::draft::{Draft, Now, Said};
-use super::entry::{Part, Spot, Type};
+use super::entry::{Entry, Part, Spot, Type};
 use crate::app::App;
 use crate::app::controls::{
     Button, Entry as Choice, Field, LABEL, dropdown, icon_button, menu, scroll, segmented,
@@ -97,7 +97,8 @@ impl App {
                 if icon_button(ui, Icon::Folder, "Browse").clicked() {
                     self.browse(Some(key));
                 }
-                let known = !self.settings.favorites.is_empty() || !self.recent_folders().is_empty();
+                let known = !self.settings.favorites.is_empty()
+                    || self.doc.workspaces.iter().flat_map(|w| &w.sessions).any(|s| s.cwd.is_some());
                 let blocked = (!known).then_some("No terminal has a folder yet");
                 let r = Button::icon(Icon::ChevronDown, "Known folders").blocked(blocked).show(ui);
                 menu(&r, |ui| {
@@ -270,45 +271,35 @@ fn part(ui: &mut Ui, d: &mut Draft, label: &str, part: Part, content: impl FnOnc
 }
 
 fn copy_button(ui: &mut Ui, d: &mut Draft, part: Part) -> Response {
-    let from = d.list.current().clone();
-    let others: Vec<(u64, String, bool)> = d
-        .list
-        .entries
-        .iter()
-        .filter(|e| e.key != from.key && e.accepts(part, &from))
-        .map(|e| {
-            let mut same = (*e).clone();
-            same.take(part, &from);
-            (e.key, e.shown_name(), same == *e)
-        })
-        .collect();
-    let blocked = if d.list.entries.len() == 1 {
+    let (at, entries) = (d.list.at, &d.list.entries);
+    let from = &entries[at];
+    let takes = |e: &&Entry| e.key != from.key && e.accepts(part, from);
+    let blocked = if entries.len() == 1 {
         Some("There is only one entry")
     } else {
-        others.is_empty().then_some("No other entry has this value")
+        (!entries.iter().any(|e| takes(&e))).then_some("No other entry has this value")
     };
     let r = Button::icon(Icon::Rows, "Copy to other entries").blocked(blocked).show(ui);
     let mut to: Option<Vec<u64>> = None;
     menu(&r, |ui| {
+        let keys = |of: &[Entry]| of.iter().filter(takes).map(|e| e.key).collect::<Vec<_>>();
         if Choice::new("All other entries").show(ui).clicked() {
-            to = Some(others.iter().map(|o| o.0).collect());
+            to = Some(keys(entries));
         }
-        let below = d.list.entries[d.list.at + 1..].iter().map(|e| e.key);
-        let below: Vec<u64> = below.filter(|key| others.iter().any(|o| o.0 == *key)).collect();
+        let below = keys(&entries[at + 1..]);
         let last = below.is_empty().then_some("No entry below has this value");
         if Choice::new("Entries below").blocked(last).show(ui).clicked() {
             to = Some(below);
         }
         ui.separator();
-        for (key, name, same) in &others {
-            if Choice::new(name).chosen(*same).show(ui).clicked() {
-                to = Some(vec![*key]);
+        for e in entries.iter().filter(takes) {
+            if Choice::new(&e.shown_name()).chosen(e.has(part, from)).show(ui).clicked() {
+                to = Some(vec![e.key]);
             }
         }
     });
     if let Some(to) = to {
-        // `same` was computed with the values of this frame.
-        if others.iter().any(|(key, _, same)| to.contains(key) && !same) {
+        if entries.iter().any(|e| to.contains(&e.key) && !e.has(part, from)) {
             d.change(|list| {
                 let changed = list.apply(part, &to);
                 let entries = if changed == 1 { "1 entry".to_owned() } else { format!("{changed} entries") };

@@ -148,8 +148,8 @@ impl App {
             (Msg::Worktrees(r), Some(Dialog::Worktrees(t))) => t.list = Some(r),
             (Msg::WorktreeCreated(r), Some(Dialog::Worktrees(t))) => match r {
                 Ok(dir) => {
-                    let kind = t.kind.clone();
-                    self.worktree_chosen(dir, kind);
+                    let (entry, kind) = (t.entry, t.kind.clone());
+                    self.worktree_chosen(entry, dir, kind);
                     if let Some(Dialog::New(n)) = &mut self.dialog {
                         n.unasked = true;
                     }

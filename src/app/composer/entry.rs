@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use crate::claude::hooks;
 use crate::geometry::{Point, Rect};
-use crate::model::{Kind, Session};
+use crate::model::{Kind, Session, numbered};
 use crate::objects::MAX_TEXT;
 use crate::platform::shell::{is_safe_for_scripts, split_args};
 
@@ -99,6 +99,20 @@ impl Entry {
         part.fits(self.kind) && (part != Part::Args || self.kind == from.kind)
     }
 
+    /// Whether taking this value would change nothing.
+    pub fn has(&self, part: Part, from: &Self) -> bool {
+        match part {
+            Part::Type => self.kind == from.kind,
+            Part::Role => self.role == from.role,
+            Part::Folder => self.folder == from.folder,
+            Part::Model => (&self.model, &self.effort) == (&from.model, &from.effort),
+            Part::Args => (&self.args, &self.program) == (&from.args, &from.program),
+            Part::Startup => self.startup == from.startup,
+            Part::Instructions => self.instructions == from.instructions,
+            Part::Prompt => self.prompt == from.prompt,
+        }
+    }
+
     pub fn take(&mut self, part: Part, from: &Self) {
         match part {
             Part::Type => self.kind = from.kind,
@@ -131,16 +145,6 @@ impl Entry {
         }
     }
 
-    /// Any of these programs will do. None for Claude Code, which has a search of its own.
-    pub fn programs(&self) -> Vec<&str> {
-        match self.kind {
-            Type::Claude => vec![],
-            Type::PowerShell => vec!["pwsh", "powershell"],
-            Type::Cmd => vec!["cmd"],
-            Type::Other => vec![self.program()],
-        }
-    }
-
     pub fn session(&self, name: String, rect: Rect) -> Session {
         let mut s = Session::new(name, self.kind(), self.dir(), rect);
         if self.kind == Type::Claude {
@@ -159,7 +163,7 @@ impl Entry {
     }
 }
 
-fn filled(text: &str) -> Option<String> {
+pub fn filled(text: &str) -> Option<String> {
     Some(text.trim().to_owned()).filter(|t| !t.is_empty())
 }
 
@@ -167,11 +171,7 @@ fn filled(text: &str) -> Option<String> {
 pub fn names(entries: &[Entry], taken: impl Fn(&str) -> bool) -> Vec<String> {
     let mut all: Vec<String> = Vec::new();
     for e in entries {
-        let base = e.shown_name();
-        let free = |n: &String| !taken(n) && !all.contains(n);
-        let mut numbered = (2..).map(|n| format!("{base} {n}"));
-        let name = if free(&base) { Some(base.clone()) } else { numbered.find(free) };
-        all.extend(name);
+        all.push(numbered(&e.shown_name(), |n| taken(n) || all.iter().any(|a| a == n)));
     }
     all
 }
@@ -252,9 +252,8 @@ impl List {
         let from = self.current().clone();
         let mut changed = 0;
         for e in self.entries.iter_mut().filter(|e| to.contains(&e.key) && e.accepts(part, &from)) {
-            let before = e.clone();
+            changed += usize::from(!e.has(part, &from));
             e.take(part, &from);
-            changed += usize::from(*e != before);
         }
         changed
     }
@@ -336,23 +335,26 @@ pub fn problems(entries: &[Entry], known: &Known<'_>) -> Vec<Vec<Problem>> {
         .iter()
         .map(|e| e.dir().filter(|d| d.is_absolute()).and_then(|d| (known.folder)(&d)))
         .collect();
-    let tree_of = |i: usize| match &folders[i] {
-        Some(Folder::Found { tree, git }) if entries[i].kind == Type::Claude => Some((same(tree), *git)),
+    let tree_of = |(folder, e): (&Option<Folder>, &Entry)| match folder {
+        Some(Folder::Found { tree, git }) if e.kind == Type::Claude => Some((same(tree), *git)),
         _ => None,
     };
+    let trees: Vec<Option<(String, bool)>> = folders.iter().zip(entries).map(tree_of).collect();
+    let running: Vec<(&str, String)> = known.running.iter().map(|r| (r.0.as_str(), same(&r.1))).collect();
     let sharing = |i: usize| {
-        let (tree, git) = tree_of(i)?;
-        let prepared = (0..entries.len()).filter(|o| *o != i && tree_of(*o).is_some_and(|t| t.0 == tree));
-        let running = known.running.iter().filter(|r| same(&r.1) == tree).map(|r| r.0.clone());
+        let (tree, git) = trees[i].as_ref()?;
+        let shares = |o: &usize| *o != i && trees[*o].as_ref().is_some_and(|t| t.0 == *tree);
+        let prepared = (0..entries.len()).filter(shares);
+        let running = running.iter().filter(|r| r.1 == *tree).map(|r| r.0.to_owned());
         let mut names = prepared.map(|o| entries[o].shown_name()).chain(running);
         let first = names.next()?;
         let who = match names.count() {
             0 => first,
             more => format!("{first} and {more} more"),
         };
-        let advice = if git { "A Git worktree avoids colliding edits" } else { "Their edits can collide" };
+        let advice = if *git { "A Git worktree avoids colliding edits" } else { "Their edits can collide" };
         let words = format!("Also used by {who}. {advice}.");
-        Some(Problem { spot: Spot::Folder, blocks: false, words, worktree: git })
+        Some(Problem { spot: Spot::Folder, blocks: false, words, worktree: *git })
     };
     let blocked = |i: usize| {
         let e = &entries[i];
@@ -363,7 +365,8 @@ pub fn problems(entries: &[Entry], known: &Known<'_>) -> Vec<Vec<Problem>> {
             Some(_) => missing.then_some("This folder does not exist"),
         };
         let claude = e.kind == Type::Claude;
-        let programs = e.programs();
+        let kind = e.kind();
+        let programs = kind.programs();
         let program = if claude {
             let words = "Claude Code was not found. Set its location in Settings.";
             known.claude_missing.then(|| words.to_owned())
@@ -371,7 +374,7 @@ pub fn problems(entries: &[Entry], known: &Known<'_>) -> Vec<Vec<Problem>> {
             Some("Enter a program to run".to_owned())
         } else {
             let absent = programs.iter().all(|p| (known.program)(p) == Some(Program::Missing));
-            absent.then(|| format!("{} was not found on this computer", e.kind().label()))
+            absent.then(|| format!("{} was not found on this computer", kind.label()))
         };
         let model = claude && filled(&e.model).is_some_and(|m| !hooks::is_name(&m));
         let args = match e.kind {

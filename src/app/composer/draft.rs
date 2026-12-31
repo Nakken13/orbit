@@ -1,14 +1,14 @@
 //! The entries being prepared, and what Orbit does with them.
 
-use std::cell::OnceCell;
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use parking_lot::Mutex;
 
-use super::entry::{Entry, Folder, Known, List, Problem, Program, Type, names, problems};
-use super::facts::{Answer, Facts, Question, Sample};
+use super::board::Board;
+use super::entry::{Entry, Folder, Known, List, Problem, Program, Type, filled, names, problems};
+use super::facts::{Facts, Sample, estimate, look};
 use super::place::places;
 use crate::app::dialogs::Dialog;
 use crate::app::{App, CliState};
@@ -16,7 +16,7 @@ use crate::claude::hooks::{self, Conversation};
 use crate::geometry::{Point, Rect, free_slot};
 use crate::model::{Group, Kind, Session};
 use crate::platform::process::pid_usage;
-use crate::platform::shell::{Resolved, join_args};
+use crate::platform::shell::{Resolved, join_args, resolve, split_args};
 
 /// Stands for the identifier that Orbit gives to the conversation at its start.
 const NEW: &str = "00000000-0000-4000-8000-000000000000";
@@ -24,10 +24,22 @@ const NEW: &str = "00000000-0000-4000-8000-000000000000";
 /// What the line beside the title says.
 pub(super) enum Said {
     Told(String),
-    /// It can be taken back.
-    Done(String),
+    /// It can be taken back, as long as nothing else has changed.
+    Done {
+        words: String,
+        before: List,
+        after: List,
+    },
     /// These entries were left here earlier.
     Kept,
+}
+
+/// What a thread sees of this computer when the dialog opens.
+#[derive(Default)]
+struct Seen {
+    samples: Vec<Sample>,
+    /// Whether the program that reports the states of Claude Code is there.
+    bridge: Option<bool>,
 }
 
 /// Lives until its entries are launched. Never saved.
@@ -35,18 +47,15 @@ pub(in crate::app) struct Draft {
     pub(super) list: List,
     /// As it was proposed, before the user did anything.
     fresh: List,
-    /// Before and after what can be taken back.
-    undo: Option<(List, List)>,
     pub(super) said: Option<Said>,
     /// Middle of the view, for entries without a place of their own.
     near: Point,
-    pub(super) facts: Facts,
-    samples: Arc<Mutex<Vec<Sample>>>,
-    /// Settings file with the hooks, when Claude Code will get one. Unknown until it was found.
-    hooks: OnceCell<Option<PathBuf>>,
+    folders: Facts<PathBuf, Folder>,
+    programs: Facts<String, Option<Resolved>>,
+    seen: Arc<Mutex<Seen>>,
     /// The name of the current entry takes the keyboard in the next frame.
     pub(super) name_next: bool,
-    pub(super) board: super::board::Board,
+    pub(super) board: Board,
     pub(super) focused: bool,
 }
 
@@ -68,11 +77,27 @@ impl Now {
 }
 
 impl Draft {
+    fn new(fresh: List, first: Option<Entry>) -> Self {
+        Self {
+            // What comes from the other dialog was typed, so it is kept like any draft.
+            list: first.map_or_else(|| fresh.clone(), List::new),
+            fresh,
+            said: None,
+            near: Point::default(),
+            folders: Facts::new(|dir| look(dir)),
+            programs: Facts::new(|name| resolve(name)),
+            seen: Arc::default(),
+            name_next: true,
+            board: Board::default(),
+            focused: true,
+        }
+    }
+
     /// Changes the list, and offers to take it back.
     pub(super) fn change(&mut self, f: impl FnOnce(&mut List) -> String) {
         let before = self.list.clone();
-        self.said = Some(Said::Done(f(&mut self.list)));
-        self.undo = Some((before, self.list.clone()));
+        let words = f(&mut self.list);
+        self.said = Some(Said::Done { words, before, after: self.list.clone() });
     }
 
     pub(super) fn start_over(&mut self, first: Entry) {
@@ -85,16 +110,14 @@ impl Draft {
 
     /// What was done since would be lost with it, so the offer ends with the next change.
     pub(super) fn drop_undo(&mut self) {
-        if self.undo.as_ref().is_some_and(|(_, after)| after.entries != self.list.entries) {
-            self.undo = None;
+        if matches!(&self.said, Some(Said::Done { after, .. }) if after.entries != self.list.entries) {
             self.said = None;
         }
     }
 
-    pub(super) fn take_back(&mut self) {
+    pub(super) fn take_back(&mut self, before: List) {
         let key = self.list.current().key;
-        let Some((before, after)) = self.undo.take() else { return };
-        let removed = before.entries.len() > after.entries.len();
+        let removed = before.entries.len() > self.list.entries.len();
         self.list = before;
         // The entry that is shown stays, unless another one comes back.
         if let Some(at) = self.list.entries.iter().position(|e| e.key == key).filter(|_| !removed) {
@@ -102,8 +125,19 @@ impl Draft {
         }
     }
 
-    pub(super) fn samples(&self) -> Vec<Sample> {
-        self.samples.lock().clone()
+    pub(super) fn estimate(&self) -> Option<String> {
+        estimate(&self.list.entries, &self.seen.lock().samples)
+    }
+
+    /// Looks again for folders and programs: the user may have changed them in another window.
+    pub(super) fn look_again(&self) {
+        self.folders.again();
+        self.programs.again();
+    }
+
+    pub(super) fn sweep(&self) {
+        self.folders.sweep();
+        self.programs.sweep();
     }
 
     /// Before something moves by hand: the others stay where they are.
@@ -126,29 +160,11 @@ impl App {
                 }
                 d
             }
-            (None, first) => {
-                let fresh = List::new(self.first_entry());
-                // What comes from the other dialog was typed, so it is kept like any draft.
-                let list = first.map_or_else(|| fresh.clone(), List::new);
-                Box::new(Draft {
-                    fresh,
-                    list,
-                    undo: None,
-                    said: None,
-                    near,
-                    facts: Facts::default(),
-                    samples: Arc::default(),
-                    hooks: OnceCell::new(),
-                    name_next: true,
-                    board: super::board::Board::default(),
-                    focused: true,
-                })
-            }
+            (None, first) => Box::new(Draft::new(List::new(self.first_entry()), first)),
         };
         (draft.near, draft.name_next) = (near, true);
-        draft.facts.again();
-        draft.hooks = OnceCell::new();
-        self.sample_memory(&draft.samples);
+        draft.look_again();
+        self.look_around(&draft.seen);
         self.launch.draft = Some(draft);
         self.dialog = Some(Dialog::Compose);
     }
@@ -173,17 +189,17 @@ impl App {
     }
 
     /// The file that [`App::start`] will write, with the same conditions.
-    fn hooks_file(&self) -> Option<PathBuf> {
+    fn hooks_file(&self, bridge: bool) -> Option<PathBuf> {
         let CliState::Found(cli) = &self.cli else { return None };
-        self.hub.as_ref()?;
-        crate::app::sessions::bridge_path()?;
-        let version = cli.version.filter(|_| cli.integrated())?;
+        let version = cli.version.filter(|_| bridge && self.hub.is_some() && cli.integrated())?;
         Some(hooks::settings_path(&self.dir.join("runtime"), version))
     }
 
-    /// Reads the memory of what runs now, on a thread.
-    fn sample_memory(&self, to: &Arc<Mutex<Vec<Sample>>>) {
+    /// Reads the memory of what runs now, and looks for the bridge, on a thread.
+    fn look_around(&self, to: &Arc<Mutex<Seen>>) {
         let sessions = self.doc.workspaces.iter().flat_map(|w| &w.sessions);
+        // Another program says nothing about the next one.
+        let sessions = sessions.filter(|s| Type::of(&s.kind) != Type::Other);
         let running: Vec<(Type, Vec<u32>)> = sessions
             .filter_map(|s| {
                 let pty = self.terminal(&s.id)?.pty();
@@ -197,38 +213,27 @@ impl App {
                 let bytes: u64 = pids.iter().filter_map(|p| pid_usage(*p)).map(|u| u.private_bytes).sum();
                 (bytes > 0).then_some(Sample { kind, bytes })
             };
-            *to.lock() = running.into_iter().filter_map(read).collect();
+            let samples = running.into_iter().filter_map(read).collect();
+            let bridge = Some(crate::app::sessions::bridge_path().is_some());
+            *to.lock() = Seen { samples, bridge };
             ctx.request_repaint();
         });
-    }
-
-    fn folder_of(&self, d: &Draft, dir: PathBuf) -> Option<Folder> {
-        match d.facts.get(&self.ctx, Question::Folder(dir))? {
-            Answer::Folder(f) => Some(f),
-            Answer::Program(_) => None,
-        }
-    }
-
-    fn program_of(&self, d: &Draft, name: &str) -> Option<Option<Resolved>> {
-        match d.facts.get(&self.ctx, Question::Program(name.to_owned()))? {
-            Answer::Program(p) => Some(p),
-            Answer::Folder(_) => None,
-        }
     }
 
     pub(super) fn look(&self, d: &Draft) -> Now {
         let sessions = self.doc.workspaces.iter().flat_map(|w| &w.sessions);
         let running: Vec<(String, PathBuf)> = sessions
             .filter(|s| s.kind.is_claude() && self.has_program(&s.id))
-            .filter_map(|s| match self.folder_of(d, s.cwd.clone()?)? {
+            .filter_map(|s| match d.folders.get(&self.ctx, s.cwd.clone()?)? {
                 Folder::Found { tree, .. } => Some((s.name.clone(), tree)),
                 Folder::Missing => None,
             })
             .collect();
+        let program = |name: &str| d.programs.get(&self.ctx, name.to_owned());
         let known = Known {
-            folder: &|dir| self.folder_of(d, dir.to_owned()),
+            folder: &|dir| d.folders.get(&self.ctx, dir.to_owned()),
             program: &|name| {
-                Some(match self.program_of(d, name)? {
+                Some(match program(name)? {
                     None => Program::Missing,
                     Some(p) if p.is_batch => Program::Script,
                     Some(_) => Program::Direct,
@@ -270,33 +275,33 @@ impl App {
     /// What Windows will be asked to run, by the rules of [`App::start`]. Nothing while the program is
     /// looked for, or when a value is refused.
     pub(super) fn command_line(&self, d: &Draft, e: &Entry) -> Option<String> {
-        let s = e.session(String::new(), Rect::default());
-        let startup = s.startup.clone();
-        let (program, args): (Resolved, Vec<OsString>) = match &s.kind {
+        let program = |name: &str| d.programs.get(&self.ctx, name.to_owned());
+        let startup = filled(&e.startup);
+        let (program, args): (Resolved, Vec<OsString>) = match &e.kind() {
             Kind::Claude => {
                 let CliState::Found(cli) = &self.cli else { return None };
+                let (model, effort) = (filled(&e.model), filled(&e.effort));
+                let settings = self.hooks_file(d.seen.lock().bridge?);
                 let launch = hooks::Launch {
-                    settings: d.hooks.get_or_init(|| self.hooks_file()).as_deref(),
+                    settings: settings.as_deref(),
                     conversation: &Conversation::New(NEW.into()),
-                    model: s.model.as_deref(),
-                    effort: s.effort.as_deref(),
-                    extra: &s.args,
+                    model: model.as_deref(),
+                    effort: effort.as_deref(),
+                    extra: &split_args(&e.args),
                 };
                 (cli.launch.clone(), hooks::arguments(&launch).ok()?)
             }
             Kind::PowerShell => {
-                let newest = self.program_of(d, "pwsh")?;
-                let shell = if newest.is_some() { newest } else { self.program_of(d, "powershell")? };
+                let newest = program("pwsh")?;
+                let shell = if newest.is_some() { newest } else { program("powershell")? };
                 let first = startup.map(|c| ["-NoExit".into(), "-Command".into(), c.into()]);
                 (shell?, std::iter::once("-NoLogo".into()).chain(first.into_iter().flatten()).collect())
             }
             Kind::Cmd => {
                 let first = startup.map(|_| ["/K".into(), "%ORBIT_STARTUP%".into()]);
-                (self.program_of(d, "cmd")??, first.into_iter().flatten().collect())
+                (program("cmd")??, first.into_iter().flatten().collect())
             }
-            Kind::Custom { program, args } => {
-                (self.program_of(d, program)??, args.iter().map(Into::into).collect())
-            }
+            Kind::Custom { program: name, args } => (program(name)??, args.iter().map(Into::into).collect()),
         };
         let words: Vec<String> = std::iter::once(program.program.into_os_string())
             .chain(program.prefix)
@@ -325,7 +330,6 @@ impl App {
         let count = d.list.entries.len();
         let needs = if count == 1 { "needs" } else { "need" };
         d.said = Some(Said::Told(format!("{} launched, {count} {needs} a fix", keys.len())));
-        d.undo = None;
         !left
     }
 
@@ -362,23 +366,24 @@ impl App {
         let e = d.list.current();
         if let Some(dir) = e.dir() {
             self.open_worktrees("", &dir);
-            self.launch.tree_for = Some(e.key);
+            if let Some(Dialog::Worktrees(t)) = &mut self.dialog {
+                t.entry = Some(e.key);
+            }
         }
     }
 
-    pub(in crate::app) fn worktree_chosen(&mut self, dir: PathBuf, kind: Kind) {
-        match self.launch.tree_for {
-            Some(key) => {
-                self.compose_folders(Some(key), vec![dir]);
-                self.worktrees_closed();
-            }
-            None => self.open_new_in(dir, kind, None),
+    /// For the entry that the worktrees were shown for, or for a new terminal.
+    pub(in crate::app) fn worktree_chosen(&mut self, entry: Option<u64>, dir: PathBuf, kind: Kind) {
+        if entry.is_none() {
+            return self.open_new_in(dir, kind, None);
         }
+        self.compose_folders(entry, vec![dir]);
+        self.worktrees_closed(entry);
     }
 
     /// Goes back to the entries when the worktrees were shown for one of them.
-    pub(in crate::app) fn worktrees_closed(&mut self) {
-        if self.launch.tree_for.take().is_some() && self.launch.draft.is_some() {
+    pub(in crate::app) fn worktrees_closed(&mut self, entry: Option<u64>) {
+        if entry.is_some() && self.launch.draft.is_some() {
             self.dialog = Some(Dialog::Compose);
         }
     }

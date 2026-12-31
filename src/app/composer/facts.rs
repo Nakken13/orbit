@@ -1,7 +1,8 @@
 //! What threads find out for the entries: folders, programs, and the memory of running sessions.
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::hash::Hash;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -11,34 +12,12 @@ use parking_lot::Mutex;
 use super::entry::{Entry, Folder, Type};
 use crate::app::status::count;
 use crate::git::conflicts::Place;
-use crate::platform::shell::{Resolved, resolve};
 
 /// How long a text stays the same before it is looked for: each letter of a path would be a folder.
 const PAUSE: Duration = Duration::from_millis(200);
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub enum Question {
-    Folder(PathBuf),
-    Program(String),
-}
-
-#[derive(Clone, Debug)]
-pub enum Answer {
-    Folder(Folder),
-    Program(Option<Resolved>),
-}
-
-impl Question {
-    /// Can take seconds on a network drive.
-    fn answer(&self) -> Answer {
-        match self {
-            Self::Folder(dir) => Answer::Folder(look(dir)),
-            Self::Program(name) => Answer::Program(resolve(name)),
-        }
-    }
-}
-
-fn look(dir: &Path) -> Folder {
+/// Can take seconds on a network drive, like the search for a program.
+pub fn look(dir: &Path) -> Folder {
     if !dir.is_dir() {
         return Folder::Missing;
     }
@@ -48,8 +27,8 @@ fn look(dir: &Path) -> Folder {
     }
 }
 
-struct Slot {
-    answer: Option<Answer>,
+struct Slot<A> {
+    answer: Option<A>,
     /// Since when it waits for a thread. `None` once one has it.
     waits: Option<Instant>,
     /// A thread is looking. There is never a second one, however long this takes.
@@ -58,13 +37,19 @@ struct Slot {
 }
 
 /// Answers by question. Each question has a thread of its own, so that a slow drive holds up no other.
-#[derive(Clone, Default)]
-pub struct Facts(Arc<Mutex<HashMap<Question, Slot>>>);
+pub struct Facts<Q, A> {
+    find: fn(&Q) -> A,
+    slots: Arc<Mutex<HashMap<Q, Slot<A>>>>,
+}
 
-impl Facts {
+impl<Q: Clone + Eq + Hash + Send + 'static, A: Clone + Send + 'static> Facts<Q, A> {
+    pub fn new(find: fn(&Q) -> A) -> Self {
+        Self { find, slots: Arc::default() }
+    }
+
     /// The last answer. Asks for one when there is none.
-    pub fn get(&self, ctx: &Context, question: Question) -> Option<Answer> {
-        let mut slots = self.0.lock();
+    pub fn get(&self, ctx: &Context, question: Q) -> Option<A> {
+        let mut slots = self.slots.lock();
         let new = || Slot { answer: None, waits: Some(Instant::now()), busy: false, used: true };
         let slot = slots.entry(question.clone()).or_insert_with(new);
         slot.used = true;
@@ -72,9 +57,9 @@ impl Facts {
             let left = PAUSE.saturating_sub(since.elapsed());
             if left.is_zero() {
                 (slot.waits, slot.busy) = (None, true);
-                let (slots, ctx) = (self.0.clone(), ctx.clone());
+                let (find, slots, ctx) = (self.find, self.slots.clone(), ctx.clone());
                 std::thread::spawn(move || {
-                    let answer = question.answer();
+                    let answer = find(&question);
                     if let Some(slot) = slots.lock().get_mut(&question) {
                         (slot.answer, slot.busy) = (Some(answer), false);
                     }
@@ -89,14 +74,14 @@ impl Facts {
 
     /// Looks again for everything: the user may have changed it in another window.
     pub fn again(&self) {
-        for slot in self.0.lock().values_mut() {
+        for slot in self.slots.lock().values_mut() {
             slot.waits.get_or_insert_with(Instant::now);
         }
     }
 
     /// Forgets what was not asked for since the last call.
     pub fn sweep(&self) {
-        self.0.lock().retain(|_, slot| std::mem::take(&mut slot.used) || slot.busy);
+        self.slots.lock().retain(|_, slot| std::mem::take(&mut slot.used) || slot.busy);
     }
 }
 
@@ -110,7 +95,7 @@ pub struct Sample {
 /// Words about the memory that these entries will need, from sessions of the same type that run now.
 /// Nothing without any, because a figure from another computer would mislead.
 pub fn estimate(entries: &[Entry], samples: &[Sample]) -> Option<String> {
-    let alike = |kind: Type| samples.iter().filter(move |s| s.kind == kind && kind != Type::Other);
+    let alike = |kind: Type| samples.iter().filter(move |s| s.kind == kind);
     let usual = |kind| {
         let count = alike(kind).count() as u64;
         (count > 0).then(|| alike(kind).map(|s| s.bytes).sum::<u64>() / count)
@@ -125,7 +110,7 @@ pub fn estimate(entries: &[Entry], samples: &[Sample]) -> Option<String> {
         n if n < entries.len() => format!(" for {n} of {}", entries.len()),
         _ => String::new(),
     };
-    let from = samples.iter().filter(|s| s.kind != Type::Other && entries.iter().any(|e| e.kind == s.kind));
+    let from = samples.iter().filter(|s| entries.iter().any(|e| e.kind == s.kind));
     let from = count(from.count(), "running terminal");
     Some(format!("Estimate: about {size} of memory{part}, from {from}"))
 }
@@ -144,7 +129,7 @@ mod tests {
     fn an_estimate_comes_from_what_runs_here_and_says_so() {
         use Type::{Claude, Cmd, Other, PowerShell};
         let sample = |kind, mb: u64| Sample { kind, bytes: mb * MB };
-        let samples = [sample(Claude, 300), sample(Claude, 500), sample(PowerShell, 80), sample(Other, 9000)];
+        let samples = [sample(Claude, 300), sample(Claude, 500), sample(PowerShell, 80)];
         let say = |kinds: &[Type], samples: &[Sample]| estimate(&entries(kinds), samples);
         assert_eq!(say(&[Claude, Claude], &[]), None);
         assert_eq!(say(&[Cmd, Other], &samples), None, "another program says nothing about this one");
@@ -164,16 +149,16 @@ mod tests {
 
     #[test]
     fn a_folder_that_does_not_answer_is_looked_for_once() {
-        let (facts, ctx) = (Facts::default(), Context::default());
-        let question = Question::Folder(PathBuf::from(r"Z:\gone"));
+        let (facts, ctx) = (Facts::<&str, bool>::new(|_| true), Context::default());
+        let question = r"Z:\gone";
         let hung = Slot { answer: None, waits: None, busy: true, used: false };
-        facts.0.lock().insert(question.clone(), hung);
+        facts.slots.lock().insert(question, hung);
         facts.again();
         std::thread::sleep(PAUSE + Duration::from_millis(20));
-        assert!(facts.get(&ctx, question.clone()).is_none());
-        assert!(facts.0.lock()[&question].waits.is_some(), "a second thread took the question");
+        assert!(facts.get(&ctx, question).is_none());
+        assert!(facts.slots.lock()[&question].waits.is_some(), "a second thread took the question");
         facts.sweep();
         facts.sweep();
-        assert!(facts.0.lock().contains_key(&question), "the thread would answer to nobody");
+        assert!(facts.slots.lock().contains_key(&question), "the thread would answer to nobody");
     }
 }

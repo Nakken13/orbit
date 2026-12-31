@@ -26,6 +26,16 @@ pub enum Kind {
 }
 
 impl Kind {
+    /// Any of these programs will do. None for Claude Code, which has a search of its own.
+    pub fn programs(&self) -> Vec<&str> {
+        match self {
+            Self::Claude => vec![],
+            Self::PowerShell => vec!["pwsh", "powershell"],
+            Self::Cmd => vec!["cmd"],
+            Self::Custom { program, .. } => vec![program],
+        }
+    }
+
     pub fn label(&self) -> &str {
         match self {
             Self::Claude => "Claude Code",
@@ -213,6 +223,14 @@ pub struct Layout {
 struct Frames {
     sessions: Vec<(String, Rect, Option<String>)>,
     groups: Vec<Group>,
+}
+
+/// The first of `base`, `base 2`, … that is not `taken`.
+pub fn numbered(base: &str, taken: impl Fn(&str) -> bool) -> String {
+    if !taken(base) {
+        return base.to_owned();
+    }
+    (2..).map(|i| format!("{base} {i}")).find(|n| !taken(n)).unwrap_or_default()
 }
 
 impl Workspace {
@@ -407,11 +425,7 @@ impl Workspace {
 
     /// Name not yet used in this workspace: `base`, `base 2`, …
     pub fn unique_name(&self, base: &str) -> String {
-        let taken: HashSet<&str> = self.sessions.iter().map(|s| s.name.as_str()).collect();
-        if !taken.contains(base) {
-            return base.to_owned();
-        }
-        (2..).map(|i| format!("{base} {i}")).find(|n| !taken.contains(n.as_str())).unwrap_or_default()
+        numbered(base, |n| self.sessions.iter().any(|s| s.name == n))
     }
 
     /// Restores invariants after loading or undoing.

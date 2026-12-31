@@ -33,8 +33,6 @@ pub(super) struct Launch {
     over: Option<Instant>,
     /// Entries that are being prepared.
     draft: Option<Box<draft::Draft>>,
-    /// The entry that waits for a folder from the worktrees.
-    pub(super) tree_for: Option<u64>,
 }
 
 impl Launch {

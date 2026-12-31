@@ -5,7 +5,6 @@ use eframe::egui::{
 };
 
 use super::draft::{Draft, Now, Said};
-use super::facts::estimate;
 use crate::app::App;
 use crate::app::controls::Button;
 use crate::app::dialogs::{Outcome, modal};
@@ -40,7 +39,7 @@ impl App {
         let Some(mut d) = self.launch.draft.take() else { return Outcome::Close };
         let focused = ctx.input(|i| i.focused);
         if focused && !d.focused {
-            d.facts.again();
+            d.look_again();
         }
         d.focused = focused;
         let press = keys(ctx, &mut d);
@@ -76,7 +75,7 @@ impl App {
             ui.add_space(space::XS);
             footer(ui, &d, &now, room)
         });
-        d.facts.sweep();
+        d.sweep();
         if late {
             // The left side was drawn before the change.
             ctx.request_repaint();
@@ -102,7 +101,7 @@ impl App {
                 let (words, button) = match &d.said {
                     None => return,
                     Some(Said::Told(words)) => (words.as_str(), None),
-                    Some(Said::Done(words)) => (words.as_str(), Some("Undo")),
+                    Some(Said::Done { words, .. }) => (words.as_str(), Some("Undo")),
                     Some(Said::Kept) => ("Your last draft", Some("Start over")),
                 };
                 let words = small(words);
@@ -110,7 +109,7 @@ impl App {
                 ui.add(Label::new(words).truncate());
                 if pressed {
                     match d.said.take() {
-                        Some(Said::Done(_)) => d.take_back(),
+                        Some(Said::Done { before, .. }) => d.take_back(before),
                         _ => d.start_over(self.first_entry()),
                     }
                     d.name_next = true;
@@ -158,7 +157,7 @@ fn footer(ui: &mut Ui, d: &Draft, now: &Now, room: Room) -> (bool, bool) {
                 "Nothing is sent. Instructions and prompts stay with each session, for you to insert."
             };
             ui.add(Label::new(small(words)).truncate());
-            if let Some(words) = estimate(&d.list.entries, &d.samples()) {
+            if let Some(words) = d.estimate() {
                 ui.add(Label::new(small(words)).truncate());
             }
         });

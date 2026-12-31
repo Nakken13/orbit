@@ -7,38 +7,25 @@ use crate::app::App;
 use crate::app::controls::Button;
 use crate::app::status::Kind;
 use crate::app::widgets::note;
+use crate::claude::state::MODEL_REFUSED;
 use crate::model::Session;
 use crate::theme::{self, icon, size, space};
 
 /// The rest is in the copy.
 const LINES: usize = 8;
-/// Column of the values in the inspector.
-const VALUES: f32 = 92.0;
-/// What the state says when the first request was refused because of the model.
-const REFUSED: &str = "Model not available";
 
 pub(in crate::app) fn section(app: &mut App, ui: &mut Ui, s: &Session) {
     let status = app.status(s);
-    let refused = s.model.as_ref().filter(|_| status.kind == Kind::Error && status.reason == REFUSED);
+    let refused = s.model.as_ref().filter(|_| status.kind == Kind::Error && status.reason == MODEL_REFUSED);
     let texts =
         [("Instructions", "Copy instructions", &s.instructions), ("Prompt", "Copy prompt", &s.prompt)];
-    if refused.is_none() && s.role.is_none() && texts.iter().all(|t| t.2.is_none()) {
+    if refused.is_none() && texts.iter().all(|t| t.2.is_none()) {
         return;
     }
     if let Some(model) = refused {
         let advice = "Choose another one with /model in this terminal.";
         let words = format!("Claude Code did not accept the model {model}. {advice}");
         part(ui, |ui| note(ui, words, theme::WAITING));
-    }
-    if let Some(role) = &s.role {
-        part(ui, |ui| {
-            ui.horizontal(|ui| {
-                let left = ui.cursor().left();
-                note(ui, "Role", theme::SECONDARY);
-                ui.add_space((left + VALUES - ui.cursor().left()).max(0.0));
-                note(ui, role, theme::TEXT);
-            })
-        });
     }
     let mut copied = None;
     for (title, copy, text) in texts {

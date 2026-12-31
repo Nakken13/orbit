@@ -800,6 +800,23 @@ mod entries {
     }
 
     #[test]
+    fn a_draft_that_waited_is_announced_after_an_undo_was_offered() {
+        let mut ui = Ui::new();
+        begin(&mut ui);
+        ui.text("kept");
+        ui.key(Key::D, Modifiers::CTRL);
+        row(&mut ui, "kept 2");
+        ui.key(Key::Delete, Modifiers::NONE);
+        ui.settle();
+        assert_eq!(ui.texts("Undo").len(), 1);
+        ui.key(Key::Escape, Modifiers::NONE);
+        ui.show(Action::NewTerminal);
+        press(&mut ui, "Prepare several");
+        assert_eq!(ui.texts("Your last draft").len(), 1);
+        assert_eq!(ui.texts("Launch 2 terminals").len(), 1);
+    }
+
+    #[test]
     fn a_chosen_conversation_is_not_dropped_on_the_way_to_the_list() {
         let mut ui = Ui::new();
         ui.show(Action::NewTerminal);

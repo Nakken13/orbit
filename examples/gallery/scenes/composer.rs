@@ -75,6 +75,24 @@ pub const SCENES: &[Scene] = &[
         ..SCENE
     },
     Scene {
+        name: "compose-environment",
+        build: folders,
+        show: |_| {
+            let mut steps = fit_then(Action::NewTerminal);
+            steps.push(Step::Click(Spot::Text("PowerShell")));
+            steps.push(Step::Click(Spot::Text("More options")));
+            steps.push(Step::Click(Spot::Text("NAME=value, one per line")));
+            steps.push(Step::Type("API_URL=http://localhost:4000"));
+            steps.push(Step::Click(Spot::Text("Prepare several")));
+            // From the name to the last control, for a low window.
+            steps.extend((0..14).map(|_| Step::Press(Key::Tab)));
+            steps
+        },
+        shows: "Leave out",
+        undo: again,
+        ..SCENE
+    },
+    Scene {
         name: "inspector-texts",
         build: |s| {
             checkout(s, Does::Work);

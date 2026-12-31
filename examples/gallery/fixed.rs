@@ -44,13 +44,8 @@ pub fn apply(ctx: &Context) -> (Vec<Label>, bool) {
             let mut changed = false;
             texts(&mut clipped.shape, &mut |t| {
                 let text = t.galley.text();
-                if let Some(new) = fixed_fact(text).filter(|_| layer == inspector) {
-                    let left = t.pos.x;
-                    replace(ctx, t, new.to_owned());
-                    t.pos.x = left;
-                    changed = true;
-                }
-                if let Some(new) = fixed_estimate(t.galley.text()) {
+                let fact = fixed_fact(text).filter(|_| layer == inspector).map(str::to_owned);
+                if let Some(new) = fact.or_else(|| fixed_estimate(text)) {
                     let left = t.pos.x;
                     replace(ctx, t, new);
                     t.pos.x = left;

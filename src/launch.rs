@@ -217,13 +217,13 @@ pub struct Check {
 
 impl Check {
     pub fn of(s: &Session) -> Self {
-        let (name, programs) = match &s.kind {
-            // Found, or not, by a search of its own.
-            Kind::Claude => (String::new(), vec![]),
-            Kind::PowerShell => ("PowerShell".into(), vec!["pwsh".into(), "powershell".into()]),
-            Kind::Cmd => ("cmd.exe".into(), vec!["cmd".into()]),
-            Kind::Custom { program, .. } => (program.clone(), vec![program.clone()]),
+        let name = match &s.kind {
+            Kind::Claude => String::new(),
+            Kind::PowerShell => "PowerShell".into(),
+            Kind::Cmd => "cmd.exe".into(),
+            Kind::Custom { program, .. } => program.clone(),
         };
+        let programs = s.kind.programs().into_iter().map(Into::into).collect();
         Self { folder: s.cwd.clone(), programs, name }
     }
 
