@@ -211,15 +211,44 @@ fn an_excerpt_is_not_made_again_while_the_camera_moves() {
     ui.frame(vec![]);
     assert_eq!(made(&ui), before + 1);
     assert_eq!(lines(&ui, &id), (6..=16).collect::<Vec<_>>(), "a larger card has more lines");
-    let before = made(&ui);
-    ui.app.focus_session(&id);
-    let mut frames = 0;
-    ui.until_drawn("the terminal", |ui| {
-        assert_eq!(made(ui), before);
-        frames += 1;
-        !compact(ui, &id)
+    // On a busy computer one frame can last longer than the flight.
+    let seen = (0..20).any(|_| {
+        ui.app.settings.reduced_motion = true;
+        preview(&mut ui, &id);
+        ui.app.settings.reduced_motion = false;
+        let (before, mut frames) = (made(&ui), 0);
+        ui.app.focus_session(&id);
+        ui.until_drawn("the terminal", |ui| {
+            assert_eq!(made(ui), before);
+            frames += 1;
+            !compact(ui, &id)
+        });
+        frames > 2
     });
-    assert!(frames > 2, "the flight was seen");
+    assert!(seen, "a flight over several frames");
+}
+
+/// Its last lines would be cut until the camera rests.
+#[test]
+fn a_terminal_first_seen_during_a_flight_has_its_last_size() {
+    let mut ui = Ui::new();
+    look(&mut ui, ZOOM);
+    let goal = ui.app.view_token();
+    let text: Vec<String> = (1..=16).map(|n| "x".repeat(n)).collect();
+    let print = serde_json::json!({ "print": text.join("\r\n") });
+    let id = add(&mut ui, Kind::Claude, &format!("{print}\n{{\"wait\":600000}}"));
+    ui.wait(&id, text.last().unwrap());
+    // Just beside the terminal, which enters the view as soon as the camera moves away.
+    ui.until("the camera to rest", |a| !a.camera_flying());
+    ui.app.doc.current_mut().camera = Camera { origin: point(620.0, 0.0), zoom: 1.0 };
+    ui.frame(vec![]);
+    let before = made(&ui);
+    ui.app.settings.reduced_motion = false;
+    ui.app.return_to(&goal);
+    ui.until("the camera to rest", |a| !a.camera_flying());
+    ui.frame(vec![]);
+    assert_eq!(lines(&ui, &id), (9..=16).collect::<Vec<_>>());
+    assert_eq!(made(&ui), before + 1);
 }
 
 #[test]
@@ -390,6 +419,21 @@ mod action {
         assert_eq!(level(&ui, &id), Detail::Preview);
         assert_eq!(ui.texts("Not running").len(), 1, "only in the header");
         assert!(frame(&ui, &id).contains(ui.texts("Resume")[0]));
+    }
+
+    #[test]
+    fn a_press_is_forgotten_when_its_terminal_is_no_longer_drawn() {
+        let mut ui = Ui::new();
+        let id = agent(&mut ui, "ready");
+        hover(&mut ui, &id);
+        let at = ui.texts("Focus")[0];
+        ui.click(at);
+        let from = ui.app.doc.current().camera;
+        ui.app.doc.current_mut().camera.origin.x += 50_000.0;
+        frames(&mut ui, Duration::from_millis(500));
+        ui.app.doc.current_mut().camera = from;
+        frames(&mut ui, Duration::from_millis(300));
+        assert_eq!(ui.app.doc.current().camera, from);
     }
 
     /// Double click on Answer without a pause. Nothing if the computer was too slow for a double click.

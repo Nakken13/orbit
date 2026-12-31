@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use eframe::egui::epaint::Vertex;
-use eframe::egui::{Context, Mesh, Painter, Pos2, Rect, Shape, Vec2, pos2};
+use eframe::egui::{Context, Mesh, Painter, Pos2, Rect, Shape, Vec2, pos2, vec2};
 
 use super::header::COMPACT;
 use crate::app::App;
@@ -47,9 +47,11 @@ impl App {
         let live = &self.live[&s.id];
         let term = live.term.as_ref().expect("it has a terminal");
         let (grid, ppp) = (term.size(), p.ctx().pixels_per_point());
-        let room = body(r).shrink(space::S);
-        let cell = cell_size(size::CAPTION.points(), self.ratio)
-            .max(self.cell * self.doc.current().camera.zoom as f32);
+        // One that comes into view during a flight is made as it will be at the end.
+        let zoom = self.heading().zoom;
+        let card = Rect::from_min_size(r.min, vec2((s.rect.w * zoom) as f32, (s.rect.h * zoom) as f32));
+        let room = body(card).shrink(space::S);
+        let cell = cell_size(size::CAPTION.points(), self.ratio).max(self.cell * zoom as f32);
         let cols = ((room.width() / cell.x).ceil() as usize).clamp(1, grid.cols.into());
         let rows = ((room.height() / cell.y) as usize).clamp(1, grid.rows.into());
         let moving = self.camera_flying();

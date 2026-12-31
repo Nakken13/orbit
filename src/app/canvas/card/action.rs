@@ -19,8 +19,8 @@ pub struct Pressed {
     id: String,
     at: Pos2,
     when: Instant,
-    /// Frames since then. The camera leaves in the second one.
-    frames: u32,
+    /// Number of the frame. The camera leaves in the next one.
+    frame: u64,
 }
 
 /// The one thing to do about a preview.
@@ -104,7 +104,8 @@ impl App {
         match label {
             "Focus" | "Answer" => {
                 self.select_only(&s.id);
-                self.canvas.pressed = Some(Pressed { id: s.id.clone(), at, when: Instant::now(), frames: 0 });
+                let (id, when, frame) = (s.id.clone(), Instant::now(), self.frames);
+                self.canvas.pressed = Some(Pressed { id, at, when, frame });
             }
             "Resume conversation" | "Resume" => self.start(&s.id, Start::Resume),
             "Settings" => self.actions.push(Action::Settings),
@@ -123,15 +124,15 @@ impl App {
     /// the program that is by then under the pointer, so an area above the canvas takes it. egui lets no area
     /// be pressed in its first frame: until then the canvas ignores the place, and the camera waits.
     pub(super) fn go_where_pressed(&mut self, ui: &Ui, s: &Session) {
-        let Some(first) = self.canvas.pressed.as_mut().filter(|f| f.id == s.id) else { return };
-        first.frames += 1;
-        if first.frames == 2 {
+        let Some(first) = self.canvas.pressed.as_ref().filter(|f| f.id == s.id) else { return };
+        let since = self.frames - first.frame;
+        if since == 1 {
             // Not now: the cards after this one would be drawn by another camera.
             self.actions.push(Action::FocusTerminal);
             self.ctx.request_repaint();
         }
         let left = DOUBLE_CLICK.saturating_sub(first.when.elapsed());
-        if left.is_zero() && first.frames > 1 {
+        if left.is_zero() && since > 0 {
             self.canvas.pressed = None;
             return;
         }
