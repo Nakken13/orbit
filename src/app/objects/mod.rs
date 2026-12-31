@@ -1,13 +1,14 @@
 //! Canvas objects on the screen. One file per kind of content.
 
 mod editing;
-mod text;
+mod note;
 mod unknown;
 
 use eframe::egui::{Id, Painter, Rect, Ui};
 
 use crate::objects::Content;
 pub(super) use editing::Editing;
+pub(super) use note::TOO_LONG;
 
 /// What a kind of object does on the canvas. The frame, the selection, moves and undo are the same
 /// for all of them, and are not its concern.
@@ -36,7 +37,7 @@ pub(super) trait Editor {
 
 pub(super) fn face(content: &Content) -> &dyn Face {
     match content {
-        Content::Text { text } => text,
+        Content::Text(note) => note,
         Content::Unknown(raw) => raw,
     }
 }

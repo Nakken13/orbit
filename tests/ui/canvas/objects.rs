@@ -9,7 +9,7 @@ use orbit::settings::Action;
 use crate::{CTRL, Ui};
 
 pub fn note(ui: &mut Ui, text: &str, x: f64, y: f64) -> String {
-    let content = Content::Text { text: Text::new(text).unwrap() };
+    let content = Content::Text(Text::new(text).unwrap().into());
     let o = Object::new(content, Rect::new(x, y, 200.0, 120.0));
     let id = o.id.clone();
     ui.app.doc.current_mut().add_object(o);
@@ -426,7 +426,7 @@ fn deleting_a_workspace_counts_its_objects() {
 
 pub fn says(ui: &Ui, id: &str) -> String {
     match &ui.app.doc.current().object(id).unwrap().content {
-        Content::Text { text } => text.as_str().to_owned(),
+        Content::Text(note) => note.text.as_str().to_owned(),
         Content::Unknown(raw) => raw.json().to_owned(),
     }
 }
@@ -543,7 +543,7 @@ mod clipboard {
     }
 
     #[test]
-    fn a_text_that_orbit_did_not_copy_changes_nothing() {
+    fn a_damaged_or_foreign_copy_of_objects_changes_nothing() {
         let mut ui = Ui::new();
         let a = note(&mut ui, "a", 600.0, 100.0);
         let ours = copied(&mut ui, vec![a]);
@@ -555,9 +555,7 @@ mod clipboard {
         let one = &ours[ours.find("[{").unwrap() + 1..ours.rfind(']').unwrap()];
         let many = format!(r#"{{"orbit_objects":1,"objects":[{}]}}"#, vec![one; 3000].join(","));
         let newer = ours.replacen("\"orbit_objects\":1", "\"orbit_objects\":99", 1);
-        for text in
-            ["", "hello", "{}", r#"{"objects":[]}"#, &ours[..ours.len() - 2], &bad_rect, &many, &newer]
-        {
+        for text in ["", " \n", r#"{"orbit_objects":1}"#, &ours[..ours.len() - 2], &bad_rect, &many, &newer] {
             ui.app.test_clipboard = Some(text.to_owned());
             ui.key(Key::V, CTRL);
             assert_eq!(ui.app.doc, before, "{}", &text[..text.len().min(80)]);

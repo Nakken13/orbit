@@ -714,7 +714,7 @@ mod tests {
     }
 
     fn content(text: &str) -> Content {
-        Content::Text { text: Text::new(text).unwrap() }
+        Content::Text(Text::new(text).unwrap().into())
     }
 
     fn edit(w: &mut Workspace, h: &mut History, f: impl FnOnce(&mut Workspace)) {
@@ -727,7 +727,7 @@ mod tests {
     fn pile(w: &Workspace) -> String {
         let name = |i: &Item| match i {
             Item::Session(s) => s.name.clone(),
-            Item::Object(Object { content: Content::Text { text }, .. }) => text.as_str().to_owned(),
+            Item::Object(Object { content: Content::Text(note), .. }) => note.text.as_str().to_owned(),
             Item::Object(_) => "?".into(),
         };
         w.stack().iter().map(name).collect::<Vec<_>>().join(" ")

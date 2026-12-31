@@ -72,14 +72,21 @@ impl App {
         }
     }
 
-    /// Places copied objects near the middle of the view, arranged as they were.
+    /// Places copied objects near the middle of the view, arranged as they were. Another text becomes a
+    /// note.
     pub(super) fn paste_objects(&mut self) {
         let Some(text) = self.clipboard_text() else { return };
+        let middle = self.view_middle();
         let mut objects = match clip::decode(&text) {
             Ok(objects) => objects,
+            Err(Refusal::Foreign) if !text.trim().is_empty() => {
+                self.paste_note(&text, middle);
+                return;
+            }
             Err(why) => {
                 self.info(match why {
-                    Refusal::Foreign => "The clipboard holds no objects",
+                    Refusal::Foreign => "The clipboard holds no text",
+                    Refusal::Damaged => "The copied objects cannot be read",
                     Refusal::Newer => "These objects were copied from a newer Orbit",
                     Refusal::TooLarge => "These objects are too large to paste together",
                 });
@@ -87,7 +94,6 @@ impl App {
             }
         };
         let Some(area) = bounds(objects.iter().map(|o| o.rect)) else { return };
-        let middle = self.heading().visible(self.view.w, self.view.h).center();
         let to = self.doc.current().free_slot((area.w, area.h), middle);
         for o in &mut objects {
             o.rect = o.rect.translated(to.x - area.x, to.y - area.y);
@@ -97,7 +103,7 @@ impl App {
         self.reveal_area(to);
     }
 
-    /// Pastes into the active terminal, or places copied objects on the canvas.
+    /// Pastes into the active terminal, or places copied objects or a note on the canvas.
     pub(super) fn paste(&mut self) {
         match self.active.clone() {
             _ if self.canvas_has_keyboard() => self.paste_objects(),
