@@ -13,7 +13,7 @@ use crate::theme::size::{self, Size};
 
 /// Seconds without a change after which the zoom has come to rest.
 const REST: f64 = 0.09;
-/// Most texts that are laid out again in one frame. The others stay scaled a little longer.
+/// Most texts that are laid out in one frame. The others wait, or stay scaled a little longer.
 const MOST: usize = 60;
 /// Letters have a smallest and a largest size, which scaling does not know. This far from the size they
 /// would have at rest, as a ratio, they do not wait for it.
@@ -32,14 +32,21 @@ struct Texts {
     zoom: f32,
     since: f64,
     pass: u64,
-    /// How many may still be laid out again in this frame.
+    /// How many may still be laid out in this frame.
     left: usize,
     /// By address and size of the letters. Copies share their text, in frames that may differ.
     laid: HashMap<(usize, u32), Vec<Laid>>,
 }
 
-/// The zoom to lay out `text` for, and the size there of its place, which is `size` large at `zoom`.
-pub(super) fn layout_for(ctx: &Context, text: &Text, letters: Size, zoom: f32, size: Vec2) -> (f32, Vec2) {
+/// The zoom to lay out `text` for, and the size there of its place, which is `size` large at `zoom`. None
+/// when the text has to wait for a later frame, which is asked for.
+pub(super) fn layout_for(
+    ctx: &Context,
+    text: &Text,
+    letters: Size,
+    zoom: f32,
+    size: Vec2,
+) -> Option<(f32, Vec2)> {
     let (now, pass) = (ctx.input(|i| i.time), ctx.cumulative_pass_nr());
     let font = |zoom| size::zoomed(letters, zoom).points();
     let key = (text.as_str().as_ptr() as usize, letters.points().to_bits());
@@ -47,9 +54,9 @@ pub(super) fn layout_for(ctx: &Context, text: &Text, letters: Size, zoom: f32, s
         let new = || Texts { zoom, since: now, pass, left: MOST, laid: HashMap::new() };
         let all = d.get_temp_mut_or_insert_with(Id::unique("texts of the canvas"), new);
         if all.pass != pass {
-            // What the frame before this one did not draw is gone, or has another size.
+            // What the frame before this one did not draw is gone, from the cache of egui too.
             all.laid.retain(|_, l| {
-                l.retain(|l| l.pass == all.pass);
+                l.retain(|l| l.pass + 1 == pass);
                 !l.is_empty()
             });
             (all.pass, all.left) = (pass, MOST);
@@ -64,8 +71,9 @@ pub(super) fn layout_for(ctx: &Context, text: &Text, letters: Size, zoom: f32, s
         let near = |l: &&mut Laid| off(l) <= if l.zoom == zoom { 1.0 } else { 1.0 + zoom / l.zoom };
         let known = same.iter_mut().filter(near).min_by(|a, b| off(a).total_cmp(&off(b)));
         let Some(l) = known else {
-            let new = Laid { zoom, size, pass };
-            same.push(new.clone());
+            let new = (all.left > 0).then_some(Laid { zoom, size, pass });
+            all.left -= usize::from(new.is_some());
+            same.extend(new.clone());
             return (new, resting);
         };
         l.pass = pass;
@@ -74,12 +82,16 @@ pub(super) fn layout_for(ctx: &Context, text: &Text, letters: Size, zoom: f32, s
             all.left -= 1;
             (l.zoom, l.size) = (zoom, size);
         }
-        (l.clone(), resting)
+        (Some(l.clone()), resting)
     });
+    let Some(laid) = laid else {
+        ctx.request_repaint();
+        return None;
+    };
     if laid.zoom != zoom {
         ctx.request_repaint_after(if resting { Duration::ZERO } else { Duration::from_secs_f64(REST) });
     }
-    (laid.zoom, laid.size)
+    Some((laid.zoom, laid.size))
 }
 
 /// The letters of a text as they were drawn for another size. egui can scale a text too, but copies all

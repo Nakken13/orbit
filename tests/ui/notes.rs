@@ -435,6 +435,57 @@ fn after_a_zoom_hundreds_of_texts_are_laid_out_over_several_frames() {
 }
 
 #[test]
+fn texts_that_come_to_be_read_are_laid_out_over_several_frames() {
+    let mut ui = Ui::new();
+    for i in 0..200 {
+        let r = Rect::new((i % 20) as f64 * 158.0, (i / 20) as f64 * 60.0, 150.0, 56.0);
+        add(&mut ui, plain(&format!("Note {i}\nhas words")), r);
+    }
+    let set = |ui: &mut Ui, zoom: f64| {
+        ui.app.doc.current_mut().camera.zoom = zoom;
+        ui.frame(vec![]);
+    };
+    set(&mut ui, 0.49);
+    ui.settle();
+    // The second time, the layouts of the first are gone.
+    for turn in 0..2 {
+        let mut whole = vec![0];
+        for _ in 0..10 {
+            set(&mut ui, 0.505);
+            let all = laid_out(&ui, "Note");
+            assert_eq!(all.len(), 200, "each note shows its beginning at least");
+            whole.push(all.iter().filter(|g| g.text().contains('\n')).count());
+            if whole.last() == Some(&200) {
+                break;
+            }
+            assert!(
+                ui.next_frame < std::time::Duration::from_millis(20),
+                "the rest comes by itself: {whole:?}"
+            );
+        }
+        assert_eq!(whole.last(), Some(&200), "turn {turn}");
+        assert!(whole.windows(2).all(|w| w[1] - w[0] <= 60), "turn {turn}: {whole:?}");
+        for _ in 0..3 {
+            set(&mut ui, 0.49);
+        }
+    }
+}
+
+#[test]
+fn a_long_line_of_narrow_letters_ends_with_an_ellipsis() {
+    let mut ui = Ui::new();
+    add(&mut ui, plain(&".".repeat(900)), Rect::new(0.0, 0.0, 640.0, 300.0));
+    for zoom in [0.4, 0.33, 0.21, 0.11] {
+        ui.app.doc.current_mut().camera.zoom = zoom;
+        ui.frame(vec![]);
+        assert!(
+            ui.flat().iter().any(|(_, s)| matches!(s, Shape::Text(t) if t.galley.text() == "…")),
+            "{zoom}"
+        );
+    }
+}
+
+#[test]
 fn a_cut_first_line_is_not_laid_out_again_during_a_zoom() {
     let mut ui = Ui::new();
     let id = add(&mut ui, plain("Note with a first line that is much too long for it"), at(0.0));
@@ -505,6 +556,39 @@ fn speed() {
         }
         say(&format!("500 notes, {level}, zooming"), moving);
         say(&format!("500 notes, {level}, just after"), after);
+    }
+    // From the first line to all of the text and back, and into a far part of the canvas.
+    for (what, w, h, columns, from, to) in [
+        ("500 notes, over the threshold", 120.0, 90.0, 25, 0.49, 0.505),
+        ("170 large notes, over the threshold", 240.0, 160.0, 13, 0.49, 0.505),
+        ("500 notes, a jump from 2.0 to 0.52", 120.0, 90.0, 25, 2.0, 0.52),
+    ] {
+        let mut ui = Ui::new();
+        for i in 0..if columns == 25 { 500 } else { 169 } {
+            let r = Rect::new((i % columns) as f64 * (w + 4.0), (i / columns) as f64 * (h + 4.0), w, h);
+            add(&mut ui, Note { accent: Some((i % 6) as u8), ..plain(&format!("{i} {words}")) }, r);
+        }
+        // The slowest step, by its median of several turns: other programs slow down single frames.
+        let mut steps = vec![Vec::new(); 28];
+        for _ in 0..9 {
+            for (n, all) in steps.iter_mut().enumerate() {
+                all.push(time(&mut ui, |ui| {
+                    ui.app.doc.current_mut().camera.zoom = if n < 14 { from } else { to };
+                    ui.frame(vec![]);
+                }));
+            }
+        }
+        let median = |mut all: Vec<f64>| {
+            all.sort_by(f64::total_cmp);
+            all[all.len() / 2]
+        };
+        let medians: Vec<f64> = steps.into_iter().map(median).collect();
+        let slowest = |all: &[f64]| all.iter().copied().fold(0.0, f64::max);
+        println!(
+            "{what}: slowest step out {:.2}, in {:.2} ms",
+            slowest(&medians[..14]),
+            slowest(&medians[14..])
+        );
     }
     for length in [10_000, 65_000] {
         let mut ui = Ui::new();

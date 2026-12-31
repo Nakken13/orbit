@@ -104,8 +104,9 @@ the object itself, or to a kind that still reads, is dropped when an earlier one
 shortcut of an action that this build does not have. A text holds at most
 64 KB; a longer one in the file is kept as unknown content. Plain text and sticky notes are one kind, `text`:
 a note is a text with an accent. While the zoom changes, their letters are scaled; they are
-laid out again 90 ms after it stops, or earlier when scaling would leave the sizes that letters may have, a
-few in each frame (`src/app/objects/zoomed.rs`).
+laid out again 90 ms after it stops, or earlier when scaling would leave the sizes that letters may have.
+Each frame lays out a few texts at most; a note whose text has to wait shows its first line
+(`src/app/objects/zoomed.rs`).
 
 Objects and sessions share one pile through `order`. A session without `order` was just added and lies on
 top. The undo history holds, for objects, only what each edit changed, including the whole object when it was

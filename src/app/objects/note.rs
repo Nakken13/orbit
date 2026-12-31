@@ -66,9 +66,11 @@ impl Face for Note {
             accent => paper(accent, if near { theme::NOTE_TINT } else { theme::NOTE_BLOCK }),
         };
         sheet(p, r, zoom, color);
-        if level == Level::Full {
-            let inner = r.shrink(space::S * zoom);
-            let (laid_at, place) = layout_for(p.ctx(), &self.text, points(self.size), zoom, inner.size());
+        let inner = r.shrink(space::S * zoom);
+        if level == Level::Full
+            && let Some((laid_at, place)) =
+                layout_for(p.ctx(), &self.text, points(self.size), zoom, inner.size())
+        {
             let scale = zoom / laid_at;
             let font = theme::ui_font(size::zoomed(points(self.size), laid_at));
             let words = beginning(self.text.as_str(), place.y / font.size, place.x / font.size);
@@ -87,8 +89,9 @@ impl Face for Note {
             return;
         }
         let y = if near { inner.top() + row / 2.0 } else { inner.center().y };
-        // In steps, so that the text stays the same during a zoom.
-        let most = (inner.width() / 256.0).ceil() as usize * 100;
+        // More than fit, even of the narrowest letters. In large steps, so that the text stays the same during
+        // most of a zoom.
+        let most = (inner.width() as usize).next_power_of_two() * 5 / 8;
         let title = self.title();
         let title = title.char_indices().nth(most).map_or(title, |(end, _)| &title[..end]);
         line(p, pos2(inner.left(), y), title, font, theme::TEXT, inner.width());
