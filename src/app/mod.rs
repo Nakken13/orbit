@@ -1,7 +1,7 @@
 //! The Orbit window: state, lifecycle and the frame loop.
 
 mod camera;
-mod canvas;
+pub(crate) mod canvas;
 pub(crate) mod chrome;
 mod clipboard;
 mod composer;
@@ -622,6 +622,7 @@ impl eframe::App for App {
         let mut new = input.events.split_off(self.routed.min(input.events.len()));
         self.keep_order(ctx, &input.events, &mut new);
         let seen = std::mem::replace(&mut input.events, new);
+        self.watch_peek(input);
         self.route_keyboard(ctx, input);
         input.events.splice(0..0, seen);
         self.routed = input.events.len();
@@ -681,6 +682,7 @@ impl eframe::App for App {
         self.draw_canvas(ui);
         self.draw_chrome(&ctx);
         self.draw_dialogs(&ctx);
+        self.draw_peek(&ctx);
         controls::ring_focused(&ctx);
         self.end_word(&ctx);
         if self.glyphs.atlas_changed(&ctx) {

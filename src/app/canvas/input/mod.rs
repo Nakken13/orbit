@@ -369,7 +369,10 @@ impl App {
             _ if self.canvas.buttons.iter().any(|r| r.contains(p)) => return,
             Hit::Edge(_, e) => edge_cursor(*e),
             Hit::Body(id) if self.detail_of(id) == Detail::Interactive && self.terminal(id).is_some() => {
-                if self.active.as_ref() == Some(id) && !m.shift && self.keyboard_target(ui.ctx()).is_some() {
+                let looking = self.canvas.peek.held();
+                if self.active.as_ref() == Some(id)
+                    && (looking || !m.shift && self.keyboard_target(ui.ctx()).is_some())
+                {
                     self.report_motion(&id.clone(), p, MouseEvent::Move, m);
                 }
                 let link =
@@ -388,12 +391,7 @@ impl App {
     }
 
     fn wheel(&mut self, p: Pos2, unit: MouseWheelUnit, delta: Vec2, m: Modifiers) {
-        // Notches: a wheel detent is one line event, or about 50 points on precise devices.
-        let notches = match unit {
-            MouseWheelUnit::Line => delta,
-            MouseWheelUnit::Point => delta / 50.0,
-            MouseWheelUnit::Page => delta * 5.0,
-        };
+        let notches = notches(unit, delta);
         if m.ctrl {
             let speed = 0.18 * self.settings.zoom_sensitivity;
             self.zoom_toward(p, f64::from((notches.y * speed).clamp(-1.5, 1.5)).exp());
@@ -416,6 +414,15 @@ impl App {
         self.doc.current_mut().camera.pan(d.x.into(), d.y.into());
         self.touch();
         self.ctx.request_repaint();
+    }
+}
+
+/// A wheel detent is one line event, or about 50 points on precise devices.
+pub(super) fn notches(unit: MouseWheelUnit, delta: Vec2) -> Vec2 {
+    match unit {
+        MouseWheelUnit::Line => delta,
+        MouseWheelUnit::Point => delta / 50.0,
+        MouseWheelUnit::Page => delta * 5.0,
     }
 }
 

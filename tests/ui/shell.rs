@@ -28,7 +28,7 @@ impl Ui {
         self.area(Order::Middle, Id::unique(name)).unwrap_or_else(|| panic!("no {name}"))
     }
 
-    fn mark(&self, i: usize) -> Option<egui::Rect> {
+    pub(super) fn mark(&self, i: usize) -> Option<egui::Rect> {
         self.area(Order::Middle, Id::unique(("offscreen", i)))
     }
 
@@ -43,7 +43,7 @@ impl Ui {
     }
 
     /// Claude sessions side by side, each in the state that its scene leads to.
-    fn scenes(&mut self, scenes: &[(&str, Status)]) -> Vec<String> {
+    pub(super) fn scenes(&mut self, scenes: &[(&str, Status)]) -> Vec<String> {
         let mut ids = Vec::new();
         for (i, (scene, _)) in scenes.iter().enumerate() {
             let rect = Rect::new(i as f64 * 900.0, 0.0, 816.0, 558.0);
@@ -61,7 +61,7 @@ impl Ui {
     }
 
     /// Places filled with this color.
-    fn filled(&self, color: egui::Color32) -> Vec<egui::Rect> {
+    pub(super) fn filled(&self, color: egui::Color32) -> Vec<egui::Rect> {
         let place = |(_, s): (egui::Rect, &Shape)| match s {
             Shape::Rect(r) if r.fill == color => Some(r.rect),
             _ => None,

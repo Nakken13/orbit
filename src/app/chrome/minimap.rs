@@ -207,6 +207,8 @@ impl App {
         for o in w.objects.iter().filter(|o| !w.is_collapsed(o.group.as_deref())) {
             p.rect_filled(place(o.rect), radius::MARK, theme::BORDER);
         }
+        let over = r.hover_pos();
+        let mut near: Option<(f32, String)> = None;
         for s in w.sessions.iter().filter(|s| !w.is_hidden(s)) {
             let status = self.status(s);
             let color = if self.filtered_out(&status) {
@@ -217,6 +219,11 @@ impl App {
                 theme::BORDER_HOVER
             };
             p.extend(block(place(s.rect), status.kind, line(p.ctx(), border::STATE, color)));
+            // Blocks can be too small to aim at.
+            let away = over.map(|at| place(s.rect).distance_to_pos(at)).filter(|d| *d <= space::XS);
+            if let Some(d) = away.filter(|d| near.as_ref().is_none_or(|n| *d <= n.0)) {
+                near = Some((d, s.id.clone()));
+            }
         }
         p.rect_stroke(
             place(visible).intersect(rect),
@@ -233,6 +240,9 @@ impl App {
             self.moves_by_hand(!pressed);
             self.doc.current_mut().camera.origin = origin;
             self.touch();
+        }
+        if let Some((_, id)) = near {
+            self.peek_at(&id);
         }
     }
 }

@@ -188,6 +188,9 @@ impl App {
             return;
         }
         let inside = ui.rect_contains_pointer(rect);
+        if inside {
+            self.peek_at(&a.id);
+        }
         let quiet = !a.status.alerting();
         let color = if quiet { theme::alpha(a.status.kind.color(), 0.6) } else { a.status.kind.color() };
         let p = ui.painter().clone();

@@ -61,6 +61,7 @@ impl App {
             }
         }
         let mut go = None;
+        let mut pointed = None;
         for (i, (at, a, n)) in marks.into_iter().enumerate() {
             let width = if n > 1 { MERGED } else { icon::HIT };
             // A wide one stays in the view too, which may end at the inspector.
@@ -94,10 +95,19 @@ impl App {
                             theme::TEXT,
                         );
                     }
-                    if r.on_hover_text(format!("{}: {}", a.name, a.status.describe())).clicked() {
+                    if r.contains_pointer() {
+                        pointed = Some(a.id.clone());
+                    }
+                    let tip = || format!("{}: {}", a.name, a.status.describe());
+                    // The panel says the same.
+                    let r = if self.peeked().is_some() { r } else { r.on_hover_text(tip()) };
+                    if r.clicked() {
                         go = Some(a.id.clone());
                     }
                 });
+        }
+        if let Some(id) = pointed {
+            self.peek_at(&id);
         }
         if let Some(id) = go {
             self.focus_session(&id);

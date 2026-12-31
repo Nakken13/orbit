@@ -3,6 +3,7 @@
 mod card;
 mod frames;
 mod input;
+pub(crate) mod peek;
 
 use std::collections::HashSet;
 use std::time::Instant;
@@ -38,6 +39,7 @@ pub struct State {
     /// Where the edited object was drawn last; presses and the wheel there are for its text.
     editor: Option<Rect>,
     create: Option<Create>,
+    peek: peek::Peek,
 }
 
 /// The menu of a double click on empty space.

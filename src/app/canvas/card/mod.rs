@@ -27,6 +27,8 @@ use preview::PACE;
 pub(super) use preview::Previews;
 pub(super) use rename::Rename;
 
+/// Between redraws of a terminal that can be read and is not in use, in milliseconds.
+pub(super) const CADENCE: u32 = 33;
 /// Corners around a selected card: length of a side, distance to the card, and to its inside when the next
 /// card is too near.
 const CORNER: f32 = 14.0;
@@ -156,7 +158,7 @@ impl App {
             if let Some(t) = &l.term {
                 t.set_cadence(match level {
                     Detail::Interactive if active => 4,
-                    Detail::Interactive => 33,
+                    Detail::Interactive => CADENCE,
                     Detail::Preview => PACE.as_millis() as u32,
                     Detail::Overview => NEVER,
                 });

@@ -2,6 +2,7 @@
 
 mod keyboard;
 pub mod objects;
+mod peek;
 
 use std::time::Duration;
 

@@ -35,6 +35,7 @@ const BLOCKS: &[(Tab, Block)] = &[
     (Tab::Terminal, App::terminal_tab),
     (Tab::Attention, App::attention_tab),
     (Tab::Shortcuts, App::shortcuts_tab),
+    (Tab::Shortcuts, App::peek_block),
     (Tab::Diagnostics, App::diagnostics_tab),
 ];
 
