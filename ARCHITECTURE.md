@@ -70,10 +70,10 @@ the current state, goes to `Hub::feed`, a bounded list that any number of reader
 
 Closing: the console is closed, the program gets a grace period, then only its own process is ended.
 Quitting waits for terminals that are still closing.
-Restarting asks the program to exit in the same way, and starts the next one only when its process has ended.
-What the user launched from it, such as an editor, goes on. The last 20 closed sessions stay in memory, never on
-disk, to be reopened. One whose program is still ending waits for it like a restart: two processes must not have
-one conversation.
+`App::start` never starts a session whose last program is still ending or being created: it waits, so restarting
+and reopening cannot give one conversation to two processes. What the user launched from it, such as an editor,
+goes on.
+The last 20 closed sessions stay in memory, never on disk, and are reopened through the launch queue.
 
 The inspector takes a strip at the right: `App::view` is what remains, so fit, focus and the marks of sessions
 out of view keep clear of it. It follows `Hub::feed` and measures the processes of one session every 2 s on a

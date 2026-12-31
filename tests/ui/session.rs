@@ -774,7 +774,7 @@ mod actions {
             ui.frame(vec![]);
             std::thread::sleep(Duration::from_millis(20));
         }
-        assert_eq!(pid(&ui, &id), old, "still in its grace period");
+        assert!(fixture_runs(old) && ui.app.terminal(&id).is_none(), "still in its grace period");
         assert_eq!(status(&ui, &id), Status::Launching);
         replaced(&mut ui, &id, old);
         ui.wait(&id, "stubborn ready");
@@ -790,13 +790,15 @@ mod actions {
             ["first", "second"].map(|n| ui.add(n, &["stubborn"], if n == "first" { 100.0 } else { 600.0 }));
         let old = ids.each_ref().map(|id| {
             ui.wait(id, "stubborn ready");
+            let old = pid(&ui, id);
             choose(&mut ui, id, "Restart");
             agree(&mut ui, "Restart");
-            pid(&ui, id)
+            old
         });
+        // Nothing runs in it, so nothing is asked.
         ui.app.select(vec![ids[0].clone()]);
-        ui.show(Action::CloseTerminal);
-        agree(&mut ui, "Close");
+        ui.app.trigger(Action::CloseTerminal);
+        ui.settle();
         ui.app.on_exit(None);
         assert!(!old.into_iter().any(fixture_runs));
         ui.frame(vec![]);
@@ -930,7 +932,7 @@ mod actions {
         ui.app.doc.active = 1;
         choose_on_canvas(&mut ui, "Reopen closed terminal");
         assert_eq!(ui.app.doc.active, 0, "it comes back where it was");
-        assert_eq!(ui.texts("server is open again, with a new process").len(), 1);
+        assert_eq!(ui.texts("server comes back with a new process").len(), 1);
         replaced(&mut ui, &id, old);
         ui.wait(&id, "echo S ready");
         assert_eq!((ui.rect(&id), ui.app.doc.current().sessions.len()), (rect, 1));
@@ -949,8 +951,122 @@ mod actions {
         // The button is at the right of the words, which begin in the same way.
         let button = ui.texts("Reopen").into_iter().max_by(|a, b| a.x.total_cmp(&b.x)).unwrap();
         ui.click(button);
-        assert_eq!((pid(&ui, &id), status(&ui, &id)), (old, Status::Launching));
+        ui.until("its turn", |a| a.status(a.doc.current().session(&id).unwrap()).kind == Status::Launching);
+        assert!(fixture_runs(old) && ui.app.terminal(&id).is_none());
         replaced(&mut ui, &id, old);
+    }
+
+    #[test]
+    fn a_terminal_closed_during_its_launch_is_waited_for_too() {
+        let mut ui = Ui::new();
+        let id = ui.add("stubborn", &["stubborn"], 100.0);
+        ui.app.select(vec![id.clone()]);
+        ui.app.trigger(Action::CloseTerminal);
+        ui.frame(vec![]);
+        if ui.app.dialog_open() {
+            // Its program was faster.
+            agree(&mut ui, "Close");
+        }
+        // It exists by now, and ignores that its console closes.
+        std::thread::sleep(Duration::from_secs(1));
+        choose_on_canvas(&mut ui, "Reopen closed terminal");
+        ui.until("the wait for the first program", |a| {
+            a.status(a.doc.current().session(&id).unwrap()).reason.contains("last process")
+        });
+        ui.wait(&id, "stubborn ready");
+    }
+
+    #[test]
+    fn nothing_starts_while_the_last_program_is_still_being_created() {
+        let mut ui = Ui::new();
+        let s = Session::new("stubborn", tool(&["stubborn"]), None, PLACE);
+        ui.app.add_session(s.clone(), Start::Fresh);
+        ui.app.discard(&s.id);
+        ui.app.doc.current_mut().sessions.push(s.clone());
+        // No frame since: Orbit has not heard of the first program yet.
+        ui.app.start(&s.id, Start::Fresh);
+        assert_eq!(ui.app.status(&s).reason, "Waiting for the last process to end");
+        ui.wait(&s.id, "stubborn ready");
+    }
+
+    #[test]
+    fn restart_waits_for_the_program_behind_a_batch_file() {
+        let mut ui = Ui::new();
+        let file = ui.dir.join("wrapper.cmd");
+        std::fs::write(&file, format!("@\"{}\" stubborn\r\n", super::super::fixture())).unwrap();
+        let kind = Kind::Custom { program: file.display().to_string(), args: vec![] };
+        let id = ui.app.add_session(Session::new("wrapped", kind, None, PLACE), Start::Fresh);
+        ui.app.doc.current_mut().camera = Camera::default();
+        ui.wait(&id, "stubborn ready");
+        let shell = pid(&ui, &id);
+        let behind = ui.app.terminal(&id).unwrap().pty().process_ids();
+        assert!(behind.iter().any(|p| fixture_runs(*p)));
+        choose(&mut ui, &id, "Restart");
+        agree(&mut ui, "Restart");
+        ui.until("a new process", |a| a.terminal(&id).is_some_and(|t| t.pty().pid() != shell));
+        assert!(!behind.into_iter().any(fixture_runs), "the program behind the wrapper ended first");
+    }
+
+    #[test]
+    fn a_conversation_that_is_open_elsewhere_is_not_reopened() {
+        let mut ui = Ui::new();
+        let talk = orbit::platform::uuid_v4();
+        let mut first = Session::new("first", Kind::Claude, None, PLACE);
+        first.conversation = Some(talk.clone());
+        let mut second = Session { rect: Rect { x: 1000.0, ..PLACE }, ..first.duplicate() };
+        (second.name, second.conversation) = ("second".into(), Some(talk));
+        let id = first.id.clone();
+        ui.app.doc.current_mut().sessions.push(first);
+        ui.app.select(vec![id.clone()]);
+        ui.app.trigger(Action::CloseTerminal);
+        ui.settle();
+        let second = ui.app.add_session(second, Start::Resume);
+        ui.until("the second", |a| a.terminal(&second).is_some());
+        ui.app.activate(None);
+        choose_on_canvas(&mut ui, "Reopen closed terminal");
+        ui.until("the refusal", |a| {
+            let s = a.status(a.doc.current().session(&id).unwrap());
+            s.kind == Status::Failed && s.reason.contains("already open in second")
+        });
+    }
+
+    #[test]
+    fn a_conversation_that_orbit_cannot_know_is_called_unknown() {
+        let mut ui = Ui::new();
+        let dir = ui.dir.join("project");
+        std::fs::create_dir_all(dir.join(".claude")).unwrap();
+        std::fs::write(dir.join(".claude/settings.json"), r#"{"disableAllHooks": true}"#).unwrap();
+        let id = ui.app.add_session(Session::new("agent", Kind::Claude, Some(dir), PLACE), Start::Fresh);
+        ui.until("the state", |a| a.status(a.doc.current().session(&id).unwrap()).kind == Status::Unknown);
+        ui.app.select(vec![id]);
+        ui.show(Action::CloseTerminal);
+        assert_eq!(ui.texts("Orbit does not know its conversation").len(), 1);
+    }
+
+    #[test]
+    fn a_claude_that_said_goodbye_but_runs_is_not_among_the_ended() {
+        let mut ui = Ui::new();
+        let script = ui.dir.join("goodbye.jsonl");
+        std::fs::write(&script, "{\"hook\": \"SessionStart\"}\n{\"hook\": \"SessionEnd\"}\n").unwrap();
+        let mut s = Session::new("agent", Kind::Claude, None, PLACE);
+        s.env.insert("ORBIT_FIXTURE_SCRIPT".into(), script.display().to_string());
+        let id = ui.app.add_session(s, Start::Fresh);
+        ui.app.doc.current_mut().camera = Camera::default();
+        ui.until("the end", |a| a.status(a.doc.current().session(&id).unwrap()).kind == Status::Exited);
+        assert!(ui.app.terminal(&id).unwrap().pty().is_running());
+        ui.app.activate(None);
+        choose_on_canvas(&mut ui, "Close ended terminals");
+        assert!(!ui.app.dialog_open());
+    }
+
+    #[test]
+    fn only_as_many_terminals_as_are_kept_are_offered_again() {
+        let mut ui = Ui::new();
+        let ids = (0..22).map(|i| ui.place(&format!("t{i}"), tool(&["exit"]), None, PLACE)).collect();
+        ui.app.select(ids);
+        ui.app.trigger(Action::CloseTerminal);
+        ui.settle();
+        assert_eq!(ui.texts("Closed 22 terminals. Reopening starts new processes for the last 20").len(), 1);
     }
 
     #[test]
@@ -976,8 +1092,8 @@ mod actions {
         for (id, words) in [
             (talks, "Its conversation can be resumed"),
             (silent, "It has no conversation to resume yet"),
-            (empty, "No program is running in it"),
-            (busy, "A command is running in it"),
+            (empty, "No program started from it is running"),
+            (busy, "A program started from it is running"),
             (program, "Its program is running"),
         ] {
             ui.app.select(vec![id]);

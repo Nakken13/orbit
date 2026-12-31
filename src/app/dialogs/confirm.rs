@@ -4,7 +4,7 @@ use eframe::egui::{Context, RichText, Sense, Ui, Vec2, ViewportCommand};
 
 use super::{Outcome, modal, title};
 use crate::app::controls::{Button, actions, safe};
-use crate::app::status::count;
+use crate::app::status::{Kind as Status, count};
 use crate::app::widgets::hint;
 use crate::app::{App, Live};
 use crate::icons;
@@ -60,9 +60,11 @@ impl App {
     /// What the end of a session loses, or keeps. `None` when its program has ended and leaves nothing.
     fn loss(&self, s: &Session) -> Option<&'static str> {
         if s.kind.is_claude() {
-            return Some(match s.conversation {
-                Some(_) => "Its conversation can be resumed",
-                None => "It has no conversation to resume yet",
+            return Some(match (&s.conversation, self.status(s).kind) {
+                (Some(_), _) => "Its conversation can be resumed",
+                // Without hooks it may have a long one.
+                (None, Status::Unknown) => "Orbit does not know its conversation",
+                (None, _) => "It has no conversation to resume yet",
             });
         }
         let live = self.live.get(&s.id).filter(|l| l.running())?;
@@ -70,8 +72,8 @@ impl App {
         let processes = live.term.as_ref().map_or(0, |t| t.pty().process_ids().len());
         Some(match s.kind {
             Kind::Custom { .. } => "Its program is running",
-            _ if processes > 1 => "A command is running in it",
-            _ => "No program is running in it",
+            _ if processes > 1 => "A program started from it is running",
+            _ => "No program started from it is running",
         })
     }
 

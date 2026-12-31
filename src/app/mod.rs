@@ -165,7 +165,7 @@ pub struct App {
 
     live: HashMap<String, Live>,
     /// Closed terminals whose process has not ended yet. Quitting waits for them.
-    closing: Vec<Box<Terminal>>,
+    closing: Vec<sessions::Ending>,
     again: sessions::Again,
     runs: u64,
     hub: Option<Arc<Hub>>,
@@ -549,10 +549,7 @@ impl App {
                     let wanted = self.doc.locate(&id).map(|(_, s)| self.grid_for(&s.rect));
                     let Some(l) = self.live.get_mut(&id).filter(|l| l.run == run) else {
                         // Closed while it was opening. Quitting waits for its program too.
-                        if let Ok(t) = result {
-                            t.pty().close(CLOSE_GRACE);
-                            self.closing.push(t);
-                        }
+                        self.came_late(id, run, result.ok());
                         continue;
                     };
                     match result {
@@ -600,9 +597,9 @@ impl App {
     fn advance(&mut self, focused: bool) {
         self.receive();
         self.track_sessions(focused);
-        self.step_restarts();
+        self.step_waiting();
         self.step_launch();
-        self.closing.retain(|t| t.pty().is_running());
+        self.closing.retain(|e| e.term.pty().is_running());
     }
 
     fn measure_font(&mut self) {
@@ -706,6 +703,7 @@ impl eframe::App for App {
 
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
         self.save_document();
+        self.stop_waiting();
         self.end_launch();
         // Closing the channel ends the saver after its last write.
         self.saver = channel().0;
@@ -713,17 +711,18 @@ impl eframe::App for App {
         for t in &live {
             t.pty().close(Duration::from_millis(2500));
         }
-        let wait = |terms: &[Box<Terminal>], limit: Duration| {
+        let wait = |terms: Vec<&Terminal>, limit: Duration| {
             let start = Instant::now();
             while terms.iter().any(|t| t.pty().is_running()) && start.elapsed() < limit {
                 std::thread::sleep(Duration::from_millis(20));
             }
         };
-        wait(&live, Duration::from_secs(3));
+        wait(live.iter().map(|t| &**t).collect(), Duration::from_secs(3));
         // A program that appeared meanwhile, for a terminal that was already closed.
         self.receive();
         // Their grace period is longer, and began when each was closed.
-        wait(&self.closing, CLOSE_GRACE + Duration::from_millis(500));
+        let closing = self.closing.iter().map(|e| &*e.term).collect();
+        wait(closing, CLOSE_GRACE + Duration::from_millis(500));
         self.closing.clear();
         if let Some(t) = self.save_thread.take() {
             let _ = t.join();
