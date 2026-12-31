@@ -1,9 +1,10 @@
 //! Measures the real application with fixture terminals: `bench <scenario> <terminals> <seconds>`.
 //!
 //! Scenarios: idle, active (steady output), flood (one terminal), floods (all), hidden (all flood,
-//! off-screen), overview, camera (continuous zoom and pan), latency, churn, minimized, claude (fake
-//! Claude Code sessions in every state). `bench set` runs the standard ones, `bench compare` applies
-//! the budgets. Figures cover the Orbit process unless their name starts with `child`.
+//! off-screen), overview, camera (continuous zoom and pan), latency, drag (200 of 1000 objects), churn,
+//! minimized, claude (fake Claude Code sessions in every state). `bench set` runs the standard ones,
+//! `bench compare` applies the budgets. Figures cover the Orbit process unless their name starts with
+//! `child`.
 
 #[path = "bench/cli.rs"]
 mod cli;
@@ -23,6 +24,7 @@ use eframe::egui;
 use orbit::app::{App, Start, native_options};
 use orbit::geometry::{Camera, Rect, point};
 use orbit::model::{Kind, Session};
+use orbit::objects::{Content, Object, Text};
 use orbit::platform::process::{Usage, own_usage};
 
 use cli::Command;
@@ -53,7 +55,12 @@ struct Bench {
     sent: Option<(Instant, usize)>,
     latency: Vec<f32>,
     churned: usize,
+    held: bool,
 }
+
+/// Objects of the drag scenario, in rows of 40, and how many of them move.
+const OBJECTS: usize = 1000;
+const DRAGGED: usize = 200;
 
 /// A program built beside this one.
 fn built(name: &str) -> PathBuf {
@@ -84,6 +91,22 @@ impl Bench {
         let mut session = Session::new(format!("t{i}"), kind, None, r);
         session.env.insert("ORBIT_FIXTURE_SCENE".into(), CLAUDE_SCENES[i % CLAUDE_SCENES.len()].into());
         self.ids.push(self.app.add_session(session, Start::Fresh));
+    }
+
+    /// Above the terminals, small enough for hundreds of them to be in view.
+    fn add_objects(&mut self) {
+        for i in 0..OBJECTS {
+            let words = format!("Note {i}. The shared service checks postal codes, so this form does not.");
+            let content = Content::Text { text: Text::new(&words).unwrap() };
+            let r = Rect::new((i % 40) as f64 * 110.0, (i / 40) as f64 * 70.0, 100.0, 60.0);
+            self.app.doc.current_mut().add_object(Object::new(content, r));
+        }
+    }
+
+    /// Where the pointer holds the first object.
+    fn grip(&self) -> egui::Pos2 {
+        let p = self.app.doc.current().camera.to_screen(point(50.0, 30.0));
+        egui::pos2(p.x as f32, p.y as f32)
     }
 
     fn bytes(&self) -> u64 {
@@ -133,11 +156,24 @@ impl Bench {
         let frames = self.app.frames.saturating_sub(self.frames) as f64;
         let output = self.bytes().saturating_sub(self.bytes) as f64;
 
+        let hit_us = self.scenario.plan.drags.then(|| {
+            // Over a frame at the bottom of the pile and over nothing: neither ends the search early.
+            let (at, times) = (Instant::now(), 1000);
+            for i in 0..times {
+                let p = egui::pos2(300.0 + i as f32, if i % 2 == 0 { 300.0 } else { -9000.0 });
+                std::hint::black_box(self.app.under(p));
+            }
+            at.elapsed().as_secs_f64() * 1e6 / f64::from(times)
+        });
+
         let mut run = std::mem::take(&mut self.run);
         let m = &mut run.metrics;
         let mut put = |name: &str, v: f64| {
             m.insert(name.into(), round(v));
         };
+        if let Some(us) = hit_us {
+            put("hit_us", us);
+        }
         put("private_mb", mb(own.private_bytes));
         put("working_set_mb", mb(own.working_set));
         if let Some(n) = handles {
@@ -179,6 +215,19 @@ impl Bench {
 impl eframe::App for Bench {
     fn raw_input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
         input.events.clear();
+        if self.phase == 2 && self.scenario.plan.drags {
+            let (t, grip) = (self.at.elapsed().as_secs_f32(), self.grip());
+            let modifiers = egui::Modifiers::NONE;
+            input.events.push(egui::Event::PointerMoved(if self.held {
+                grip + egui::vec2((t * 2.0).sin() * 300.0, (1.0 - (t * 3.0).cos()) * 150.0)
+            } else {
+                grip
+            }));
+            if !std::mem::replace(&mut self.held, true) {
+                let button = egui::PointerButton::Primary;
+                input.events.push(egui::Event::PointerButton { pos: grip, button, pressed: true, modifiers });
+            }
+        }
         self.app.raw_input_hook(ctx, input);
     }
 
@@ -196,6 +245,9 @@ impl eframe::App for Bench {
             0 => {
                 self.start = machine::sample();
                 (0..self.scenario.terminals).for_each(|i| self.add(i));
+                if self.scenario.plan.drags {
+                    self.add_objects();
+                }
                 self.phase = 1;
                 self.at = Instant::now();
             }
@@ -215,6 +267,11 @@ impl eframe::App for Bench {
                 if up && t > Duration::from_secs(4) {
                     if self.scenario.plan.minimized {
                         ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+                    }
+                    if self.scenario.plan.drags {
+                        let w = self.app.doc.current();
+                        let first = w.objects.iter().take(DRAGGED).map(|o| o.id.clone()).collect();
+                        self.app.select(first);
                     }
                     self.begin();
                     // The end is timed by a thread because an idle window draws nothing.
@@ -249,6 +306,9 @@ impl eframe::App for Bench {
                 self.interval.push(self.last.elapsed().as_secs_f32() * 1000.0);
                 if self.scenario.plan.view == View::Moving {
                     self.place(t.as_secs_f64());
+                    ctx.request_repaint();
+                }
+                if self.scenario.plan.drags {
                     ctx.request_repaint();
                 }
                 if let Some(every) = self.scenario.plan.churn {
@@ -329,6 +389,7 @@ fn measure(scenario: Scenario, json: Option<PathBuf>) -> Result<(), String> {
             sent: None,
             latency: Vec::new(),
             churned: 0,
+            held: false,
         }
     };
     eframe::run_native("bench", options, Box::new(move |cc| Ok(Box::new(create(cc)))))

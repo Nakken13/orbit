@@ -1,7 +1,8 @@
 //! Text fields and dropdowns.
 
 use eframe::egui::{
-    Align2, Color32, FontId, Painter, Popup, Response, Role, StrokeKind, TextEdit, Ui, Vec2, WidgetInfo, vec2,
+    Align2, Color32, FontId, Frame, Id, Margin, Painter, Popup, Rect, Response, Role, ScrollArea, StrokeKind,
+    TextEdit, Ui, UiBuilder, Vec2, WidgetInfo, vec2,
 };
 
 use super::{Blocked, Button, Kind, Look, State, explain, menu};
@@ -94,6 +95,21 @@ fn end_of(p: &Painter, all: &str, font: &FontId, width: f32) -> Option<String> {
     // One glyph for each character.
     let first = g.rows.first()?.glyphs.iter().position(|g| g.pos.x >= from)?;
     Some(std::iter::once('…').chain(all.chars().skip(first)).collect())
+}
+
+/// Writes in the frame `r` of a canvas object, over what it shows when it is not edited. Scrolls when the
+/// text is longer. Returns whether the text changed.
+pub fn text_area(ui: &mut Ui, id: Id, r: Rect, value: &mut String, font: FontId, margin: f32) -> bool {
+    let mut inside = ui.new_child(UiBuilder::new().max_rect(r));
+    inside.shrink_clip_rect(r);
+    // egui ignores `margin` beside a frame.
+    let edit = TextEdit::multiline(value)
+        .id(id)
+        .font(font)
+        .frame(Frame::NONE.inner_margin(Margin::same(margin.round() as i8)))
+        .desired_width(r.width())
+        .min_size(r.size());
+    ScrollArea::vertical().id_salt(id).show(&mut inside, |ui| ui.add(edit).changed()).inner
 }
 
 /// Opens a list of entries as wide as itself.

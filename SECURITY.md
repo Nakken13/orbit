@@ -5,6 +5,7 @@
 - **Hook pipe**: a named pipe restricted to the current Windows account, with one token per terminal and a check of the calling process. The bridge sends the name, time and cause of an event, identifiers, the name of the tool, the names of the model and of its effort level, and the number of background agents. Prompts, tool input, output and paths stay in the hook process.
 - **Permissions**: Orbit never answers a Claude Code permission or question.
 - **Terminal output** is untrusted: links open only with Ctrl+click and only for http and https; clipboard reads are refused.
+- **Copied objects** go to the clipboard as text that other programs can read, and come back untrusted: limited in size and number, checked, with new identities. Terminals are left out of a copy, because it would show their folders and commands.
 - **Repositories** are untrusted: Git runs only when the configuration cannot start programs, or after the user agrees.
 - **Network**: Orbit opens no listener and sends no data.
 

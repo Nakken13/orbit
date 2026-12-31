@@ -6,6 +6,8 @@ What changes for the user, newest first. Nothing has been released yet: Orbit is
 
 ### Added
 
+- Notes on the canvas. Double-click an empty place to add a note, a terminal or Claude Code there, and double-click a note to write in it.
+- Notes are selected, moved, resized, duplicated, copied, pasted and deleted like terminals, also together with them, and undo takes one step back for the whole selection. Deleting asks first when a terminal in the selection is running; undo does not bring terminals back.
 - Double-click the name in the header of a terminal to change it.
 - A bell in the header when a program rang while you were typing elsewhere.
 - An inspector, with Ctrl+Shift+O, from the header or from the menu of a terminal: state and who reported it, last events, folder, branch, conversation, model and processes. A click copies a value.
@@ -24,6 +26,10 @@ What changes for the user, newest first. Nothing has been released yet: Orbit is
 - Zoomed-out cards show name, state, how long it has lasted, project, what the session is doing and branch. What needs you is tinted, working sessions stay quiet, and a state that Orbit concluded by itself is marked.
 - Ready and idle sessions show for how long, so that a forgotten one is found.
 - Headers keep a readable size at every zoom, and give up the branch, the project and the duration before the name.
+- Copying a selection leaves its terminals out, and says so: their folders and commands would be readable by every program.
+- Resizing one of several selected frames moves the same edge of all of them by the same distance.
+- Nothing is pasted into a terminal that is out of view or too small to read, except from its own menu.
+- What is added, pasted or duplicated inside the frame of a group joins the group.
 - An ended program shows its exit code, in red when it is not zero.
 - Questions before closing, ending or deleting name the terminal, workspace or template.
 - Notices move away from the line where you type.
@@ -37,6 +43,7 @@ What changes for the user, newest first. Nothing has been released yet: Orbit is
 
 ### Fixed
 
+- A word still being composed with an input method could end up in the terminal that was clicked next.
 - Quitting while a terminal was opening left its program running.
 - Closing Orbit while it was minimized, or while it was slow to draw, ended every session without a question.
 - A settings or workspace file that could not be read was overwritten.

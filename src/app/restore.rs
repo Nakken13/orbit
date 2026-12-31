@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use eframe::egui::Context;
 
 use super::controls::{Button, actions};
+use super::dialogs::confirm::contents;
 use super::dialogs::{Outcome, modal, title};
 use super::status::{count, elapsed};
 use super::widgets::hint;
@@ -107,7 +108,10 @@ impl App {
                 format!(
                     " It holds {} and {}.",
                     count(d.workspaces.len(), "workspace"),
-                    count(d.workspaces.iter().map(|w| w.sessions.len()).sum(), "terminal")
+                    contents(
+                        d.workspaces.iter().map(|w| w.sessions.len()).sum(),
+                        d.workspaces.iter().map(|w| w.objects.len()).sum()
+                    )
                 ),
                 "Start empty",
             ),

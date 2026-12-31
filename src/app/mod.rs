@@ -11,12 +11,14 @@ mod dialogs;
 mod edit;
 pub(crate) mod inspector;
 mod keyboard;
+mod objects;
 mod restore;
 mod sessions;
 pub mod status;
 mod widgets;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -181,6 +183,7 @@ pub struct App {
     active: Option<String>,
     selection: Vec<String>,
     selected_group: Option<String>,
+    editing: Option<objects::Editing>,
     history: HashMap<String, History>,
     canvas: canvas::State,
 
@@ -209,6 +212,9 @@ pub struct App {
     focused: bool,
     /// Keys that are down.
     keys_down: HashMap<egui::Key, keyboard::Taker>,
+    word: Option<keyboard::Word>,
+    /// Input that waits for the next frame.
+    later: Vec<egui::Event>,
     /// Events of the next frame that `route_keyboard` has already seen.
     routed: usize,
     /// The kind of dialog drawn in the last frame.
@@ -225,7 +231,8 @@ struct Save {
 }
 
 enum Change {
-    Write(Vec<u8>),
+    /// Encodes its copy of the data on the thread that saves: large notes take longer than a frame.
+    Write(Box<dyn Fn() -> io::Result<Vec<u8>> + Send>),
     /// The user did not want this backup.
     Declined(PathBuf),
 }
@@ -283,6 +290,7 @@ impl App {
             active: None,
             selection: Vec::new(),
             selected_group: None,
+            editing: None,
             history: HashMap::new(),
             canvas: canvas::State::default(),
             glyphs: Glyphs::default(),
@@ -304,6 +312,8 @@ impl App {
             animated: true,
             focused: false,
             keys_down: HashMap::new(),
+            word: None,
+            later: Vec::new(),
             routed: 0,
             drawn_dialog: None,
             style: None,
@@ -345,6 +355,22 @@ impl App {
     pub fn select(&mut self, ids: Vec<String>) {
         self.selection = ids;
         self.active = None;
+    }
+
+    /// The session or object under a point of the window.
+    #[doc(hidden)]
+    pub fn under(&self, at: egui::Pos2) -> Option<String> {
+        self.item_under(at)
+    }
+
+    #[doc(hidden)]
+    pub fn edited(&self) -> Option<&str> {
+        self.editing.as_ref().map(|e| e.id.as_str())
+    }
+
+    #[doc(hidden)]
+    pub fn selected(&self) -> &[String] {
+        &self.selection
     }
 
     #[doc(hidden)]
@@ -403,13 +429,12 @@ impl App {
         self.save(&self.doc);
     }
 
-    fn save<T: Saved>(&self, data: &T) {
+    fn save<T: Saved + Clone + Send + 'static>(&self, data: &T) {
         let held = self.held.contains(&T::FILE) || self.offers.iter().any(|o| o.file == T::FILE);
-        if !self.read_only
-            && !held
-            && let Ok(bytes) = persist::encode(data)
-        {
-            let _ = self.saver.send(Save { file: T::FILE, change: Change::Write(bytes) });
+        if !self.read_only && !held {
+            let data = data.clone();
+            let change = Change::Write(Box::new(move || persist::encode(&data)));
+            let _ = self.saver.send(Save { file: T::FILE, change });
         }
     }
 
@@ -427,6 +452,10 @@ impl App {
     }
 
     fn run(&mut self, action: Action) {
+        if matches!(action, Action::Redo | Action::Undo) {
+            // What was typed in an object is the newest step.
+            self.end_edit();
+        }
         match action {
             Action::NewTerminal => self.open_new(None),
             Action::Palette => self.dialog = Some(Dialog::palette(false)),
@@ -440,7 +469,7 @@ impl App {
             }
             Action::Queue => self.queue_open = !self.queue_open,
             Action::FindInTerminal => {
-                if let Some(id) = self.active.clone().or_else(|| self.selection.first().cloned()) {
+                if let Some(id) = self.chosen_terminal() {
                     self.find = Some(dialogs::Find::new(id));
                 }
             }
@@ -449,7 +478,7 @@ impl App {
             Action::FitAll => self.fit_all(),
             Action::FitSelection => self.fit_selection(),
             Action::FocusTerminal => {
-                if let Some(id) = self.active.clone().or_else(|| self.selection.first().cloned()) {
+                if let Some(id) = self.chosen_terminal() {
                     self.focus_session(&id);
                 }
             }
@@ -473,6 +502,8 @@ impl App {
                 let h = self.history.entry(w.id.clone()).or_default();
                 let changed = if action == Action::Undo { h.undo(w) } else { h.redo(w) };
                 if changed {
+                    let there: HashSet<&str> = w.items().map(|i| i.id()).collect();
+                    self.selection.retain(|id| there.contains(id.as_str()));
                     self.sync_grids();
                     self.touch();
                 }
@@ -554,7 +585,8 @@ impl App {
 impl eframe::App for App {
     fn raw_input_hook(&mut self, ctx: &Context, input: &mut egui::RawInput) {
         // When eframe cannot draw, it keeps its input and brings it here again with what came since.
-        let new = input.events.split_off(self.routed.min(input.events.len()));
+        let mut new = input.events.split_off(self.routed.min(input.events.len()));
+        self.keep_order(ctx, &input.events, &mut new);
         let seen = std::mem::replace(&mut input.events, new);
         self.route_keyboard(ctx, input);
         input.events.splice(0..0, seen);
@@ -616,6 +648,7 @@ impl eframe::App for App {
         self.draw_chrome(&ctx);
         self.draw_dialogs(&ctx);
         controls::ring_focused(&ctx);
+        self.end_word(&ctx);
         if self.glyphs.atlas_changed(&ctx) {
             ctx.request_discard("glyph atlas grew");
         }
@@ -678,7 +711,7 @@ fn start_saver(dir: PathBuf, tx: Sender<Msg>, ctx: Context) -> (Sender<Save>, st
                 let result = match change {
                     // A slider asks for a save in every frame; only the last one matters.
                     Change::Write(_) if batch[i + 1..].iter().any(newer) => continue,
-                    Change::Write(bytes) => writer.write(bytes),
+                    Change::Write(encode) => encode().and_then(|bytes| writer.write(&bytes)),
                     Change::Declined(copy) => writer.keep_declined(copy),
                 };
                 if let Err(e) = result {

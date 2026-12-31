@@ -38,6 +38,8 @@ struct Ui {
     size: egui::Vec2,
     /// How long the last frame lets the window rest.
     next_frame: Duration,
+    /// Whether the last frame asked to end the composition of the input method.
+    interrupts_composition: bool,
 }
 
 fn fixture() -> String {
@@ -96,6 +98,7 @@ impl Ui {
             shapes: Vec::new(),
             size: vec2(1600.0, 1000.0),
             next_frame: Duration::ZERO,
+            interrupts_composition: false,
         };
         ui.frame(vec![]);
         ui
@@ -141,6 +144,13 @@ impl Ui {
             app.ui(ui, frame);
         });
         output.textures_delta.clear();
+        self.interrupts_composition =
+            output.platform_output.ime.is_some_and(|i| i.should_interrupt_composition);
+        for c in output.platform_output.commands {
+            if let egui::OutputCommand::CopyText(text) = c {
+                self.app.test_clipboard = Some(text);
+            }
+        }
         self.next_frame = output.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
         self.shapes = output.shapes;
     }
@@ -355,7 +365,7 @@ impl Ui {
     }
 
     fn rect(&self, id: &str) -> Rect {
-        self.app.doc.current().session(id).unwrap().rect
+        self.app.doc.current().item(id).unwrap().rect()
     }
 
     /// Screen position inside a session, as fractions of its frame.

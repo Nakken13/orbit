@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 
 use super::{App, canvas};
-use crate::geometry::{self as geo, Camera, Point, bounds, point};
+use crate::geometry::{self as geo, Camera, Card, Point, bounds, point};
 use crate::model;
 use crate::theme::motion;
 pub(super) use trail::{Trail, Way};
@@ -37,6 +37,17 @@ impl App {
 
     fn view_size(&self) -> Point {
         point(self.view.w, self.view.h)
+    }
+
+    /// Card of a terminal in use, as it would be at this zoom.
+    pub(super) fn card_at(&self, s: &model::Session, zoom: f64) -> Card {
+        Card {
+            w: s.rect.w * zoom,
+            h: s.rect.h * zoom,
+            cell: f64::from(self.cell.y) * zoom,
+            scale: self.ctx.pixels_per_point().into(),
+            in_use: true,
+        }
     }
 
     /// Where the camera goes, or where it is. The middle of a flight is not a view to return to.
@@ -154,23 +165,29 @@ impl App {
         }
     }
 
-    /// Shows the selected group or terminals, without giving them the keyboard.
+    /// Shows the selected group, terminals and objects, without giving them the keyboard.
     pub(super) fn fit_selection(&mut self) {
         let w = self.doc.current();
         if let Some(g) = self.selected_group.clone().filter(|g| w.group(g).is_some()) {
             self.fit_group(&g);
             return;
         }
-        let chosen = w.sessions.iter().filter(|s| self.selection.contains(&s.id) && !w.is_hidden(s));
-        match bounds(chosen.map(|s| s.rect)) {
+        let shown = w.items().filter(|i| !w.is_collapsed(i.group()));
+        let chosen = shown.filter(|i| self.selection.iter().any(|id| id == i.id()));
+        match bounds(chosen.map(|i| i.rect())) {
             Some(b) => self.fit(b, 24.0),
             None => self.info("Select a terminal or a group first"),
         }
     }
 
-    /// Moves the camera only when the session is not comfortably visible.
     pub(super) fn reveal(&mut self, id: &str) {
-        let Some(r) = self.doc.current().session(id).map(|s| s.rect) else { return };
+        if let Some(r) = self.doc.current().item(id).map(|i| i.rect()) {
+            self.reveal_area(r);
+        }
+    }
+
+    /// Moves the camera only when the area is not comfortably visible.
+    pub(super) fn reveal_area(&mut self, r: geo::Rect) {
         let camera = self.heading();
         let s = camera.rect_to_screen(r);
         let f = self.free_view();
@@ -185,6 +202,7 @@ impl App {
 
     pub(super) fn switch_workspace(&mut self, index: usize) {
         if index != self.doc.active && index < self.doc.workspaces.len() {
+            self.end_edit();
             if let Some(f) = self.flight.take() {
                 self.doc.current_mut().camera = f.to;
             }

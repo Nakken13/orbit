@@ -33,6 +33,8 @@ without `orbit-hook.exe`, Claude sessions run but report no state.
 - **Arrange**: drag a header to move, or hold `Ctrl` and drag anywhere on a terminal. Drag an
   edge to resize. Select several terminals to group, align or arrange them. Zooming never resizes
   a program; only resizing its frame does.
+- **Notes**: double-click an empty place to add one, double-click the note to write. Notes are selected,
+  moved, copied and deleted like terminals. Copies leave terminals out; undo never brings one back.
 - **Rename**: double-click the name in a header. Enter accepts, Escape cancels.
 - **Attention**: the top bar counts sessions by state. `Ctrl+Shift+J` goes to the most urgent one.
   Acknowledging silences an alert; it does not answer it.

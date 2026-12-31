@@ -534,3 +534,391 @@ fn the_first_key_after_a_bar_or_dialog_is_gone_is_for_the_terminal() {
     ui.frame(vec![Event::Text("k".into())]);
     ui.wait(&id, "<6b>");
 }
+
+/// Who gets a key when objects can be edited too. `keyboard::owner` selects these tests.
+mod owner {
+    use eframe::egui::ImeEvent;
+    use orbit::geometry::{Camera, point};
+    use orbit::model::{Group, Workspace};
+    use orbit::objects::Content;
+
+    use super::*;
+    use crate::canvas::objects::{double_click, double_click_on, note, says};
+
+    fn button(pos: eframe::egui::Pos2, pressed: bool) -> Event {
+        let (button, modifiers) = (PointerButton::Primary, Modifiers::NONE);
+        Event::PointerButton { pos, button, pressed, modifiers }
+    }
+
+    /// A terminal that shows every byte, and an object that was moved: that is the step to undo.
+    fn both() -> (Ui, String, String) {
+        let mut ui = Ui::new();
+        let t = ui.add("t", &["raw"], 100.0);
+        ui.wait(&t, "raw ready");
+        let n = note(&mut ui, "", 700.0, 200.0);
+        let from = ui.at(&n, 0.5, 0.5);
+        ui.drag(from, from + eframe::egui::vec2(0.0, 100.0), PointerButton::Primary);
+        assert_eq!(moved(&ui, &n), 100.0);
+        (ui, t, n)
+    }
+
+    fn moved(ui: &Ui, n: &str) -> f64 {
+        ui.app.doc.current().object(n).unwrap().rect.y - 200.0
+    }
+
+    #[test]
+    fn a_key_reaches_exactly_one_owner() {
+        let (mut ui, t, n) = both();
+        let idle = ui.screen(&t);
+
+        // The canvas: a letter is for no one, and Ctrl+Z is the undo of the layout.
+        ui.letter(Key::K, "k");
+        assert_eq!((says(&ui, &n), ui.screen(&t)), (String::new(), idle.clone()));
+        ui.key(Key::Z, CTRL);
+        assert_eq!(moved(&ui, &n), 0.0);
+        ui.key(Key::Y, CTRL);
+        assert_eq!(moved(&ui, &n), 100.0);
+
+        // The object.
+        double_click_on(&mut ui, &n);
+        assert_eq!(ui.app.edited(), Some(n.as_str()));
+        ui.letter(Key::K, "k");
+        ui.key(Key::Enter, Modifiers::NONE);
+        ui.text("é");
+        assert_eq!((says(&ui, &n), ui.screen(&t)), ("k\né".to_owned(), idle.clone()));
+        ui.key(Key::Z, CTRL);
+        assert_eq!(moved(&ui, &n), 100.0, "Ctrl+Z is for the text");
+
+        // The terminal.
+        let text = says(&ui, &n);
+        ui.click(ui.at(&t, 0.5, 0.6));
+        assert_eq!(ui.app.edited(), None);
+        ui.letter(Key::K, "k");
+        ui.wait(&t, "<6b>");
+        ui.key(Key::Z, CTRL);
+        // To a program in a console, it is the end of the input.
+        ui.until("the program to end", |a| !a.terminal(&t).unwrap().pty().is_running());
+        assert_eq!((says(&ui, &n), moved(&ui, &n)), (text, 100.0));
+    }
+
+    /// Copies the object, then leaves the terminal active where it cannot be typed in.
+    fn out_of_reach(origin: f64, zoom: f64) -> (Ui, String, String) {
+        let (mut ui, t, n) = both();
+        ui.app.select(vec![n.clone()]);
+        ui.key(Key::C, CTRL);
+        ui.app.activate(Some(&t));
+        ui.until("the camera to rest", |a| !a.camera_flying());
+        ui.app.doc.current_mut().camera = Camera { origin: point(origin, origin), zoom };
+        ui.settle();
+        (ui, t, n)
+    }
+
+    #[test]
+    fn a_terminal_that_cannot_be_typed_in_gets_no_paste() {
+        for (origin, zoom) in [(5000.0, 1.0), (0.0, 0.2)] {
+            for m in [CTRL, crate::CTRL_SHIFT] {
+                let (mut ui, t, _) = out_of_reach(origin, zoom);
+                let idle = ui.screen(&t);
+                ui.key(Key::V, m);
+                for _ in 0..3 {
+                    ui.frame(vec![crate::press(Key::V, true, m)]);
+                }
+                assert!(!ui.app.dialog_open(), "no question about the lines");
+                assert_eq!(ui.app.doc.current().objects.len(), 3, "one more for each press of the key");
+                wait_for_nothing(&mut ui);
+                assert_eq!(ui.screen(&t), idle);
+            }
+        }
+    }
+
+    #[test]
+    fn the_menu_of_a_small_terminal_pastes_into_it() {
+        let (mut ui, t, _) = out_of_reach(0.0, 0.3);
+        ui.app.test_clipboard = Some("k".into());
+        ui.menu_at(ui.at(&t, 0.5, 0.5));
+        ui.click_text("Paste");
+        ui.wait(&t, "<6b>");
+    }
+
+    #[test]
+    fn an_object_taken_by_its_edge_takes_the_keyboard_from_the_terminal() {
+        let (mut ui, t, n) = both();
+        let idle = ui.screen(&t);
+        ui.app.activate(Some(&t));
+        let edge = ui.at(&n, 1.0, 0.5);
+        ui.drag(edge, edge + eframe::egui::vec2(40.0, 0.0), PointerButton::Primary);
+        assert_eq!(ui.app.selected(), [n.as_str()]);
+        ui.key(Key::C, CTRL);
+        assert!(ui.app.test_clipboard.as_ref().unwrap().contains("orbit_objects"));
+        wait_for_nothing(&mut ui);
+        assert_eq!(ui.screen(&t), idle, "Ctrl+C would end its program");
+    }
+
+    #[test]
+    fn a_terminal_taken_out_of_the_selection_loses_the_keyboard() {
+        for m in [CTRL, Modifiers::SHIFT] {
+            let (mut ui, t, n) = both();
+            let idle = ui.screen(&t);
+            ui.app.activate(Some(&t));
+            ui.modifiers = m;
+            ui.click(ui.at(&n, 0.5, 0.5));
+            assert_eq!(ui.app.selected().len(), 2);
+            ui.click(ui.header(&t));
+            assert_eq!(ui.app.selected(), [n.as_str()]);
+            ui.key(Key::C, CTRL);
+            assert!(ui.app.test_clipboard.as_ref().unwrap().contains("orbit_objects"));
+            wait_for_nothing(&mut ui);
+            assert_eq!(ui.screen(&t), idle);
+        }
+    }
+
+    #[test]
+    fn the_shortcuts_of_copy_and_paste_work_in_an_edited_object() {
+        let (mut ui, _, n) = both();
+        double_click_on(&mut ui, &n);
+        ui.text("word");
+        ui.key(Key::A, CTRL);
+        ui.key(Key::C, crate::CTRL_SHIFT);
+        assert_eq!(ui.app.test_clipboard.as_deref(), Some("word"));
+        ui.key(Key::End, Modifiers::NONE);
+        ui.key(Key::V, crate::CTRL_SHIFT);
+        assert_eq!(says(&ui, &n), "wordword");
+    }
+
+    #[test]
+    fn typing_and_a_click_in_one_frame_keep_their_order() {
+        let (mut ui, t, n) = both();
+        double_click_on(&mut ui, &n);
+        let pos = ui.at(&t, 0.5, 0.6);
+        let text = |t: &str| Event::Text(t.into());
+        ui.frame(vec![
+            text("before"),
+            Event::PointerMoved(pos),
+            button(pos, true),
+            button(pos, false),
+            text("k"),
+        ]);
+        ui.settle();
+        assert_eq!((ui.app.edited(), says(&ui, &n)), (None, "before".to_owned()));
+        ui.wait(&t, "<6b>");
+    }
+
+    fn composing(text: &str) -> Event {
+        Event::Ime(ImeEvent::Preedit { text: text.into(), active_range_chars: None })
+    }
+
+    /// What Windows sends at the end of a word: winit empties the composition first.
+    fn composed(text: &str) -> Vec<Event> {
+        vec![composing(""), Event::Ime(ImeEvent::Commit(text.into()))]
+    }
+
+    /// The input method may hand over a word after a click has moved the keyboard.
+    #[test]
+    fn a_composed_word_goes_where_it_was_begun() {
+        let (mut ui, t, n) = both();
+        let idle = ui.screen(&t);
+        double_click_on(&mut ui, &n);
+        ui.frame(vec![composing("k")]);
+        ui.click(ui.at(&t, 0.5, 0.6));
+        ui.frame(composed("k"));
+        wait_for_nothing(&mut ui);
+        assert_eq!((says(&ui, &n), ui.screen(&t)), ("k".to_owned(), idle), "begun in the object");
+        ui.frame(vec![composing("k")]);
+        double_click_on(&mut ui, &n);
+        ui.frame(composed("k"));
+        ui.wait(&t, "<6b>");
+        assert_eq!(says(&ui, &n), "k", "begun in the terminal");
+    }
+
+    #[test]
+    fn a_word_begun_in_a_text_field_stays_out_of_the_terminals() {
+        let mut ui = Ui::new();
+        let t = ui.add("server", &["raw"], 100.0);
+        ui.wait(&t, "raw ready");
+        let idle = ui.screen(&t);
+        let name = ui.texts("server")[0];
+        double_click(&mut ui, name);
+        ui.frame(vec![]);
+        assert!(ui.ctx.text_edit_focused(), "the name is changed in place");
+        ui.frame(vec![composing("k")]);
+        ui.click(ui.at(&t, 0.5, 0.6));
+        ui.frame(composed("k"));
+        wait_for_nothing(&mut ui);
+        assert_eq!(ui.screen(&t), idle);
+        ui.text("a");
+        ui.wait(&t, "<61>");
+    }
+
+    #[test]
+    fn a_word_that_was_given_up_does_not_mislead_the_next_one() {
+        let (mut ui, t, n) = both();
+        double_click_on(&mut ui, &n);
+        ui.frame(vec![composing("k")]);
+        ui.frame(vec![composing("")]);
+        ui.click(ui.at(&t, 0.5, 0.6));
+        // The emoji panel hands over a sign without composing it.
+        ui.frame(composed("a"));
+        ui.wait(&t, "<61>");
+        // An input method that is cut short may say nothing about it.
+        double_click_on(&mut ui, &n);
+        ui.frame(vec![composing("k")]);
+        ui.click(ui.at(&t, 0.5, 0.6));
+        std::thread::sleep(Duration::from_millis(1100));
+        ui.frame(composed("b"));
+        ui.wait(&t, "<62>");
+        ui.frame(vec![composing("c")]);
+        ui.frame(composed("c"));
+        ui.wait(&t, "<63>");
+    }
+
+    #[test]
+    fn a_word_is_not_composed_in_two_terminals() {
+        let mut ui = Ui::new();
+        let a = ui.add("a", &["raw"], 100.0);
+        let b = ui.add("b", &["raw"], 600.0);
+        ui.wait(&a, "raw ready");
+        ui.wait(&b, "raw ready");
+        ui.click(ui.at(&a, 0.5, 0.6));
+        ui.frame(vec![composing("k")]);
+        assert!(!ui.interrupts_composition);
+        ui.button(ui.at(&b, 0.5, 0.6), PointerButton::Primary, true);
+        assert!(ui.interrupts_composition);
+        ui.frame(vec![]);
+        assert!(!ui.interrupts_composition, "once");
+    }
+
+    #[test]
+    fn typing_and_a_click_keep_their_order_when_the_window_could_not_be_drawn() {
+        let (mut ui, t, n) = both();
+        double_click_on(&mut ui, &n);
+        let pos = ui.at(&t, 0.5, 0.6);
+        let mut input = ui.input(vec![Event::Text("before".into())]);
+        ui.app.raw_input_hook(&ui.ctx, &mut input);
+        for e in [Event::PointerMoved(pos), button(pos, true), button(pos, false), Event::Text("k".into())] {
+            input.events.push(e);
+            ui.app.raw_input_hook(&ui.ctx, &mut input);
+        }
+        ui.draw(input);
+        ui.settle();
+        assert_eq!((ui.app.edited(), says(&ui, &n)), (None, "before".to_owned()));
+        ui.wait(&t, "<6b>");
+        wait_for_nothing(&mut ui);
+        assert_eq!(ui.screen(&t).matches("<6b>").count(), 1);
+    }
+
+    #[test]
+    fn a_terminal_that_the_camera_leaves_gets_no_paste() {
+        let (mut ui, t, _) = out_of_reach(9000.0, 1.0);
+        let away = ui.app.view_token();
+        let idle = ui.screen(&t);
+        ui.app.doc.current_mut().camera = Camera::default();
+        ui.settle();
+        ui.until("the camera to rest", |a| !a.camera_flying());
+        ui.app.activate(Some(&t));
+        ui.app.return_to(&away);
+        ui.frame(vec![]);
+        assert!(ui.app.camera_flying());
+        ui.key(Key::V, crate::CTRL_SHIFT);
+        wait_for_nothing(&mut ui);
+        assert_eq!((ui.app.dialog_open(), ui.screen(&t)), (false, idle));
+        assert_eq!(ui.app.doc.current().objects.len(), 1, "nor on the canvas, like any key during a flight");
+    }
+
+    #[test]
+    fn an_edit_is_one_step_and_escape_leaves_it() {
+        let (mut ui, t, n) = both();
+        let idle = ui.screen(&t);
+        double_click_on(&mut ui, &n);
+        for l in ["a", "b", "c"] {
+            ui.text(l);
+        }
+        ui.key(Key::Escape, Modifiers::NONE);
+        assert_eq!((ui.app.edited(), ui.app.selected()), (None, &[n.clone()][..]));
+        assert_eq!(says(&ui, &n), "abc");
+        ui.text("d");
+        assert_eq!((says(&ui, &n), ui.screen(&t)), ("abc".to_owned(), idle));
+        ui.key(Key::Z, CTRL);
+        assert_eq!((says(&ui, &n), moved(&ui, &n)), (String::new(), 100.0));
+        ui.key(Key::Z, CTRL);
+        assert_eq!(moved(&ui, &n), 0.0);
+        ui.key(Key::Y, CTRL);
+        ui.key(Key::Y, CTRL);
+        assert_eq!((says(&ui, &n), moved(&ui, &n)), ("abc".to_owned(), 100.0));
+    }
+
+    /// Each of these gives the keyboard to something else, or takes the object away.
+    #[test]
+    fn an_edit_ends_with_everything_that_takes_the_keyboard() {
+        type Step = fn(&mut Ui, &str, &str);
+        let steps: [(&str, Step); 8] = [
+            ("a click on empty space", |ui, _, _| ui.click(eframe::egui::pos2(1300.0, 800.0))),
+            ("a terminal focused by its name", |ui, t, _| ui.app.focus_session(t)),
+            ("a dialog", |ui, _, _| ui.show(Action::Palette)),
+            ("another workspace", |ui, _, _| {
+                ui.app.doc.workspaces.push(Workspace::new("Other"));
+                ui.click_text("Personal");
+                ui.click_text("Other");
+            }),
+            ("its group collapses", |ui, _, n| {
+                let w = ui.app.doc.current_mut();
+                let mut g = Group::new("g", w.object(n).unwrap().rect);
+                g.collapsed = true;
+                w.object_mut(n).unwrap().group = Some(g.id.clone());
+                w.groups.push(g);
+            }),
+            ("it is deleted", |ui, _, _| ui.app.trigger(Action::CloseTerminal)),
+            ("a copy of it", |ui, _, _| ui.app.trigger(Action::Duplicate)),
+            ("undo", |ui, _, _| ui.app.trigger(Action::Undo)),
+        ];
+        for (what, step) in steps {
+            let (mut ui, t, n) = both();
+            double_click_on(&mut ui, &n);
+            ui.text("kept");
+            assert_eq!(ui.app.edited(), Some(n.as_str()));
+            step(&mut ui, &t, &n);
+            ui.settle();
+            assert_eq!(ui.app.edited(), None, "{what}");
+            ui.text("x");
+            let all = ui.app.doc.workspaces.iter().flat_map(|w| &w.objects);
+            for o in all {
+                let Content::Text { text } = &o.content else { unreachable!() };
+                assert!(["", "kept"].contains(&text.as_str()), "{what}: {}", text.as_str());
+            }
+        }
+    }
+
+    #[test]
+    fn an_edit_goes_on_while_the_view_moves() {
+        let (mut ui, _, n) = both();
+        double_click_on(&mut ui, &n);
+        ui.app.doc.current_mut().camera.pan(-5000.0, 0.0);
+        ui.settle();
+        ui.text("far");
+        assert_eq!((ui.app.edited(), says(&ui, &n)), (Some(n.as_str()), "far".to_owned()));
+        ui.key(Key::ArrowUp, CTRL_SHIFT);
+        ui.text("!");
+        assert_eq!(says(&ui, &n), "far!");
+    }
+
+    /// The key that starts an edit, or one held while the owner changes, does not type.
+    #[test]
+    fn a_key_held_while_the_owner_changes_types_nowhere_else() {
+        let (mut ui, t, n) = both();
+        let held = || vec![press(Key::K, true, Modifiers::NONE), Event::Text("k".into())];
+        ui.frame(held());
+        double_click_on(&mut ui, &n);
+        ui.frame(held());
+        assert_eq!(says(&ui, &n), "", "pressed on the canvas");
+        ui.frame(vec![press(Key::K, false, Modifiers::NONE)]);
+        ui.frame(held());
+        assert_eq!(says(&ui, &n), "k");
+        let idle = ui.screen(&t);
+        ui.app.focus_session(&t);
+        ui.settle();
+        ui.frame(held());
+        ui.frame(held());
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        ui.frame(vec![]);
+        assert_eq!((says(&ui, &n), ui.screen(&t)), ("k".to_owned(), idle), "pressed in the object");
+    }
+}

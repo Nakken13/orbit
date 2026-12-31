@@ -45,6 +45,9 @@ impl App {
                         StrokeKind::Inside,
                     );
                 }
+                for o in w.objects.iter().filter(|o| !w.is_collapsed(o.group.as_deref())) {
+                    p.rect_filled(place(o.rect), radius::MARK, theme::BORDER);
+                }
                 for s in w.sessions.iter().filter(|s| !w.is_hidden(s)) {
                     let status = self.status(s);
                     let color = if status.kind.stands_out() {

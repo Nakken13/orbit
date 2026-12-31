@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::geometry::{Camera, Rect, bounds};
+use crate::geometry::{Camera, Point, Rect, bounds, free_slot};
 use crate::objects::Object;
 use crate::persist::{Saved, Step};
 use crate::platform::{is_uuid, uuid_v4};
@@ -159,8 +159,8 @@ pub enum Item<'a> {
     Object(&'a Object),
 }
 
-impl Item<'_> {
-    pub fn id(&self) -> &str {
+impl<'a> Item<'a> {
+    pub fn id(&self) -> &'a str {
         match self {
             Self::Session(s) => &s.id,
             Self::Object(o) => &o.id,
@@ -172,7 +172,7 @@ impl Item<'_> {
             Self::Object(o) => o.rect,
         }
     }
-    pub fn group(&self) -> Option<&str> {
+    pub fn group(&self) -> Option<&'a str> {
         match self {
             Self::Session(s) => s.group.as_deref(),
             Self::Object(o) => o.group.as_deref(),
@@ -220,6 +220,11 @@ impl Workspace {
     }
     pub fn group(&self, id: &str) -> Option<&Group> {
         self.groups.iter().find(|g| g.id == id)
+    }
+    /// The smallest open group around a point.
+    pub fn group_at(&self, p: Point) -> Option<&Group> {
+        let around = self.groups.iter().filter(|g| !g.collapsed && g.rect.contains(p));
+        around.min_by(|a, b| (a.rect.w * a.rect.h).total_cmp(&(b.rect.w * b.rect.h)))
     }
     pub fn group_mut(&mut self, id: &str) -> Option<&mut Group> {
         self.groups.iter_mut().find(|g| g.id == id)
@@ -290,6 +295,22 @@ impl Workspace {
         sessions.chain(self.objects.iter_mut().map(|o| (o.id.as_str(), &mut o.rect, &mut o.group)))
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.sessions.is_empty() && self.objects.is_empty()
+    }
+    pub fn item(&self, id: &str) -> Option<Item<'_>> {
+        self.items().find(|i| i.id() == id)
+    }
+    /// The highest session or object that is `wanted`.
+    pub fn highest(&self, wanted: impl Fn(&Item<'_>) -> bool) -> Option<Item<'_>> {
+        self.items().filter(wanted).max_by_key(Item::order)
+    }
+
+    /// Free place for something new near a point.
+    pub fn free_slot(&self, size: (f64, f64), near: Point) -> Rect {
+        free_slot(size, near, &self.items().map(|i| i.rect()).collect::<Vec<_>>())
+    }
+
     /// Sessions and objects, back to front.
     pub fn stack(&self) -> Vec<Item<'_>> {
         let mut items: Vec<_> = self.items().collect();
@@ -309,12 +330,14 @@ impl Workspace {
         top
     }
 
-    pub fn raise(&mut self, id: &str) {
-        if self.stack().last().is_some_and(|i| i.id() == id) {
-            return;
+    /// Whether it was not at the top already.
+    pub fn raise(&mut self, id: &str) -> bool {
+        if self.stack().last().is_none_or(|i| i.id() == id) {
+            return false;
         }
         let top = self.place_sessions();
         self.place(id, top.saturating_add(1));
+        true
     }
     pub fn lower(&mut self, id: &str) {
         if self.stack().first().is_some_and(|i| i.id() == id) {
@@ -357,13 +380,8 @@ impl Workspace {
 
     /// Assigns a session or an object to the expanded group under its centre, if any.
     pub fn regroup(&mut self, id: &str) {
-        let Some(center) = self.items().find(|i| i.id() == id).map(|i| i.rect().center()) else { return };
-        let target = self
-            .groups
-            .iter()
-            .filter(|g| !g.collapsed && g.rect.contains(center))
-            .min_by(|a, b| (a.rect.w * a.rect.h).total_cmp(&(b.rect.w * b.rect.h)))
-            .map(|g| g.id.clone());
+        let Some(center) = self.item(id).map(|i| i.rect().center()) else { return };
+        let target = self.group_at(center).map(|g| g.id.clone());
         if let Some((_, _, group)) = self.frames_mut().find(|(i, ..)| *i == id) {
             *group = target;
         }

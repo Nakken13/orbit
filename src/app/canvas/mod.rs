@@ -4,15 +4,17 @@ mod card;
 mod frames;
 mod input;
 
+use std::collections::HashSet;
 use std::time::Instant;
 
 use eframe::egui::{self, Painter, Pos2, Rect, Sense, Shape, Ui, Vec2, pos2, vec2};
 
 use super::App;
-use super::controls::context_menu;
+use super::controls::{context_menu, menu_at};
 use crate::geometry::{self as geo, point};
 use crate::git::conflicts::Conflicts;
-use crate::model::Session;
+use crate::model::{Item, Session};
+use crate::objects::Object;
 use crate::terminal::NEVER;
 use crate::theme;
 use input::Gesture;
@@ -28,6 +30,15 @@ pub struct State {
     rename: card::Rename,
     conflicts: Conflicts,
     pub menu: Menu,
+    /// Where the edited object was drawn last; presses and the wheel there are for its text.
+    editor: Option<Rect>,
+    create: Option<Create>,
+}
+
+/// The menu of a double click on empty space.
+struct Create {
+    at: Pos2,
+    opens: bool,
 }
 
 #[derive(Clone, Default, PartialEq)]
@@ -35,7 +46,14 @@ pub enum Menu {
     #[default]
     Canvas,
     Session(String),
+    Object(String),
     Group(String),
+}
+
+/// Copy of what is drawn, which leaves drawing free to update runtime state.
+enum Shown {
+    Session(Box<Session>),
+    Object { object: Object, selected: bool },
 }
 
 fn to_egui(r: geo::Rect) -> Rect {
@@ -48,10 +66,17 @@ fn world(p: Pos2) -> geo::Point {
 
 impl App {
     pub(super) fn screen_rect(&self, r: geo::Rect) -> Rect {
-        let ppp = self.ctx.pixels_per_point();
-        let snap = |v: f32| (v * ppp).round() / ppp;
-        let r = to_egui(self.doc.current().camera.rect_to_screen(r));
-        Rect::from_min_max(pos2(snap(r.min.x), snap(r.min.y)), pos2(snap(r.max.x), snap(r.max.y)))
+        self.to_screen()(r)
+    }
+
+    /// Places many frames on whole pixels of the screen.
+    fn to_screen(&self) -> impl Fn(geo::Rect) -> Rect + use<> {
+        let (camera, ppp) = (self.doc.current().camera, self.ctx.pixels_per_point());
+        move |r| {
+            let snap = |v: f32| (v * ppp).round() / ppp;
+            let r = to_egui(camera.rect_to_screen(r));
+            Rect::from_min_max(pos2(snap(r.min.x), snap(r.min.y)), pos2(snap(r.max.x), snap(r.max.y)))
+        }
     }
 
     fn zoom(&self) -> f32 {
@@ -70,6 +95,12 @@ impl App {
             self.open_menu_at(p);
         }
         context_menu(&response, |ui| self.context_menu(ui));
+        if let Some(Create { at, opens }) = self.canvas.create.take() {
+            let place = self.doc.current().camera.to_world(world(at));
+            if menu_at(&response, at, opens, |ui| self.create_menu(ui, place, opens)) {
+                self.canvas.create = Some(Create { at, opens: false });
+            }
+        }
     }
 
     fn paint(&mut self, ui: &mut Ui, area: Rect) {
@@ -79,27 +110,35 @@ impl App {
             self.paint_grid(&p, area);
         }
         self.canvas.buttons.clear();
+        self.canvas.editor = None;
         let now = self.now_ms();
         let groups: Vec<_> = self.doc.current().groups.clone();
         for g in &groups {
             self.paint_group(&p, area, g, now);
         }
         self.find_conflicts();
-        // Cloning a few small records keeps drawing free to update runtime state.
-        let sessions: Vec<Session> = {
-            let w = self.doc.current();
-            w.sessions.iter().filter(|s| !w.is_hidden(s)).cloned().collect()
-        };
-        let mut shown = Vec::with_capacity(sessions.len());
-        for s in &sessions {
-            let status = self.status(s);
+        let mut shown = Vec::new();
+        let pointed = self.pointed_object(ui);
+        for i in self.visible(area) {
+            let s = match i {
+                Shown::Session(s) => s,
+                Shown::Object { object: o, selected } => {
+                    self.paint_object(ui, &p, &o, pointed.as_ref() == Some(&o.id), selected);
+                    continue;
+                }
+            };
+            let status = self.status(&s);
             let r = self.screen_rect(s.rect);
             if r.expand(12.0).intersects(area) {
                 shown.push(s.id.clone());
-                self.paint_session(ui, &p, area, s, r, &status, now);
+                self.paint_session(ui, &p, area, &s, r, &status, now);
             }
         }
         self.end_hidden_rename();
+        if self.canvas.editor.is_none() {
+            // Its object is gone, or hidden in a collapsed group.
+            self.end_edit();
+        }
         for (id, l) in &mut self.live {
             if !shown.contains(id) {
                 if let Some(t) = &l.term {
@@ -110,6 +149,23 @@ impl App {
             }
         }
         self.paint_gesture(&p, area);
+    }
+
+    /// Back to front. Objects out of view are left out; sessions there still have a status to follow.
+    fn visible(&self, area: Rect) -> Vec<Shown> {
+        let (w, screen) = (self.doc.current(), self.to_screen());
+        let items = w.stack().into_iter().filter(|i| !w.is_collapsed(i.group()));
+        let selected: HashSet<&String> = self.selection.iter().collect();
+        let copy = |i: Item<'_>| match i {
+            Item::Session(s) => Some(Shown::Session(Box::new(s.clone()))),
+            Item::Object(o) => {
+                // An edit goes on out of view, like typing in a document that is scrolled.
+                let edited = self.editing.as_ref().is_some_and(|e| e.id == o.id);
+                let seen = edited || screen(o.rect).expand(12.0).intersects(area);
+                seen.then(|| Shown::Object { object: o.clone(), selected: selected.contains(&o.id) })
+            }
+        };
+        items.filter_map(copy).collect()
     }
 
     /// Dots whose world spacing doubles as the camera zooms out, so density stays calm.
