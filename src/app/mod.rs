@@ -708,6 +708,8 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
+        // A first answer may have come since the last frame: its conversation can be resumed.
+        self.track_sessions(false);
         self.save_document();
         // Before the programs end: their last state is the one that the user left.
         self.remember_sessions(false);

@@ -156,7 +156,7 @@ The window does not start it yet: that comes with the view that can clear it and
 
 `recovery.rs` keeps in `reopen.json` the last state of each session, when it was last used, and which ones the user
 chose to reopen. It is a `Saved` document apart from the workspaces because it changes with every change of state.
-Losing it loses no work, so a damaged one is replaced without a question. It is written 1.2 s after a change of
+Losing it loses no work, so a damaged one is replaced without a question. It is written at a change of
 state and before the programs end on exit; the time of a session that is only being used waits for one of those.
 While the workspaces cannot be saved it is not written either, because their sessions would look deleted.
 

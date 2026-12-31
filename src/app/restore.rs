@@ -2,7 +2,6 @@
 
 use std::collections::HashSet;
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
 
 use eframe::egui::{
     Align2, Color32, Context, FontId, Key, Modifiers, Painter, Rangef, Response, Sense, Ui, pos2, vec2,
@@ -98,8 +97,6 @@ const TWO_PANELS: f64 = 852.0;
 const LAST_LINE: f32 = 16.0;
 /// The sign and the box of a checkbox come before its label.
 const INDENT: f32 = space::XS + icon::BAR + space::S;
-/// A change of state waits this long for others before it is saved.
-const PAUSE: Duration = Duration::from_millis(1200);
 
 /// The states worth remembering, which are shown in the same words as those of today.
 const STATES: [(Kind, LastState); 11] = [
@@ -134,7 +131,7 @@ fn way_words(way: Way) -> &'static str {
 #[derive(Default)]
 pub(super) struct Reopen {
     memory: Memory,
-    unsaved: Option<Instant>,
+    unsaved: bool,
     /// Those the user has not decided about yet.
     offered: HashSet<String>,
     picked: HashSet<String>,
@@ -160,7 +157,7 @@ impl Reopen {
     /// Starting is a use, even when the state becomes the one of last time.
     pub(super) fn launched(&mut self, id: &str) {
         self.memory.used(id, recovery::now());
-        self.unsaved.get_or_insert_with(Instant::now);
+        self.unsaved = true;
     }
 
     fn pick(&mut self, ids: Vec<String>, on: bool) {
@@ -227,7 +224,7 @@ impl App {
     pub(super) fn remember_sessions(&mut self, focused: bool) {
         let now = recovery::now();
         let mut memory = std::mem::take(&mut self.reopen.memory);
-        let mut news = false;
+        let mut news = std::mem::take(&mut self.reopen.unsaved);
         for s in self.doc.workspaces.iter().flat_map(|w| &w.sessions) {
             if self.live.contains_key(&s.id) {
                 let kind = self.status(s).kind;
@@ -240,19 +237,13 @@ impl App {
             memory.used(id, now);
         }
         self.reopen.memory = memory;
+        // At once: waiting for more news would need a timer, and the saver writes only the last of several.
         if news {
-            self.reopen.unsaved.get_or_insert_with(Instant::now);
-        }
-        if let Some(since) = self.reopen.unsaved {
-            match PAUSE.checked_sub(since.elapsed()) {
-                Some(left) => self.ctx.request_repaint_after(left + Duration::from_millis(10)),
-                None => self.save_memory(),
-            }
+            self.save_memory();
         }
     }
 
     pub(super) fn save_memory(&mut self) {
-        self.reopen.unsaved = None;
         // Without the saved workspaces, their sessions would look deleted.
         let file = Document::FILE;
         if self.held.contains(&file) || self.offers.iter().any(|o| o.file == file) {
