@@ -298,6 +298,18 @@ pub struct Known<'a> {
     pub running: &'a [(String, PathBuf)],
 }
 
+/// Claude Code accepts these options without a word, and the terminal may be out of view.
+fn unasked(e: &Entry) -> Option<Problem> {
+    let args = if e.kind == Type::Claude { split_args(&e.args) } else { return None };
+    let mode = "bypassPermissions";
+    let skips = args
+        .iter()
+        .any(|a| a == "--dangerously-skip-permissions" || a.strip_prefix("--permission-mode=") == Some(mode));
+    let chosen = args.windows(2).any(|w| w[0] == "--permission-mode" && w[1] == mode);
+    let words = "Claude will not ask before it changes files or runs commands".to_owned();
+    (skips || chosen).then_some(Problem { spot: Spot::Args, blocks: false, words, worktree: false })
+}
+
 /// For each entry, what keeps it from starting first.
 pub fn problems(entries: &[Entry], known: &Known<'_>) -> Vec<Vec<Problem>> {
     // One tree has one name here, whatever the letters its path is written in.
@@ -359,7 +371,7 @@ pub fn problems(entries: &[Entry], known: &Known<'_>) -> Vec<Vec<Problem>> {
             let blocks = blocked(i).into_iter().filter_map(|(spot, words)| {
                 Some(Problem { spot, blocks: true, words: words?, worktree: false })
             });
-            blocks.chain(sharing(i)).collect()
+            blocks.chain(sharing(i)).chain(unasked(&entries[i])).collect()
         })
         .collect()
 }
@@ -547,6 +559,17 @@ mod tests {
         for fine in [entry("x", r"C:\a"), entry("x", r"C:\slow"), other("slow"), other("npm")] {
             assert_eq!(check(&[fine], &[], false), [[]]);
         }
+    }
+
+    #[test]
+    fn an_agent_that_asks_for_no_permission_gets_a_warning() {
+        let with = |args: &str| [Entry { args: args.into(), ..entry("x", r"C:\a") }];
+        let modes = ["--permission-mode bypassPermissions", "--permission-mode=bypassPermissions"];
+        for args in ["--dangerously-skip-permissions"].into_iter().chain(modes) {
+            let words = "Claude will not ask before it changes files or runs commands".to_owned();
+            assert_eq!(check(&with(args), &[], false), [[(Spot::Args, false, words)]], "{args}");
+        }
+        assert_eq!(check(&with("--permission-mode plan"), &[], false), [[]]);
     }
 
     #[test]
