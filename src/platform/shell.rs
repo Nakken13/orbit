@@ -52,8 +52,9 @@ fn launchable(file: PathBuf) -> Resolved {
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from(r"C:\Windows\System32\cmd.exe"));
         // A line that begins with a quote loses its first and its last one when there are more than two.
-        let call = file.as_os_str().to_string_lossy().contains(' ').then(|| "call".into());
-        let prefix = ["/d".into(), "/c".into()].into_iter().chain(call).chain([file.into_os_string()]);
+        // The sign only turns off the echo. `call` would read the arguments a second time.
+        let first = file.as_os_str().to_string_lossy().contains(' ').then(|| "@".into());
+        let prefix = ["/d".into(), "/c".into()].into_iter().chain(first).chain([file.into_os_string()]);
         Resolved { program: comspec, prefix: prefix.collect(), is_batch }
     } else {
         Resolved { program: file, prefix: Vec::new(), is_batch }
@@ -217,7 +218,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("tool.cmd"), "@echo off").unwrap();
         let r = resolve_in("tool", dir.as_os_str()).unwrap();
-        assert!(r.is_batch && r.prefix.len() == 3);
+        assert!(r.is_batch && r.prefix.last().unwrap().to_str().unwrap().ends_with("tool.cmd"));
         std::fs::write(dir.join("tool.exe"), "").unwrap();
         assert!(!resolve_in("tool", dir.as_os_str()).unwrap().is_batch);
         assert!(resolve_in("absent", dir.as_os_str()).is_none());
@@ -229,13 +230,17 @@ mod tests {
         use std::os::windows::process::CommandExt;
         let dir = std::env::temp_dir().join(format!("orbit shim {}", super::super::uuid_v4()));
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("tool.cmd"), "@echo [%~1] [%~2]").unwrap();
+        std::fs::write(dir.join("tool.cmd"), "@echo [%*]").unwrap();
         let r = resolve_in("tool", dir.as_os_str()).unwrap();
-        let prefix = r.prefix.iter().map(|a| a.to_str().unwrap());
-        let line = join_args(prefix.chain(["--add-dir", r"C:\my docs"]));
-        let out = std::process::Command::new(&r.program).raw_arg(line).output().unwrap();
+        let prefix: Vec<_> = r.prefix.iter().map(|a| a.to_str().unwrap()).collect();
+        let run = |args: [&'static str; 2]| {
+            let line = join_args(prefix.iter().copied().chain(args));
+            let out = std::process::Command::new(&r.program).raw_arg(line).output().unwrap();
+            String::from_utf8_lossy(&out.stdout).trim().to_owned()
+        };
+        let all = [run(["--add-dir", r"C:\my docs"]), run(["/?", "a ^b"])];
         std::fs::remove_dir_all(dir).unwrap();
-        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), r"[--add-dir] [C:\my docs]");
+        assert_eq!(all, [r#"[--add-dir "C:\my docs"]"#, r#"[/? "a ^b"]"#]);
     }
 
     #[test]

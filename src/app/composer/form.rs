@@ -159,13 +159,21 @@ impl App {
             say(ui, Spot::Texts);
         });
         if !d.list.current().env.is_empty() {
+            let mut leave = false;
             line(ui, "Environment", |ui| {
                 let names: Vec<&str> = d.list.current().env.keys().map(String::as_str).collect();
                 ui.vertical(|ui| {
                     ui.add_space(space::S);
                     hint(ui, format!("{}, from the dialog before. Never saved", names.join(", ")));
+                    leave = Button::new("Leave out").at_least(vec2(0.0, icon::HIT)).show(ui).clicked();
                 });
             });
+            if leave {
+                d.change(|list| {
+                    list.current_mut().env.clear();
+                    "Environment left out".into()
+                });
+            }
         }
         let command = self.command_line(d, d.list.current());
         line(ui, "Command", |ui| match command {

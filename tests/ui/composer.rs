@@ -785,6 +785,12 @@ mod entries {
         press(&mut ui, "Prepare several");
         assert_eq!(ui.texts("Prepare several terminals").len(), 1);
         assert_eq!((ui.texts("API_KEY").len(), ui.texts("hidden").len()), (1, 0));
+        ui.key(Key::D, Modifiers::CTRL);
+        press(&mut ui, "Leave out");
+        assert!(ui.texts("API_KEY").is_empty());
+        row(&mut ui, "checkout 2");
+        ui.key(Key::Delete, Modifiers::NONE);
+        ui.settle();
         ui.key(Key::Escape, Modifiers::NONE);
         ui.show(Action::Compose);
         ui.key(Key::Enter, Modifiers::CTRL);

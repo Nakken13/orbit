@@ -376,7 +376,8 @@ pub fn problems(entries: &[Entry], known: &Known<'_>) -> Vec<Vec<Problem>> {
         let model = claude && filled(&e.model).is_some_and(|m| !hooks::is_name(&m));
         let args = match e.kind {
             Type::Claude => hooks::check_extra(&split_args(&e.args)).err(),
-            Type::Other if (known.program)(e.program()) == Some(Program::Script) => {
+            // While the program is looked for, it may be one.
+            Type::Other if matches!((known.program)(e.program()), None | Some(Program::Script)) => {
                 let mut unsafe_args = split_args(&e.args).into_iter().filter(|a| !is_safe_for_scripts(a));
                 let words = "The arguments of a script cannot contain \" % & | < > ^";
                 unsafe_args.next().map(|a| format!("{words}, as in {}", a.escape_debug()))
@@ -585,6 +586,8 @@ mod tests {
         assert_eq!((long[0][0].0, long[0][0].1), (Spot::Texts, true));
         let claude = check(&[entry("x", r"C:\a")], &[], true);
         assert_eq!((claude[0][0].0, claude[0][0].1), (Spot::Program, true));
+        let slow = Entry { args: "--filter=a&ver".into(), ..other("slow") };
+        assert!(check(&[slow], &[], false)[0][0].1, "it may be a script");
         for fine in [entry("x", r"C:\a"), entry("x", r"C:\slow"), other("slow"), other("npm")] {
             assert_eq!(check(&[fine], &[], false), [[]]);
         }
