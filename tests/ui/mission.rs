@@ -2,8 +2,9 @@
 
 use std::time::Duration;
 
+use eframe::App as _;
 use eframe::egui::epaint::Shape;
-use eframe::egui::{Color32, Event, Key, Modifiers, Pos2, Rect, vec2};
+use eframe::egui::{Event, Key, Modifiers, Pos2, Rect, vec2};
 use orbit::app::Start;
 use orbit::app::status::Kind as Status;
 use orbit::geometry::{Camera, Rect as World, point};
@@ -340,6 +341,19 @@ fn acknowledge_and_snooze_silence_and_the_state_stays() {
     assert!(ui.state(&ids[1]).alerting(), "a new request asks again");
 }
 
+/// A snooze outlives the state that it was asked for, so it would hide a request that comes later.
+#[test]
+fn a_session_that_asks_for_nothing_cannot_be_silenced_ahead() {
+    let mut ui = Ui::new();
+    let id = ui.obedient("Busy");
+    ui.open_mission();
+    for key in [Key::S, Key::H, Key::K] {
+        ui.key(key, CTRL);
+    }
+    ui.tell(&id, "p", Status::Permission);
+    assert!(ui.state(&id).alerting());
+}
+
 #[test]
 fn another_workspace_keeps_a_way_back() {
     let mut ui = Ui::new();
@@ -361,6 +375,11 @@ fn another_workspace_keeps_a_way_back() {
     go(&mut ui);
     ui.click_text("Go back");
     assert_eq!(ui.app.view_token(), home);
+    // The button in the bar at the bottom left does the same.
+    go(&mut ui);
+    ui.click(eframe::egui::pos2(178.0, 970.0));
+    ui.settle();
+    assert_eq!(ui.app.view_token(), home);
     // After another move, back first undoes that move.
     go(&mut ui);
     let there = ui.app.view_token();
@@ -370,7 +389,147 @@ fn another_workspace_keeps_a_way_back() {
     assert_eq!(ui.app.view_token(), there);
     ui.key(Key::B, CTRL_SHIFT);
     assert_eq!(ui.app.view_token(), home);
+    // A small move is no step of its own.
+    go(&mut ui);
+    ui.app.doc.current_mut().camera.origin.x += 60.0;
+    ui.key(Key::B, CTRL_SHIFT);
+    assert_eq!(ui.app.view_token(), home);
+    // The user takes hold of the camera before it arrives.
+    ui.app.doc.workspaces[1].camera = Camera { origin: point(-9000.0, 4000.0), zoom: 0.3 };
+    ui.open_mission();
+    ui.choose("Checkout flow", &NAMES);
+    ui.frame(vec![super::press(Key::Enter, true, Modifiers::NONE)]);
+    ui.frame(vec![super::press(Key::Enter, false, Modifiers::NONE)]);
+    assert!(ui.app.camera_flying());
+    let middle = ui.window().center();
+    ui.wheel(middle, 1.0, CTRL);
+    ui.settle();
+    assert_ne!(ui.app.view_token(), there);
+    ui.key(Key::B, CTRL_SHIFT);
+    assert_eq!(ui.app.view_token(), home);
     assert!(!ui.screen(&ids[2]).contains("<0d>"));
+}
+
+#[test]
+fn a_visit_that_ended_is_not_undone_later() {
+    let mut ui = Ui::new();
+    five(&mut ui);
+    ui.open_mission();
+    ui.choose("Checkout flow", &NAMES);
+    ui.key(Key::Enter, Modifiers::NONE);
+    ui.settle();
+    let there = ui.app.view_token();
+    ui.click_text("Go back");
+    ui.settle();
+    assert_eq!(ui.app.doc.active, 0);
+    ui.app.return_to(&there);
+    ui.settle();
+    ui.key(Key::B, CTRL_SHIFT);
+    assert_eq!(ui.app.doc.active, 1, "the user came here in another way");
+}
+
+/// A shortcut without Ctrl or Alt is also a letter of a name.
+#[test]
+fn letters_go_to_the_filter_even_when_they_are_shortcuts() {
+    let mut ui = Ui::new();
+    let id = ui.scene("Asks", "permission", Status::Permission);
+    for (action, key) in [(Action::MissionControl, "M"), (Action::NextAttention, "N"), (Action::Queue, "Q")] {
+        ui.app.settings.shortcuts.insert(action, key.into());
+    }
+    ui.letter(Key::M, "m");
+    ui.settle();
+    assert!(ui.mission_open());
+    for (key, text) in [(Key::M, "m"), (Key::N, "n"), (Key::Q, "q")] {
+        ui.letter(key, text);
+    }
+    ui.settle();
+    assert!(ui.mission_open() && ui.says("mnq") && ui.says("No session matches"));
+    assert!(ui.app.selected().is_empty(), "{id}");
+}
+
+/// Keys that arrive with the one that opens or leaves the list, as when a frame was late.
+#[test]
+fn keys_around_the_list_never_reach_the_terminal_before() {
+    let mut ui = Ui::new();
+    let id = ui.add("raw", &["raw"], 100.0);
+    ui.wait(&id, "raw ready");
+    let asks = ui.scene("Asks", "permission", Status::Permission);
+    ui.app.activate(Some(&id));
+    ui.settle();
+    let press = |key, modifiers| super::press(key, true, modifiers);
+    ui.modifiers = CTRL_SHIFT;
+    ui.frame(vec![press(Key::E, CTRL_SHIFT), press(Key::A, Modifiers::NONE), Event::Text("a".into())]);
+    ui.modifiers = Modifiers::NONE;
+    ui.settle();
+    assert!(ui.mission_open());
+    ui.frame(vec![super::press(Key::E, false, CTRL_SHIFT), super::press(Key::A, false, Modifiers::NONE)]);
+    assert!(ui.listed().iter().any(|t| t.0 == "a"), "typed in the filter");
+    ui.modifiers = CTRL_SHIFT;
+    ui.frame(vec![press(Key::J, CTRL_SHIFT)]);
+    ui.modifiers = Modifiers::NONE;
+    ui.frame(vec![press(Key::B, Modifiers::NONE), Event::Text("b".into())]);
+    ui.settle();
+    assert_eq!(ui.app.selected(), [asks]);
+    ui.app.focus_session(&id);
+    ui.settle();
+    ui.text("z");
+    ui.wait(&id, "<7a>");
+    assert!(!ui.screen(&id).contains("<61>") && !ui.screen(&id).contains("<62>"), "{}", ui.screen(&id));
+}
+
+/// The list was asked for, and is not there yet.
+#[test]
+fn keys_wait_until_the_list_is_there() {
+    let mut ui = Ui::new();
+    let id = ui.add("raw", &["raw"], 100.0);
+    ui.wait(&id, "raw ready");
+    ui.app.activate(Some(&id));
+    ui.settle();
+    let type_a = || vec![super::press(Key::A, true, Modifiers::NONE), Event::Text("a".into())];
+    let release = || super::press(Key::A, false, Modifiers::NONE);
+    let written = |ui: &Ui| ui.listed().iter().any(|t| t.0 == "a");
+    // eframe skips the drawing of a frame that is late.
+    let hook = |ui: &mut Ui, events| {
+        let mut input = ui.input(events);
+        ui.app.raw_input_hook(&ui.ctx.clone(), &mut input);
+        assert!(input.events.is_empty(), "{:?}", input.events);
+    };
+    ui.modifiers = CTRL_SHIFT;
+    hook(&mut ui, vec![super::press(Key::E, true, CTRL_SHIFT)]);
+    ui.modifiers = Modifiers::NONE;
+    hook(&mut ui, type_a());
+    ui.settle();
+    assert!(ui.mission_open());
+    ui.frame(vec![super::press(Key::E, false, CTRL_SHIFT), release()]);
+    assert!(written(&ui), "typed in the filter");
+    ui.key(Key::Escape, Modifiers::NONE);
+    // The palette closes before the list opens.
+    ui.show(Action::Palette);
+    ui.text("mission");
+    ui.settle();
+    ui.frame(vec![super::press(Key::Enter, true, Modifiers::NONE)]);
+    ui.frame(type_a());
+    ui.settle();
+    ui.frame(vec![super::press(Key::Enter, false, Modifiers::NONE), release()]);
+    assert!(ui.mission_open() && written(&ui));
+    ui.key(Key::Escape, Modifiers::NONE);
+    ui.settle();
+    ui.text("z");
+    ui.wait(&id, "<7a>");
+    assert!(!ui.screen(&id).contains("<61>"), "{}", ui.screen(&id));
+}
+
+#[test]
+fn what_is_typed_after_enter_does_not_change_where_it_goes() {
+    let mut ui = Ui::new();
+    let ids = ["Alpha", "Beta"].map(|n| ui.place(n, Kind::Claude, None, World::new(0.0, 0.0, 816.0, 558.0)));
+    ui.open_mission();
+    ui.choose("Beta", &["Alpha", "Beta"]);
+    let press = |key| super::press(key, true, Modifiers::NONE);
+    ui.frame(vec![press(Key::Enter), press(Key::ArrowDown), press(Key::L), Event::Text("l".into())]);
+    ui.settle();
+    assert!(!ui.app.dialog_open());
+    assert_eq!(ui.app.selected(), &ids[1..]);
 }
 
 /// As when a frame was late.
@@ -417,8 +576,6 @@ fn a_silent_session_is_never_shown_as_blocked() {
     let names = ["Quiet", "Asks"];
     let quiet = ui.scene("Quiet", "working", Status::Working);
     ui.scene("Asks", "permission", Status::Permission);
-    // No event and no output comes any more.
-    std::thread::sleep(Duration::from_secs(2));
     ui.open_mission();
     assert_eq!(ui.state(&quiet).kind, Status::Working);
     let action = ui.listed().into_iter().find(|t| t.0 == "Requires action").unwrap().1;
@@ -478,7 +635,48 @@ fn the_inspector_opens_on_a_session_of_another_workspace() {
         ui.settle();
         assert!(!ui.app.dialog_open() && ui.app.settings.blocks.inspector.open);
         assert_eq!((ui.app.doc.active, ui.app.selected()), (1, &ids[2..3]));
+        let card = ui.app.doc.current().camera.rect_to_screen(ui.rect(&ids[2]));
+        let panel = f64::from(ui.size.x) - 320.0;
+        assert!(card.x >= 0.0 && card.right() < panel, "{card:?} beside the panel at {panel}");
     }
+}
+
+#[test]
+fn the_inspector_shows_a_session_of_a_collapsed_group() {
+    let mut ui = Ui::new();
+    let ids = ["One", "Two"].map(|n| ui.scene(n, "editing", Status::Working));
+    ui.app.select(ids.to_vec());
+    ui.app.trigger(Action::Group);
+    ui.frame(vec![]);
+    ui.app.doc.current_mut().groups[0].collapsed = true;
+    ui.settle();
+    ui.open_mission();
+    ui.choose("Two", &["One", "Two"]);
+    ui.key(Key::O, CTRL);
+    ui.settle();
+    assert!(!ui.app.dialog_open() && !ui.app.doc.current().groups[0].collapsed);
+    assert_eq!(ui.app.selected(), &ids[1..]);
+}
+
+#[test]
+fn the_details_follow_what_moved_last() {
+    let mut ui = Ui::new();
+    five(&mut ui);
+    ui.open_mission();
+    let details = |ui: &Ui| {
+        let top = ui.mission_panel().bottom() - 70.0;
+        ui.listed().into_iter().find(|t| t.1.y > top && NAMES.contains(&t.0.as_str())).unwrap().0
+    };
+    let at = ui.row_at("Search index");
+    ui.frame(vec![Event::PointerMoved(at)]);
+    ui.settle();
+    assert_eq!(details(&ui), "Search index");
+    ui.key(Key::ArrowDown, Modifiers::NONE);
+    ui.settle();
+    assert_eq!(details(&ui), ui.chosen(&NAMES));
+    ui.frame(vec![Event::PointerMoved(at + vec2(3.0, 0.0))]);
+    ui.settle();
+    assert_eq!(details(&ui), "Search index");
 }
 
 #[test]
@@ -507,6 +705,12 @@ fn the_shortcuts_of_the_queue_keep_working() {
     ui.settle();
     assert!(!ui.app.dialog_open());
     assert_eq!(ui.texts("Permission for Bash").len(), on_card + 1, "the queue is open");
+    // It stays when it was already open behind the list.
+    ui.open_mission();
+    ui.key(Key::U, CTRL_SHIFT);
+    ui.settle();
+    assert!(!ui.app.dialog_open());
+    assert_eq!(ui.texts("Permission for Bash").len(), on_card + 1);
     ui.key(Key::U, CTRL_SHIFT);
     ui.open_mission();
     ui.key(Key::J, CTRL_SHIFT);
@@ -554,29 +758,8 @@ fn texts_are_readable_and_tab_reaches_every_control() {
     let row = ui.row_at("Checkout flow");
     ui.frame(vec![Event::PointerMoved(row)]);
     ui.settle();
-    let mut under: Vec<(Rect, Color32)> = Vec::new();
+    ui.check_texts("mission", "Mission Control");
     let panel = ui.mission_panel();
-    for (clip, s) in ui.flat() {
-        match s {
-            Shape::Rect(r) => under.push((r.rect.intersect(clip), r.fill)),
-            Shape::Text(t) if panel.contains(s.visual_bounding_rect().center()) => {
-                let at = s.visual_bounding_rect().center();
-                let surface =
-                    under.iter().filter(|u| u.0.contains(at)).fold(theme::CANVAS, |b, u| b.blend(u.1));
-                let format = &t.galley.job.sections[0].format;
-                let ink = t.override_text_color.unwrap_or(match format.color {
-                    Color32::PLACEHOLDER => t.fallback_color,
-                    c => c,
-                });
-                // What the backdrop covers is not in the list.
-                if clip.contains(at) && under.iter().any(|u| u.0 == panel) {
-                    let ratio = theme::contrast(surface.blend(ink), surface);
-                    assert!(ratio >= 4.5 && format.font_id.size >= 11.0, "{}: {ratio}", t.galley.text());
-                }
-            }
-            _ => {}
-        }
-    }
     let mut reached = 0;
     for _ in 0..40 {
         ui.key(Key::Tab, Modifiers::NONE);

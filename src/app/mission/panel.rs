@@ -101,12 +101,13 @@ impl App {
             .show(ctx, |ui| {
                 ui.set_width((window.width() - 2.0 * space::XL - 2.0 * space::S).min(WIDEST));
                 ui.spacing_mut().item_spacing.y = space::XS;
-                let before = (m.list.filter, m.list.query.clone());
-                if self.mission_top(ui, m) {
+                let before = m.list.filter;
+                let (closed, typed) = self.mission_top(ui, m);
+                if closed {
                     act = Some(Act::Close);
                 }
                 filters(ui, &mut m.list.filter);
-                if before != (m.list.filter, m.list.query.clone()) {
+                if typed || before != m.list.filter {
                     m.list.restart(all);
                 }
                 if news(ui, m, all) {
@@ -132,15 +133,18 @@ impl App {
                 }
                 // A list that goes on has a line of its own at its end.
                 let whole = m.list.rows.len() as f32 <= rows;
-                self.mission_details(ui, entry(&hovered).or(entry(&m.list.cursor)), whole);
+                m.pointed |=
+                    ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::PointerMoved(_))));
+                let pointed = entry(&hovered).filter(|_| m.pointed);
+                self.mission_details(ui, pointed.or(entry(&m.list.cursor)), whole);
                 keys(ui);
             });
         if shown.should_close() { Some(Act::Close) } else { act }
     }
 
-    /// Title, the field and two buttons. Returns whether the user closed the list.
-    fn mission_top(&self, ui: &mut Ui, m: &mut Mission) -> bool {
-        let mut closed = false;
+    /// Title, the field and two buttons. Returns whether the user closed the list, and whether they typed.
+    fn mission_top(&self, ui: &mut Ui, m: &mut Mission) -> (bool, bool) {
+        let (mut closed, mut typed) = (false, false);
         ui.horizontal(|ui| {
             let (r, _) = ui.allocate_exact_size(vec2(120.0, icon::HIT), Sense::hover());
             let at = pos2(r.left() + space::S, r.center().y);
@@ -153,10 +157,11 @@ impl App {
                 if Button::quiet("Peek").tip(&tip).on(m.peek).show(ui).clicked() {
                     m.peek = !m.peek;
                 }
-                autofocus(ui, Field::new(&mut m.list.query).hint("Filter by name or project"));
+                typed =
+                    autofocus(ui, Field::new(&mut m.list.query).hint("Filter by name or project")).changed();
             });
         });
-        closed
+        (closed, typed)
     }
 
     /// Returns what the user asked for, and the row under the pointer.
@@ -183,7 +188,7 @@ impl App {
                     m.list.cursor = Some(id.clone());
                 }
                 if r.clicked() {
-                    act = Some(Act::Go(id.clone()));
+                    act = Some(Act::Go(Some(id.clone())));
                 }
                 if !ui.is_rect_visible(r.rect) {
                     continue;
@@ -256,7 +261,9 @@ impl App {
         let last = e.last.as_ref().map(|l| {
             let guess =
                 if l.confidence == crate::claude::state::Confidence::Inferred { " (inferred)" } else { "" };
-            format!("{}{guess}  {}", happened(l), elapsed(age_ms(l.at_ms, now)))
+            let age = age_ms(l.at_ms, now);
+            ui.ctx().request_repaint_after(next_age(age, now));
+            format!("{}{guess}  {}", happened(l), elapsed(age))
         });
         let place = [Some(e.workspace.clone()), e.project.clone(), branch, last];
         let place = place.into_iter().flatten().collect::<Vec<_>>().join(" · ");
@@ -407,14 +414,12 @@ fn paint_row(ui: &Ui, rect: Rect, right: f32, buttons: bool, e: &Entry, now: u64
         x += width;
     }
 
-    let ages = [s.age_ms(now), e.last.as_ref().map(|l| age_ms(l.at_ms, now))];
-    if let Some(next) = ages.into_iter().flatten().map(|age| next_age(age, now)).min() {
-        ui.ctx().request_repaint_after(next);
-    }
     if buttons {
         return;
     }
-    if let Some(age) = s.age_ms(now).map(elapsed) {
+    if let Some(age) = s.age_ms(now) {
+        ui.ctx().request_repaint_after(next_age(age, now));
+        let age = elapsed(age);
         let width = measure(p, &age, small.clone());
         text(p, pos2(right - width, y), &age, small, theme::SECONDARY, width + 1.0);
     }

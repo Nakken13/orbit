@@ -102,6 +102,10 @@ impl List {
         shown.sort_by_key(|e| (need(&e.status), e.status.since_ms, &e.name, &e.id));
         self.rows = shown.into_iter().map(|e| e.id.clone()).collect();
         self.epochs = all.iter().map(|e| (e.id.clone(), e.status.epoch)).collect();
+        self.keep_cursor();
+    }
+
+    fn keep_cursor(&mut self) {
         if !self.cursor.as_ref().is_some_and(|c| self.rows.contains(c)) {
             self.cursor = self.rows.first().cloned();
         }
@@ -116,9 +120,7 @@ impl List {
     /// Forgets sessions that no longer exist.
     pub fn retain(&mut self, all: &[Entry]) {
         self.rows.retain(|id| all.iter().any(|e| e.id == *id));
-        if !self.cursor.as_ref().is_some_and(|c| self.rows.contains(c)) {
-            self.cursor = self.rows.first().cloned();
-        }
+        self.keep_cursor();
     }
 
     /// Sessions that belong in the list and are not there, or that ask for something new, since it was
