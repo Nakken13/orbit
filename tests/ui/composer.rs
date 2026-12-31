@@ -786,6 +786,8 @@ mod entries {
         assert_eq!(ui.texts("Prepare several terminals").len(), 1);
         assert_eq!((ui.texts("API_KEY").len(), ui.texts("hidden").len()), (1, 0));
         ui.key(Key::D, Modifiers::CTRL);
+        // Comes from a thread and moves what is below it.
+        ui.wait_text("Also used by");
         press(&mut ui, "Leave out");
         assert!(ui.texts("API_KEY").is_empty());
         row(&mut ui, "checkout 2");
