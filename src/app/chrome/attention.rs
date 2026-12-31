@@ -2,69 +2,158 @@
 
 use eframe::egui::{self, Align, Align2, Context, Layout, Rangef, Rect, Ui, Vec2, pos2, vec2};
 
-use super::floating;
+use super::{DIVIDER, area, compact, divider, floating, strip};
 use crate::app::App;
-use crate::app::controls::{Blank, Button, icon_button, icon_label_button, row, scroll};
-use crate::app::status::{Attention, Kind as StatusKind, count, elapsed, next_age};
+use crate::app::controls::{Blank, Button, icon_button, row, scroll};
+use crate::app::status::{Attention, Kind as StatusKind, Status, count, elapsed, next_age};
 use crate::app::widgets::{panel, text};
 use crate::icons::{self, Icon};
 use crate::settings::Action;
-use crate::theme::{self, bar, icon, size, space};
+use crate::theme::{self, bar, border, icon, size, space};
+
+/// What is counted, in the order of the queue, then the sessions that ask for nothing.
+const COUNTED: [(StatusKind, &str); 6] = [
+    (StatusKind::Error, "stopped by an error"),
+    (StatusKind::Permission, "need permission"),
+    (StatusKind::Question, "waiting for you"),
+    (StatusKind::Limited, "stopped by a rate limit"),
+    (StatusKind::Finished, "with a response ready"),
+    (StatusKind::Working, "working"),
+];
+
+/// How much the bar says when there is less and less room.
+#[derive(Clone, Copy, PartialEq)]
+enum Words {
+    All,
+    Counts,
+    None,
+}
+
+/// The sessions in one state.
+struct Count {
+    kind: StatusKind,
+    n: usize,
+    tip: String,
+}
+
+impl Count {
+    fn label(&self, words: Words) -> String {
+        if words == Words::None { self.n.to_string() } else { self.kind.count(self.n) }
+    }
+}
 
 impl App {
+    /// Whether the filter leaves out a session with this status.
+    pub(in crate::app) fn filtered_out(&self, status: &Status) -> bool {
+        self.filter.is_some_and(|f| f != status.kind)
+    }
+
+    /// The sessions in this state with their workspaces, in the order of the queue.
+    fn sessions_in<'a>(&'a self, kind: StatusKind, queue: &'a [Attention]) -> Vec<(usize, &'a str)> {
+        if kind != StatusKind::Working {
+            let same = queue.iter().filter(|a| a.status.kind == kind);
+            return same.map(|a| (a.workspace, a.id.as_str())).collect();
+        }
+        let all = self.doc.workspaces.iter().enumerate();
+        let all = all.flat_map(|(i, w)| w.sessions.iter().map(move |s| (i, s)));
+        all.filter(|(_, s)| self.status(s).kind == kind).map(|(i, s)| (i, s.id.as_str())).collect()
+    }
+
+    /// The states that at least one session has.
+    fn counts(&self, queue: &[Attention]) -> Vec<Count> {
+        let count = |(kind, words): (StatusKind, &str)| {
+            let found = self.sessions_in(kind, queue);
+            let n = self.test_counts.unwrap_or(found.len());
+            let away = found.iter().filter(|(w, _)| *w != self.doc.active).count();
+            let away = if away > 0 { format!(", {away} in other workspaces") } else { String::new() };
+            let click = if self.filter == Some(kind) { "show all again" } else { "highlight them" };
+            let tip = format!("{n} {words}{away}.\nClick to {click}, right-click to visit the next one");
+            (n > 0).then_some(Count { kind, n, tip })
+        };
+        COUNTED.into_iter().filter_map(count).collect()
+    }
+
+    /// Goes to the next session in this state after the active one.
+    fn visit_next(&mut self, kind: StatusKind, queue: &[Attention]) {
+        let found = self.sessions_in(kind, queue);
+        let at = self.active.as_ref().and_then(|a| found.iter().position(|(_, id)| id == a));
+        let next = at.map_or(0, |i| (i + 1) % found.len());
+        if let Some(id) = found.get(next).map(|(_, id)| (*id).to_owned()) {
+            self.focus_session(&id);
+        }
+    }
+
     pub(super) fn attention_bar(&mut self, ctx: &Context, queue: &[Attention]) {
-        let total: usize = self.doc.workspaces.iter().map(|w| w.sessions.len()).sum();
-        if total == 0 {
+        let counts = self.counts(queue);
+        if self.filter.is_some_and(|f| counts.iter().all(|c| c.kind != f)) {
+            // Nothing is left to highlight, nor a count to click.
+            self.filter = None;
+            ctx.request_repaint();
+        }
+        let sessions: usize = self.doc.workspaces.iter().map(|w| w.sessions.len()).sum();
+        if sessions == 0 {
             return;
         }
-        let working: Vec<String> = self
-            .doc
-            .workspaces
-            .iter()
-            .flat_map(|w| &w.sessions)
-            .filter(|s| self.live.contains_key(&s.id) && self.status(s).kind == StatusKind::Working)
-            .map(|s| s.id.clone())
-            .collect();
-        let of = |kinds: &[StatusKind]| -> Vec<String> {
-            queue.iter().filter(|a| kinds.contains(&a.status.kind)).map(|a| a.id.clone()).collect()
+        let total = self.test_counts.unwrap_or(sessions);
+        let last = |words| if words == Words::All { count(total, "terminal") } else { total.to_string() };
+        let total_tip = format!("{}. Search sessions", count(total, "terminal"));
+        let (working, alerts): (Vec<_>, Vec<_>) =
+            counts.into_iter().partition(|c| c.kind == StatusKind::Working);
+
+        // In the middle of the window, or as near as the bars of the corners allow.
+        let window = ctx.content_rect();
+        let left = area(ctx, "identity", Align2::LEFT_TOP).map_or(window.left(), |r| r.right()) + space::S;
+        let right = area(ctx, "tools", Align2::RIGHT_TOP).map_or(window.right(), |r| r.left()) - space::S;
+        let p = ctx.layer_painter(egui::LayerId::background());
+        let button = |label: &str| Button::labeled(Icon::Shell, theme::TEXT, label, "").measure(&p).x;
+        let width = |words| {
+            let counts = alerts.iter().chain(&working).map(|c| button(&c.label(words)) + space::XS);
+            let line = if alerts.is_empty() { 0.0 } else { DIVIDER + space::XS };
+            let ends = button(&last(words)) + space::XS + icon::HIT + 2.0 * (space::XS + border::NORMAL);
+            counts.sum::<f32>() + line + ends
         };
-        let counts = [
-            (StatusKind::Working, "working", working),
-            (StatusKind::Error, "stopped by an error", of(&[StatusKind::Error])),
-            (StatusKind::Permission, "need permission", of(&[StatusKind::Permission])),
-            (StatusKind::Question, "waiting for you", of(&[StatusKind::Question, StatusKind::Limited])),
-            (StatusKind::Finished, "with a response ready", of(&[StatusKind::Finished])),
-        ];
-        let narrow = ctx.content_rect().width() < 1100.0;
-        floating("attention", Align2::CENTER_TOP, vec2(0.0, bar::EDGE)).show(ctx, |ui| {
-            panel(ui.ctx()).show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = space::XS;
-                    let label = if narrow { total.to_string() } else { count(total, "terminal") };
-                    if icon_label_button(ui, Icon::Shell, theme::SECONDARY, &label, "Search sessions")
-                        .clicked()
-                    {
-                        self.actions.push(Action::SearchSessions);
-                    }
-                    for (kind, words, ids) in &counts {
-                        if ids.is_empty() {
-                            continue;
-                        }
-                        let label = if narrow { ids.len().to_string() } else { kind.count(ids.len()) };
-                        let tip = format!("{} {words}. Click to visit the next one", ids.len());
-                        if icon_label_button(ui, kind.icon(), kind.color(), &label, &tip).clicked() {
-                            let at = self.active.as_ref().and_then(|a| ids.iter().position(|i| i == a));
-                            let next = at.map_or(0, |i| (i + 1) % ids.len());
-                            self.focus_session(&ids[next].clone());
-                        }
-                    }
-                    let tip = self.tip(Action::Queue);
-                    if Button::icon(Icon::Bell, &tip).on(self.queue_open).show(ui).clicked() {
-                        self.queue_open = !self.queue_open;
-                    }
-                });
-            });
+        let all = [Words::All, Words::Counts, Words::None];
+        let few = if compact(ctx) { &all[2..] } else { &all[..] };
+        let fits = few.iter().map(|w| (*w, width(*w))).find(|(_, w)| *w <= right - left);
+        let (words, wide) = fits.unwrap_or_else(|| (Words::None, width(Words::None)));
+        let half = wide / 2.0;
+        let middle = window.center().x.min(right - half).max(left + half);
+        let at = vec2(middle - window.center().x, bar::EDGE);
+
+        strip(ctx, "attention", Align2::CENTER_TOP, at, |ui| {
+            for c in &alerts {
+                self.count_button(ui, c, words, queue);
+            }
+            if !alerts.is_empty() {
+                divider(ui);
+            }
+            for c in &working {
+                self.count_button(ui, c, words, queue);
+            }
+            let label = last(words);
+            let total = Button::labeled(Icon::Shell, theme::SECONDARY, &label, &total_tip);
+            if total.faded().show(ui).clicked() {
+                self.actions.push(Action::SearchSessions);
+            }
+            let tip = self.tip(Action::Queue);
+            if Button::icon(Icon::Bell, &tip).on(self.queue_open).show(ui).clicked() {
+                self.queue_open = !self.queue_open;
+            }
         });
+    }
+
+    fn count_button(&mut self, ui: &mut Ui, c: &Count, words: Words, queue: &[Attention]) {
+        let label = c.label(words);
+        let on = self.filter == Some(c.kind);
+        let r = Button::labeled(c.kind.icon(), c.kind.color(), &label, &c.tip).on(on).show(ui);
+        if r.clicked() {
+            self.filter = (!on).then_some(c.kind);
+            // The canvas of this frame is already drawn.
+            ui.ctx().request_repaint();
+        }
+        if r.secondary_clicked() {
+            self.visit_next(c.kind, queue);
+        }
     }
 
     pub(super) fn queue_panel(&mut self, ctx: &Context, queue: &[Attention]) {

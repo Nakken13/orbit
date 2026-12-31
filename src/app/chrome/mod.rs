@@ -10,13 +10,56 @@ pub(crate) mod monitor;
 pub(in crate::app) mod notices;
 mod toolbar;
 
-use eframe::egui::{Align2, Area, Context, Id, Order, Vec2};
+use eframe::egui::{Align2, Area, Context, Id, LayerId, Memory, Order, Rect, Sense, Ui, Vec2, vec2};
 
 use super::App;
+use super::widgets::{line, panel};
 use crate::settings::Action;
+use crate::theme::{self, bar, border, icon, space};
+
+/// Width of a line between two parts of a bar.
+const DIVIDER: f32 = 5.0;
 
 pub(super) fn floating(id: &str, align: Align2, offset: Vec2) -> Area {
     Area::new(Id::unique(id)).anchor(align, offset).order(Order::Middle).fade_in(false)
+}
+
+/// Where a bar is that touches this corner or side of the window. One that is drawn later in this frame has
+/// the size of the last frame, but its place follows the window.
+fn area(ctx: &Context, id: &str, align: Align2) -> Option<Rect> {
+    let id = Id::unique(id);
+    let shown = |m: &Memory| m.areas().is_visible(&LayerId::new(Order::Middle, id));
+    let last = ctx.memory(|m| shown(m).then(|| m.area_rect(id)).flatten())?;
+    Some(align.align_size_within_rect(last.size(), ctx.content_rect().shrink(bar::EDGE)))
+}
+
+/// A bar of controls in one row.
+fn strip(ctx: &Context, id: &str, align: Align2, offset: Vec2, content: impl FnOnce(&mut Ui)) {
+    let last = area(ctx, id, align);
+    let shown = floating(id, align, offset).show(ctx, |ui| {
+        panel(ui.ctx()).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = space::XS;
+                content(ui);
+            });
+        });
+    });
+    // Its place comes from its size in the last frame.
+    if last.is_none_or(|r| (r.width() - shown.response.rect.width()).abs() > 0.5) {
+        ctx.request_repaint();
+    }
+}
+
+fn divider(ui: &mut Ui) {
+    let (r, _) = ui.allocate_exact_size(vec2(DIVIDER, icon::HIT), Sense::hover());
+    let line = line(ui.ctx(), border::NORMAL, theme::BORDER_HOVER);
+    ui.painter().vline(r.center().x, r.shrink2(vec2(0.0, 6.0)).y_range(), line);
+}
+
+/// A window with little room for words.
+fn compact(ctx: &Context) -> bool {
+    let window = ctx.content_rect();
+    window.width() < 1100.0 || window.height() < 700.0
 }
 
 impl App {
@@ -28,15 +71,6 @@ impl App {
         self.attention_bar(ctx, &queue);
         self.top_right(ctx);
         self.navigation(ctx);
-        if self.settings.show_minimap && !self.doc.current().is_empty() {
-            self.minimap(ctx);
-        }
-        // The selection toolbar needs the room in a narrow window.
-        let crowded = ctx.content_rect().width() < 780.0
-            && (!self.selection.is_empty() || self.selected_group.is_some());
-        if self.settings.blocks.load.show_load && !crowded {
-            self.load_bar(ctx);
-        }
         self.toolbar(ctx);
         self.inspector_panel(ctx);
         if self.queue_open {

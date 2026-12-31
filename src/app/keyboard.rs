@@ -274,6 +274,13 @@ impl App {
                     }
                     continue;
                 }
+                // A menu and a panel that has the keyboard are above the others.
+                let above = egui::Popup::is_any_open(ctx) || self.inspector.keys.holds;
+                let escape = *key == Key::Escape && *modifiers == Modifiers::NONE && first.is_none();
+                if escape && !typing && !above && self.dismiss() {
+                    self.keys_down.insert(place, Taker::Shortcut);
+                    continue;
+                }
                 let elsewhere = first.as_ref().is_some_and(|f| *f != taker);
                 // One press of a control for each press of the key.
                 let again = first.is_some() && target.is_none() && !ctx.text_edit_focused();
@@ -334,6 +341,14 @@ impl App {
         input.events = kept;
     }
 
+    /// Closes the topmost of Orbit's own transient surfaces. Tells whether there was one.
+    fn dismiss(&mut self) -> bool {
+        self.find.take().is_some()
+            || std::mem::take(&mut self.queue_open)
+            || std::mem::take(&mut self.launch.open)
+            || self.filter.take().is_some()
+    }
+
     /// Consumes an event for terminal `id`, or hands it back when it is not keyboard input.
     fn terminal_event(&mut self, id: &str, e: Event, swallow_text: &mut bool) -> Option<Event> {
         match e {
@@ -342,10 +357,7 @@ impl App {
                 let place = place(key, physical_key);
                 if modifiers == Modifiers::NONE && key == Key::Escape {
                     // Escape first dismisses Orbit's own transient surfaces.
-                    if self.find.take().is_some()
-                        || std::mem::take(&mut self.queue_open)
-                        || std::mem::take(&mut self.launch.open)
-                    {
+                    if self.dismiss() {
                         self.keys_down.insert(place, Taker::Shortcut);
                         return None;
                     }

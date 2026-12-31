@@ -1,130 +1,94 @@
-//! Fixed tools, camera controls and the selection toolbar.
+//! Fixed tools at the top right, and the bar at the bottom: a new terminal and what is selected.
 
 use eframe::egui::{Align2, Context, RichText, Ui, vec2};
 
-use super::floating;
+use super::{area, divider, strip};
 use crate::app::App;
-use crate::app::camera::Way;
 use crate::app::canvas::Menu;
-use crate::app::controls::{Button, icon_button, icon_label_button, menu};
-use crate::app::widgets::panel;
+use crate::app::controls::{icon_button, icon_label_button, menu};
 use crate::geometry::Arrange;
 use crate::icons::Icon;
 use crate::settings::Action;
-use crate::theme::{self, bar, icon, space};
+use crate::theme::{self, bar, space};
 
 impl App {
     pub(super) fn top_right(&mut self, ctx: &Context) {
-        floating("tools", Align2::RIGHT_TOP, vec2(-bar::EDGE, bar::EDGE)).show(ctx, |ui| {
-            panel(ui.ctx()).show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = space::XS;
-                    if icon_button(ui, Icon::Search, &self.tip(Action::Palette)).clicked() {
-                        self.actions.push(Action::Palette);
-                    }
-                    if icon_button(ui, Icon::Settings, &self.tip(Action::Settings)).clicked() {
-                        self.actions.push(Action::Settings);
-                    }
-                    if icon_label_button(ui, Icon::Plus, theme::TEXT, "New", &self.tip(Action::NewTerminal))
-                        .clicked()
-                    {
-                        self.actions.push(Action::NewTerminal);
-                    }
-                });
-            });
-        });
-    }
-
-    pub(super) fn navigation(&mut self, ctx: &Context) {
-        floating("navigation", Align2::LEFT_BOTTOM, vec2(bar::EDGE, -bar::EDGE)).show(ctx, |ui| {
-            panel(ui.ctx()).show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = space::XS;
-                    if icon_button(ui, Icon::Minus, &self.tip(Action::ZoomOut)).clicked() {
-                        self.zoom_by(0.8);
-                    }
-                    let zoom = format!("{:.0}%", self.doc.current().camera.zoom * 100.0);
-                    let real = Button::quiet(&zoom).at_least(vec2(48.0, icon::HIT)).tip("Zoom to 100%");
-                    if real.show(ui).clicked() {
-                        let z = 1.0 / self.doc.current().camera.zoom;
-                        self.zoom_by(z);
-                    }
-                    if icon_button(ui, Icon::Plus, &self.tip(Action::ZoomIn)).clicked() {
-                        self.zoom_by(1.25);
-                    }
-                    if icon_button(ui, Icon::Fit, &self.tip(Action::FitAll)).clicked() {
-                        self.fit_all();
-                    }
-                    for (way, icon, action, none) in [
-                        (Way::Back, Icon::Back, Action::Back, "There is no earlier view"),
-                        (Way::Forward, Icon::Forward, Action::Forward, "There is no later view"),
-                    ] {
-                        let blocked = (!self.can_travel(way)).then_some(none);
-                        if Button::icon(icon, &self.tip(action)).blocked(blocked).show(ui).clicked() {
-                            self.travel(way);
-                        }
-                    }
-                });
-            });
+        strip(ctx, "tools", Align2::RIGHT_TOP, vec2(-bar::EDGE, bar::EDGE), |ui| {
+            // The history of events goes between them (`e12-timeline-panel`).
+            for (icon, action) in [(Icon::Search, Action::Palette), (Icon::Settings, Action::Settings)] {
+                if icon_button(ui, icon, &self.tip(action)).clicked() {
+                    self.actions.push(action);
+                }
+            }
         });
     }
 
     pub(super) fn toolbar(&mut self, ctx: &Context) {
         let group = self.selected_group.clone().filter(|g| self.doc.current().group(g).is_some());
         let n = self.selection.len();
-        if n == 0 && group.is_none() {
+        let selected = n > 0 || group.is_some();
+        if !selected && self.doc.current().is_empty() {
+            // The middle of the window offers it.
             return;
         }
-        floating("toolbar", Align2::CENTER_BOTTOM, vec2(0.0, -bar::EDGE)).show(ctx, |ui| {
-            panel(ui.ctx()).show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = space::XS;
-                    if let Some(g) = group {
-                        self.group_tools(ui, &g);
-                        return;
-                    }
-                    let ids = self.selection.clone();
-                    let w = self.doc.current();
-                    let terminals = ids.iter().filter(|id| w.session(id).is_some()).count();
-                    if n > 1 {
-                        ui.add_space(space::S);
-                        ui.label(RichText::new(format!("{n} selected")).color(theme::SECONDARY));
-                        ui.add_space(space::XS);
-                        if icon_button(ui, Icon::Grid, "Arrange in a grid").clicked() {
-                            self.arrange(Arrange::Grid);
-                        }
-                        if icon_button(ui, Icon::Columns, "Arrange in a row").clicked() {
-                            self.arrange(Arrange::Horizontal);
-                        }
-                        if icon_button(ui, Icon::Rows, "Arrange in a column").clicked() {
-                            self.arrange(Arrange::Vertical);
-                        }
-                    } else if terminals == 1
-                        && icon_button(ui, Icon::Fit, &self.tip(Action::FocusTerminal)).clicked()
-                    {
-                        self.focus_session(&ids[0]);
-                    }
-                    if icon_button(ui, Icon::Group, &self.tip(Action::Group)).clicked() {
-                        self.group_selection();
-                    }
-                    if icon_button(ui, Icon::Plus, &self.tip(Action::Duplicate)).clicked() {
-                        self.duplicate(&ids);
-                    }
-                    if n == 1 {
-                        if terminals == 1 && icon_button(ui, Icon::Folder, "Open folder").clicked() {
-                            self.open_folder(&ids[0]);
-                        }
-                        let r = icon_button(ui, Icon::More, "More actions");
-                        if r.clicked() {
-                            self.canvas.menu = self.menu_of(ids[0].clone());
-                        }
-                        menu(&r, |ui| self.context_menu(ui));
-                    }
-                    if icon_button(ui, Icon::Close, &self.tip(Action::CloseTerminal)).clicked() {
-                        self.request_close(ids);
-                    }
-                });
-            });
+        // In the middle, unless the panel in the corner needs the place.
+        let middle = ctx.content_rect().center().x;
+        let half = area(ctx, "toolbar", Align2::CENTER_BOTTOM).map_or(0.0, |r| r.width() / 2.0);
+        let most = area(ctx, "minimap", Align2::RIGHT_BOTTOM).map_or(middle, |r| r.left() - space::S - half);
+        let at = vec2((most - middle).min(0.0), -bar::EDGE);
+        strip(ctx, "toolbar", Align2::CENTER_BOTTOM, at, |ui| {
+            let label = if selected { "New" } else { "New terminal" };
+            let tip = self.tip(Action::NewTerminal);
+            if icon_label_button(ui, Icon::Plus, theme::TEXT, label, &tip).clicked() {
+                self.actions.push(Action::NewTerminal);
+            }
+            if !selected {
+                return;
+            }
+            divider(ui);
+            if let Some(g) = group {
+                self.group_tools(ui, &g);
+                return;
+            }
+            let ids = self.selection.clone();
+            let w = self.doc.current();
+            let terminals = ids.iter().filter(|id| w.session(id).is_some()).count();
+            if n > 1 {
+                ui.add_space(space::S);
+                ui.label(RichText::new(format!("{n} selected")).color(theme::SECONDARY));
+                ui.add_space(space::XS);
+                if icon_button(ui, Icon::Grid, "Arrange in a grid").clicked() {
+                    self.arrange(Arrange::Grid);
+                }
+                if icon_button(ui, Icon::Columns, "Arrange in a row").clicked() {
+                    self.arrange(Arrange::Horizontal);
+                }
+                if icon_button(ui, Icon::Rows, "Arrange in a column").clicked() {
+                    self.arrange(Arrange::Vertical);
+                }
+            } else if terminals == 1 && icon_button(ui, Icon::Fit, &self.tip(Action::FocusTerminal)).clicked()
+            {
+                self.focus_session(&ids[0]);
+            }
+            if icon_button(ui, Icon::Group, &self.tip(Action::Group)).clicked() {
+                self.group_selection();
+            }
+            if icon_button(ui, Icon::Copy, &self.tip(Action::Duplicate)).clicked() {
+                self.duplicate(&ids);
+            }
+            if n == 1 {
+                if terminals == 1 && icon_button(ui, Icon::Folder, "Open folder").clicked() {
+                    self.open_folder(&ids[0]);
+                }
+                let r = icon_button(ui, Icon::More, "More actions");
+                if r.clicked() {
+                    self.canvas.menu = self.menu_of(ids[0].clone());
+                }
+                menu(&r, |ui| self.context_menu(ui));
+            }
+            if icon_button(ui, Icon::Close, &self.tip(Action::CloseTerminal)).clicked() {
+                self.request_close(ids);
+            }
         });
     }
 

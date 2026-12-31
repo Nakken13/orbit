@@ -2,27 +2,40 @@
 
 use eframe::egui::{self, Align2, Area, Context, Id, Order, Rect, Sense, StrokeKind, Vec2, pos2, vec2};
 
+use super::area;
 use crate::app::App;
 use crate::app::controls::fill;
 use crate::app::status::Attention;
 use crate::app::widgets::line;
 use crate::icons;
-use crate::theme::{self, border, icon, radius, size};
+use crate::theme::{self, bar, border, icon, radius, size, space};
+
+/// Side of a mark.
+const MARK: f32 = 22.0;
+/// Width that reacts for several sessions, with their number.
+const MERGED: f32 = icon::HIT + space::M;
 
 impl App {
-    /// Chips at the window edge pointing to alerting terminals outside the view.
+    /// Marks at the window edge for terminals outside the view that need the user.
     pub(super) fn offscreen_marks(&mut self, ctx: &Context, queue: &[Attention]) {
         let (camera, w) = (self.doc.current().camera, self.doc.current());
         let view = camera.visible(self.view.w, self.view.h);
-        let top = if self.launch.shown { 120.0 } else { 82.0 };
-        let frame =
-            Rect::from_min_max(pos2(34.0, top), pos2(self.view.w as f32 - 34.0, self.view.h as f32 - 82.0));
+        let half = icon::HIT / 2.0;
+        let bars = bar::EDGE + bar::HEIGHT + space::S + half;
+        let launch = if self.launch.shown { bar::HEIGHT + space::M } else { 0.0 };
+        let frame = Rect::from_min_max(
+            pos2(half, bars + launch),
+            pos2(self.view.w as f32 - half, self.view.h as f32 - bars),
+        );
         if !frame.is_positive() {
             return;
         }
-        // Nearby marks merge; the most urgent one names the chip.
-        let mut chips: Vec<(egui::Pos2, f32, &Attention, usize)> = Vec::new();
-        for a in queue.iter().filter(|a| a.workspace == self.doc.active && a.status.alerting()) {
+        // Centres of marks that would touch the panel in the corner.
+        let panel = area(ctx, "minimap", Align2::RIGHT_BOTTOM);
+        let panel = panel.map(|r| r.expand2(vec2(MERGED / 2.0, half) + Vec2::splat(space::XS)));
+        // Nearby marks merge; the most urgent one names the mark.
+        let mut marks: Vec<(egui::Pos2, &Attention, usize)> = Vec::new();
+        for a in queue.iter().filter(|a| a.workspace == self.doc.active && a.status.strong()) {
             let Some(s) = w.session(&a.id) else { continue };
             let r = match s.group.as_deref().and_then(|g| w.group(g)).filter(|g| g.collapsed) {
                 Some(g) => g.shown(),
@@ -37,52 +50,50 @@ impl App {
             let k = (frame.width() / 2.0 / d.x.abs().max(0.01))
                 .min(frame.height() / 2.0 / d.y.abs().max(0.01))
                 .min(1.0);
-            let at = mid + d * k;
-            match chips.iter_mut().find(|c| c.0.distance(at) < 46.0) {
-                Some(c) => c.3 += 1,
-                None => chips.push((at, d.angle(), a, 1)),
+            let mut at = mid + d * k;
+            if let Some(r) = panel.filter(|r| r.contains(at)) {
+                // Along the edge that the mark is on.
+                if frame.right() - at.x < frame.bottom() - at.y { at.y = r.top() } else { at.x = r.left() }
+            }
+            match marks.iter_mut().find(|c| c.0.distance(at) < 46.0) {
+                Some(c) => c.2 += 1,
+                None => marks.push((at, a, 1)),
             }
         }
         let mut go = None;
-        for (i, (at, angle, a, n)) in chips.into_iter().enumerate() {
+        for (i, (at, a, n)) in marks.into_iter().enumerate() {
+            let width = if n > 1 { MERGED } else { icon::HIT };
+            // A wide one stays in the view too, which may end at the inspector.
+            let at = pos2(at.x.min(self.view.w as f32 - width / 2.0), at.y);
             Area::new(Id::unique(("offscreen", i)))
                 .fixed_pos(at)
                 .pivot(Align2::CENTER_CENTER)
                 .order(Order::Middle)
                 .fade_in(false)
                 .show(ctx, |ui| {
-                    let width = if n > 1 { 62.0 } else { 48.0 };
                     let (rect, r) = ui.allocate_exact_size(vec2(width, icon::HIT), Sense::click());
                     let color = a.status.kind.color();
                     let p = ui.painter();
-                    let line = line(ctx, border::STATE, color);
-                    p.rect(rect, radius::PANEL, fill(ui, &r), line, StrokeKind::Inside);
+                    let line = line(ctx, border::NORMAL, color);
+                    // Smaller than the area that reacts.
+                    let sign = rect.shrink((icon::HIT - MARK) / 2.0);
+                    p.rect(sign, radius::CONTROL, fill(ui, &r), line, StrokeKind::Inside);
+                    let middle = pos2(sign.left() + MARK / 2.0, sign.center().y);
                     icons::draw(
                         p,
                         a.status.kind.icon(),
-                        Rect::from_center_size(
-                            pos2(rect.left() + 15.0, rect.center().y),
-                            Vec2::splat(icon::TEXT),
-                        ),
+                        Rect::from_center_size(middle, Vec2::splat(icon::TEXT)),
                         color,
                     );
                     if n > 1 {
                         p.text(
-                            pos2(rect.left() + 31.0, rect.center().y),
+                            pos2(sign.right() - space::S, sign.center().y),
                             Align2::CENTER_CENTER,
                             n,
-                            theme::semibold(size::SMALL),
+                            theme::semibold(size::CAPTION),
                             theme::TEXT,
                         );
                     }
-                    let c = pos2(rect.right() - 14.0, rect.center().y);
-                    let dir = Vec2::angled(angle);
-                    let side = dir.rot90();
-                    p.line_segment([c - dir * 6.0, c + dir * 5.0], line);
-                    p.add(egui::Shape::line(
-                        vec![c + dir + side * 4.0, c + dir * 5.0, c + dir - side * 4.0],
-                        line,
-                    ));
                     if r.on_hover_text(format!("{}: {}", a.name, a.status.describe())).clicked() {
                         go = Some(a.id.clone());
                     }

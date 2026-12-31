@@ -3,7 +3,7 @@
 //!
 //! The application has no switch for this, so the text is replaced after the window was drawn and
 //! before it is painted. What is around it was placed for the real value, so a capture is only
-//! taken while every real value is as wide as the one shown instead. The load bar and the inspector have
+//! taken while every real value is as wide as the one shown instead. The load line and the inspector have
 //! fixed places.
 
 use std::sync::Arc;
@@ -32,7 +32,7 @@ pub fn apply(ctx: &Context) -> (Vec<Label>, bool) {
     let mut layers = vec![LayerId::background()];
     layers.extend(ctx.memory(|m| m.layer_ids().collect::<Vec<_>>()));
     layers.dedup();
-    let load_bar = LayerId::new(Order::Middle, Id::unique("load"));
+    let corner = LayerId::new(Order::Middle, Id::unique("minimap"));
     let inspector = LayerId::new(Order::Middle, Id::unique("inspector"));
     let mut labels = Vec::new();
     let mut moved = false;
@@ -51,14 +51,16 @@ pub fn apply(ctx: &Context) -> (Vec<Label>, bool) {
                     changed = true;
                 }
                 let text = t.galley.text();
-                let new = if layer == load_bar {
-                    is_load(text).then(|| loads.next().map(|l| (*l).to_owned())).flatten()
+                // The zoom value above has another size.
+                let small = t.galley.job.sections.first().is_some_and(|s| s.format.font_id.size < 12.0);
+                let new = if layer == corner {
+                    (small && is_load(text)).then(|| loads.next().map(|l| (*l).to_owned())).flatten()
                 } else {
                     fixed_age(text)
                 };
                 if let Some(new) = new {
                     let same = replace(ctx, t, new);
-                    moved |= !same && layer != load_bar;
+                    moved |= !same && layer != corner;
                     changed = true;
                 }
                 let rect = t.visual_bounding_rect().intersect(clipped.clip_rect);

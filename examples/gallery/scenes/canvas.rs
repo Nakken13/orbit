@@ -1,5 +1,6 @@
 //! Sessions on the canvas, at different distances and in different states.
 
+use orbit::app::status::Kind as Status;
 use orbit::geometry::{Camera, Rect, point};
 use orbit::settings::Action;
 
@@ -227,6 +228,38 @@ pub const SCENES: &[Scene] = &[
         show: |_| fit_then(Action::Queue),
         undo: || vec![Step::run(|s| s.app.trigger(Action::Queue))],
         shows: "Response ready",
+        ..SCENE
+    },
+    Scene {
+        name: "filter",
+        build: ten,
+        show: |_| on_screen(Step::run(|s| s.app.filter = Some(Status::Permission))),
+        undo: || vec![Step::run(|s| s.app.filter = None)],
+        ..SCENE
+    },
+    Scene {
+        // More than anyone runs, beside a name of 40 characters.
+        name: "crowded-bars",
+        build: |s| {
+            four(s);
+            s.app.doc.current_mut().name = "Customer accounts for the rest of Europe".into();
+            s.app.test_counts = Some(99_999);
+        },
+        show: |_| {
+            vec![Step::run(|s| {
+                s.app.fit_all();
+                s.app.select(s.ids[..2].to_vec());
+            })]
+        },
+        ..SCENE
+    },
+    Scene {
+        name: "bare-corner",
+        build: |s| {
+            four(s);
+            s.app.settings.show_minimap = false;
+            s.app.settings.blocks.load.show_load = false;
+        },
         ..SCENE
     },
     Scene {

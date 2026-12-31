@@ -22,6 +22,11 @@ What changes for the user, newest first. Nothing has been released yet: Orbit is
 
 ### Changed
 
+- The bars have two corners instead of three: previous and next view are beside the workspace name, and minimap, zoom and computer load are one panel at the bottom right. New terminal is at the bottom centre, also while something is selected.
+- A click on an attention count highlights its sessions and dims the others, without moving the view or the keyboard. Escape or a second click ends it. A right-click visits the sessions in turn, as a click did before.
+- Escape also closes the attention queue when no terminal is in use.
+- Rate limited sessions have a count of their own, and the most urgent counts come first.
+- Marks at the window edge are smaller, stay clear of the bars, and show only errors, permissions and questions.
 - The terminal that takes your typing has a white band on its left and a Typing tag. Selected terminals have grey corners, and both stay visible beside an alert.
 - Zoomed-out cards show name, state, how long it has lasted, project, what the session is doing and branch. What needs you is tinted, working sessions stay quiet, and a state that Orbit concluded by itself is marked.
 - Ready and idle sessions show for how long, so that a forgotten one is found.

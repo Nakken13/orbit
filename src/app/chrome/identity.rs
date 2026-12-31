@@ -1,26 +1,41 @@
-//! Workspace selector.
+//! Workspace selector, and the views before and after this one.
 
 use eframe::egui::{Align2, Context, Ui, vec2};
 
-use super::floating;
+use super::{compact, divider, strip};
 use crate::app::App;
-use crate::app::controls::{Entry, icon_label_button, menu, submenu};
+use crate::app::camera::Way;
+use crate::app::controls::{Button, Entry, menu, submenu};
 use crate::app::dialogs::{Dialog, Naming};
-use crate::app::widgets::panel;
 use crate::icons::Icon;
-use crate::theme::{self, bar, space};
+use crate::settings::Action;
+use crate::theme::{self, bar};
 
 impl App {
     pub(super) fn identity(&mut self, ctx: &Context) {
-        floating("identity", Align2::LEFT_TOP, vec2(bar::EDGE, bar::EDGE)).show(ctx, |ui| {
-            panel(ui.ctx()).show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = space::XS;
-                    let name = self.doc.current().name.clone();
-                    let r = icon_label_button(ui, Icon::Orbit, theme::TEXT, &name, "Switch workspace");
-                    menu(&r, |ui| self.workspace_menu(ui));
-                });
-            });
+        let widest = match ctx.content_rect().width() {
+            // Only the logo: the counts need the room.
+            ..760.0 => 0.0,
+            ..960.0 => 64.0,
+            _ if compact(ctx) => 120.0,
+            _ => 140.0,
+        };
+        strip(ctx, "identity", Align2::LEFT_TOP, vec2(bar::EDGE, bar::EDGE), |ui| {
+            let name = self.doc.current().name.clone();
+            let tip = format!("{name}. Switch workspace");
+            let button = Button::labeled(Icon::Orbit, theme::TEXT, &name, &tip);
+            let r = button.label_within(widest).opens().show(ui);
+            menu(&r, |ui| self.workspace_menu(ui));
+            divider(ui);
+            for (way, icon, action, none) in [
+                (Way::Back, Icon::Back, Action::Back, "There is no earlier view"),
+                (Way::Forward, Icon::Forward, Action::Forward, "There is no later view"),
+            ] {
+                let blocked = (!self.can_travel(way)).then_some(none);
+                if Button::icon(icon, &self.tip(action)).blocked(blocked).show(ui).clicked() {
+                    self.travel(way);
+                }
+            }
         });
     }
 

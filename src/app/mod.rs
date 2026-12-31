@@ -165,7 +165,7 @@ pub struct App {
     runs: u64,
     hub: Option<Arc<Hub>>,
     git: GitCache,
-    /// Started the first time the load bar is shown.
+    /// Started the first time the load is shown.
     load: Option<Monitor>,
     cli: CliState,
     searches: u64,
@@ -196,6 +196,12 @@ pub struct App {
     dialog: Option<Dialog>,
     find: Option<dialogs::Find>,
     queue_open: bool,
+    /// The state whose sessions stand out while the others are dimmed.
+    #[doc(hidden)]
+    pub filter: Option<status::Kind>,
+    /// Stands in for every attention count in tests, which cannot run that many sessions.
+    #[doc(hidden)]
+    pub test_counts: Option<usize>,
     diagnostics: Option<dialogs::Diagnostics>,
     inspector: inspector::Inspector,
     choice: Option<dialogs::Choice>,
@@ -302,6 +308,8 @@ impl App {
             offers,
             find: None,
             queue_open: false,
+            filter: None,
+            test_counts: None,
             diagnostics: None,
             inspector: inspector::Inspector::default(),
             choice: None,
