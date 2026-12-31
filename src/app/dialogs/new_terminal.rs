@@ -82,7 +82,10 @@ impl New {
     /// Of a terminal that the user gives no name.
     fn usual_name(&self) -> String {
         let folder = self.dir().and_then(|d| Some(d.file_name()?.to_string_lossy().into_owned()));
-        folder.unwrap_or_else(|| self.kind().label().to_owned())
+        let kind = self.kind();
+        // A program that was not typed yet has no name.
+        let label = Some(kind.label()).filter(|l| !l.is_empty()).unwrap_or("Terminal");
+        folder.unwrap_or_else(|| label.to_owned())
     }
 
     /// What the composer has no place for.

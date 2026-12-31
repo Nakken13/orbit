@@ -157,6 +157,10 @@ fn a_terminal_without_a_folder_gets_the_name_that_was_suggested() {
     ui.app.settings.default_kind = Kind::PowerShell;
     ui.show(Action::NewShell);
     assert_eq!(ui.texts("PowerShell").len(), 2, "the type and the name");
+    // Its program, which would be the name, is not known yet.
+    let before = ui.texts("Terminal").len();
+    ui.click_text("Other");
+    assert_eq!(ui.texts("Terminal").len(), before + 1);
 }
 
 #[test]
