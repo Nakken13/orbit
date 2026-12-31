@@ -316,6 +316,22 @@ fn escape_and_the_attention_queue_close_the_list_and_keep_the_bar() {
 }
 
 #[test]
+fn escape_closes_the_list_before_the_filter() {
+    let mut ui = morning();
+    ui.app.test_counts = Some(3);
+    ui.click_text("Choose");
+    ui.app.filter = Some(Status::Question);
+    ui.settle();
+    assert_eq!(in_list(&ui, "All terminals").len(), 1);
+    ui.key(Key::Escape, Modifiers::NONE);
+    ui.settle();
+    assert!(in_list(&ui, "All terminals").is_empty());
+    assert_eq!(ui.app.filter, Some(Status::Question));
+    ui.key(Key::Escape, Modifiers::NONE);
+    assert_eq!(ui.app.filter, None);
+}
+
+#[test]
 fn escape_closes_the_list_before_it_reaches_the_terminal() {
     let mut ui = opened(vec![session(0, tool(&["echo", "E"]), None), session(1, tool(&["raw"]), None)]);
     let raw = id(&ui.app, "bravo");
