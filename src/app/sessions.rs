@@ -228,8 +228,7 @@ impl App {
             return Status::plain(StatusKind::Launching, "");
         };
         if let Some(code) = term.pty().exit_code() {
-            let reason = if code == 0 { "Finished normally".into() } else { format!("code {}", code as i32) };
-            return Status::plain(StatusKind::Exited, reason);
+            return Status::exited(code as i32);
         }
         match self.hub.as_ref().and_then(|h| h.view(&s.id)) {
             Some(v) => Status::from_agent(&v),

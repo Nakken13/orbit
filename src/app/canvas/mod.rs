@@ -13,6 +13,7 @@ use super::App;
 use super::controls::{context_menu, menu_at};
 use super::widgets::next_age;
 use crate::geometry::{self as geo, point};
+use crate::git::conflicts::Conflicts;
 use crate::model::{Item, Session};
 use crate::objects::Object;
 use crate::terminal::NEVER;
@@ -27,6 +28,8 @@ pub struct State {
     buttons: Vec<Rect>,
     /// Cell last reported to a program that tracks pointer motion.
     reported: Option<(usize, usize)>,
+    rename: card::Rename,
+    conflicts: Conflicts,
     pub menu: Menu,
     /// Where the edited object was drawn last; presses and the wheel there are for its text.
     editor: Option<Rect>,
@@ -114,7 +117,7 @@ impl App {
         for g in &groups {
             self.paint_group(&p, area, g, now);
         }
-        let sharing = self.shared_worktrees();
+        self.find_conflicts();
         let mut shown = Vec::new();
         let mut waiting = None::<u64>;
         let pointed = self.pointed_object(ui);
@@ -133,9 +136,10 @@ impl App {
             let r = self.screen_rect(s.rect);
             if r.expand(12.0).intersects(area) {
                 shown.push(s.id.clone());
-                self.paint_session(ui, &p, area, &s, r, &status, now, sharing.contains_key(&s.id));
+                self.paint_session(ui, &p, area, &s, r, &status, now);
             }
         }
+        self.end_hidden_rename();
         if self.canvas.editor.is_none() {
             // Its object is gone, or hidden in a collapsed group.
             self.end_edit();

@@ -13,24 +13,36 @@ fn frame(ui: &Ui, id: &str) -> Rect {
     Rect::from_min_size(pos2(r.x as f32, r.y as f32), vec2(r.w as f32, r.h as f32))
 }
 
-/// Level a card was drawn at, told from its header: none in an overview, always as high in a
-/// preview, following the zoom in an interactive terminal. Both are as high at 81% zoom.
-fn level(ui: &Ui, id: &str) -> Detail {
+/// The header of a card, if it has one.
+fn bar(ui: &Ui, id: &str) -> Option<Rect> {
     let card = frame(ui, id);
-    let header = ui.flat().into_iter().find_map(|(_, s)| match s {
+    ui.flat().into_iter().find_map(|(_, s)| match s {
         Shape::Rect(r)
             if [theme::HEADER, theme::RAISED].contains(&r.fill)
                 && r.rect.min.distance(card.min) < 1.5
                 && (r.rect.width() - card.width()).abs() < 1.5 =>
         {
-            Some(r.rect.height())
+            Some(r.rect)
         }
         _ => None,
-    });
-    match header {
+    })
+}
+
+/// Level a card was drawn at, told from its header: none in an overview, 28 high in a preview, following
+/// the zoom in an interactive terminal. That one is as high from 72 to 85% zoom, but its text then starts
+/// at most 7 points from the edge, and 9 in a preview.
+fn level(ui: &Ui, id: &str) -> Detail {
+    let card = frame(ui, id);
+    let near = |s: &Shape| {
+        matches!(s, Shape::Mesh(m) if card.contains(m.calc_bounds().center())
+            && m.calc_bounds().left() < card.left() + 8.0)
+    };
+    let zoom = ui.app.doc.current().camera.zoom;
+    match bar(ui, id) {
         None => Detail::Overview,
-        Some(h) if (h - 26.0_f32.min(card.height())).abs() < 0.6 => Detail::Preview,
-        Some(_) => Detail::Interactive,
+        Some(h) if (h.height() - 28.0_f32.min(card.height())).abs() >= 0.6 => Detail::Interactive,
+        Some(_) if zoom < 0.86 && ui.flat().iter().any(|(_, s)| near(s)) => Detail::Interactive,
+        Some(_) => Detail::Preview,
     }
 }
 
@@ -106,17 +118,11 @@ mod detail {
         look(&mut ui, 0.44);
         assert_eq!(level(&ui, &id), Detail::Interactive);
         let card = frame(&ui, &id);
-        let at = |r: Rect| r.min.distance(card.min) < 1.5 && (r.width() - card.width()).abs() < 1.5;
-        let shapes = ui.flat();
-        let header = shapes.iter().find_map(|(_, s)| match s {
-            Shape::Rect(r) if r.fill == theme::RAISED && at(r.rect) => Some(r.rect),
-            _ => None,
-        });
-        let name = shapes.iter().find_map(|(_, s)| match s {
+        let name = ui.flat().into_iter().find_map(|(_, s)| match s {
             Shape::Text(t) if t.galley.text() == "a" => Some(t.galley.rect.translate(t.pos.to_vec2())),
             _ => None,
         });
-        let (header, name) = (header.unwrap(), name.unwrap());
+        let (header, name) = (bar(&ui, &id).unwrap(), name.unwrap());
         assert!(header.top() <= name.top() && name.bottom() <= header.bottom(), "{name} in {header}");
         let rows = card.top() + (HEADER + PAD) as f32 * 0.44;
         assert!(header.bottom() + 1.0 <= rows + 0.1, "{header} and its line over the rows at {rows}");
@@ -423,3 +429,5 @@ mod detail {
         assert_eq!(ui.screen(&id).matches("size ").count(), 1);
     }
 }
+
+mod header;

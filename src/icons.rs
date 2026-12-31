@@ -40,6 +40,7 @@ pub enum Icon {
     Star,
     StarFilled,
     Copy,
+    Panel,
 }
 
 /// Rise of the logo's ring to the right, in radians.
@@ -292,6 +293,10 @@ pub fn draw(p: &Painter, icon: Icon, rect: Rect, color: Color32) {
         Icon::Copy => {
             frame(5.8, 5.8, 13.4, 13.4, 1.4);
             line(&[(3.6, 10.2), (2.6, 9.2), (2.6, 2.6), (9.2, 2.6), (10.2, 3.6)]);
+        }
+        Icon::Panel => {
+            frame(2.6, 3.4, 13.4, 12.6, 1.6);
+            line(&[(9.6, 3.4), (9.6, 12.6)]);
         }
         Icon::Arrow => {
             line(&[(3.0, 8.0), (13.0, 8.0)]);

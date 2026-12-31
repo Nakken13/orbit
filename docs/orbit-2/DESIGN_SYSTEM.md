@@ -142,9 +142,11 @@ Sizes do not shrink with zoom. Headers use Regular. An overview card uses the la
 | Name, state, other text | 12, 11, 11 | 13, 12, 11 | 16, 13, 12 |
 | Line heights | 16, 14, 14 | 18, 16, 15 | 22, 18, 16 |
 
-- Header at rest: kind, name, Typing tag, project and branch; at the right, state sign, state word, duration. Hover replaces the duration with More and Close. The owner chose this over hiding project, branch and duration at rest.
-- When width is short, fields go in this order: branch, project, duration, Typing tag, state word. A field without room also removes those before it in this list. The state sign and up to 120 px of the name always stay.
-- The header must not cover terminal rows. Today 40 px times the zoom are free above the text: from 85% zoom the header fills its strip, 34 at least; from 75 to 85% use the Compact header; in a preview, rows start under the header. Not rendered, to confirm in `e04-card-header`.
+- Header at rest: kind, name, Typing tag, project and branch; at the right, the marks, state sign, state word, duration. Hover replaces the duration with Inspector, More and Close; Inspector goes when the name would be left with less than 120 px, and all three when the kind and the state sign need their place: the menu of the card has them too. The owner chose this over hiding project, branch and duration at rest.
+- Marks, only when there is a reason: a bell in Text when the program rang while something else had the keyboard, until the terminal gets it; layers in Waiting when another running agent has the same working tree. Neither is a state.
+- When width is short, fields go in this order: branch, project, cause of an error or exit code, duration, Typing tag, state word, marks. A field without room also removes those before it in this list. A project or branch is cut down to 56 px, and only beside a whole name. The state sign and up to 120 px of the name always stay, as far as the card has them.
+- The header must not cover terminal rows: 40 px times the zoom are free above the text, one of them for its line. From 85% zoom: Regular, 34 high, or 32 times the zoom when that is more, and then its sizes grow with it up to 1.6 times. Under 85%, and in a preview, where rows start under the header: Compact, 28 high, or as high as the strip when that is less (25 at 65%, 17 at 44%). Under 18 the Typing tag has no room; the rail stays.
+- Double click on the name changes it in place. Enter or a click elsewhere accepts, Escape does not. Another window leaves the field open. The field is 28 high and at least 180 wide, so in a small card it reaches over the first row or the edge while it is open.
 - The header of the keyboard owner is `#1D1D20` instead of `#18181B`.
 - Card order: name, state with duration, project, activity, branch. When height is short, lines go from the last. Activity is absent until an event gives it (`e06-activity-events`).
 - Error, Permission and Waiting: border 2 and tint. Limited and Response ready: border 1, no tint. Others: normal border. Error also has a filled corner of 11 px at top right.
@@ -155,7 +157,8 @@ Sizes do not shrink with zoom. Headers use Regular. An overview card uses the la
 - Selected: four corner brackets `#8A8A94`, 2 thick, 14 long, 5 outside the card. When cards are less than 12 apart on screen, which is below 50% zoom with the 24 of the product, they go 4 inside.
 - Both can show together, and with an alert border.
 - A terminal that is selected only because it has the keyboard shows no corners.
-- The rail takes 4 of the 8 px beside the terminal text at 100% zoom. Below 50% it would touch the text: move the rail outside the card there, or make it thinner (`e04-card-header`).
+- Both follow the keyboard itself: while a dialog, a menu, a field or a control has it, or while the terminal is too small to be typed in, there is no rail and no tag.
+- The rail takes 4 of the 8 px beside the terminal text at 100% zoom. Under 63% it keeps its width and 1 px from the text, and reaches out of the card instead.
 
 ## Session states
 
@@ -168,7 +171,7 @@ Sizes do not shrink with zoom. Headers use Regular. An overview card uses the la
 | Response ready | Response ready | check | medium |
 | Working | Working, activity | dot in circle | quiet |
 | Ready, Running | Ready / Running | circle | quiet |
-| Stopped, Exited | Not running / Exited, code | square | faint, strong if the code is not zero |
+| Stopped, Exited | Not running / Exited, code | square, in Error when the code is not zero | faint, strong if the code is not zero |
 | Unknown | Unknown, reason | dashed circle | quiet |
 
 Inferred states add the word inferred on hover and in lists.

@@ -161,7 +161,7 @@ fn states_are_named_by_what_happened() {
         assert!(left.is_empty(), "{left:?}");
     }
     ui.app.trigger(Action::Queue);
-    // A narrow card gives up the cause, then the time, but keeps the word.
+    // A narrow card gives up the cause but keeps the word.
     // Not focused: that would mark the response as seen.
     let mut narrow = |id: &str, width: f64, word: &str| {
         let session = ui.app.doc.current_mut().session_mut(id).unwrap();
@@ -171,8 +171,7 @@ fn states_are_named_by_what_happened() {
         ui.settle();
         ui.drawn().into_iter().map(|d| d.text).filter(|t| t.starts_with(word)).collect::<Vec<_>>()
     };
-    let error = narrow(&ids[0], 270.0, "Error");
-    assert!(error.len() == 1 && error[0].starts_with("Error  "), "{error:?}");
+    assert_eq!(narrow(&ids[0], 200.0, "Error"), ["Error"]);
     assert_eq!(narrow(&ids[4], 260.0, "Response"), ["Response ready"]);
 }
 

@@ -112,6 +112,8 @@ pub struct Status {
     pub snoozed: bool,
     pub inferred: bool,
     pub epoch: u64,
+    /// Exit code of a program that ended.
+    pub code: Option<i32>,
 }
 
 impl Status {
@@ -124,7 +126,13 @@ impl Status {
             snoozed: false,
             inferred: false,
             epoch: 0,
+            code: None,
         }
+    }
+
+    pub fn exited(code: i32) -> Self {
+        let reason = if code == 0 { "Finished normally".into() } else { format!("code {code}") };
+        Self { code: Some(code), ..Self::plain(Kind::Exited, reason) }
     }
 
     pub fn from_agent(v: &AgentView) -> Self {
@@ -150,6 +158,7 @@ impl Status {
             snoozed: v.snoozed,
             inferred: s.confidence == Confidence::Inferred,
             epoch: s.epoch,
+            code: None,
         }
     }
 
@@ -167,9 +176,22 @@ impl Status {
         self.needs_attention() && !self.acknowledged && !self.snoozed
     }
 
-    /// The label, or for an error what caused it.
+    /// Its program could not start or ended with an error. It asks for nothing.
+    pub fn failed(&self) -> bool {
+        self.kind == Kind::Failed || self.code.is_some_and(|c| c != 0)
+    }
+
+    pub fn color(&self) -> Color32 {
+        if self.failed() { theme::ERROR } else { self.kind.color() }
+    }
+
+    /// The label, with what caused an error or the code of an end.
     pub fn words(&self) -> String {
-        if self.kind == Kind::Error { self.with_reason() } else { self.kind.label().to_owned() }
+        match (self.kind, self.code) {
+            (Kind::Error, _) => self.with_reason(),
+            (kind, Some(code)) => format!("{}, code {code}", kind.label()),
+            (kind, None) => kind.label().to_owned(),
+        }
     }
 
     fn with_reason(&self) -> String {
@@ -287,6 +309,16 @@ mod tests {
         assert_eq!(words(Kind::Error, "Claude service error"), "Claude service error");
         assert_eq!(words(Kind::Error, ""), "Error");
         assert_eq!(words(Kind::Permission, "Permission for Bash"), "Permission");
+    }
+
+    #[test]
+    fn an_end_says_its_code_and_an_error_code_stands_out() {
+        let (good, bad) = (Status::exited(0), Status::exited(-1));
+        assert_eq!((good.words().as_str(), bad.words().as_str()), ("Exited, code 0", "Exited, code -1"));
+        assert_eq!((good.failed(), bad.failed()), (false, true));
+        assert_ne!(good.color(), bad.color());
+        assert!(!bad.needs_attention());
+        assert_eq!(bad.describe(), "Exited: code -1");
     }
 
     #[test]

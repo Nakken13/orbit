@@ -76,7 +76,7 @@ pub const SCENES: &[Scene] = &[
     Scene {
         name: "object-edit",
         build: board,
-        show: |_| vec![Step::run(near), Step::Still, Step::Double(PLAN_AT), Step::Rest(300)],
+        show: |_| vec![Step::run(near), Step::Still, Step::Twice(PLAN_AT), Step::Rest(300)],
         shows: "Release plan",
         focused: true,
         ..SCENE
@@ -91,7 +91,7 @@ pub const SCENES: &[Scene] = &[
     Scene {
         name: "create-menu",
         build: board,
-        show: |_| vec![Step::run(near), Step::Still, Step::Double(Spot::World(X - 60.0, 250.0))],
+        show: |_| vec![Step::run(near), Step::Still, Step::Twice(Spot::World(X - 60.0, 250.0))],
         shows: "Note",
         focused: true,
         ..SCENE

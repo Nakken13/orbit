@@ -86,10 +86,14 @@ pub enum Does {
     Limit,
     Fail,
     Shell,
+    /// A program that rang the bell.
+    Ring,
     /// Draws on a light background.
     Light,
     /// Ends with code 3.
     Exit,
+    /// Ends without an error.
+    End,
     /// Does not exist.
     Missing,
     /// Opens and never says that it is ready.
@@ -122,8 +126,8 @@ impl Does {
             Self::Wait => Status::Ready,
             Self::Limit => Status::Limited,
             Self::Fail => Status::Error,
-            Self::Shell | Self::Light => Status::Shell,
-            Self::Exit => Status::Exited,
+            Self::Shell | Self::Ring | Self::Light => Status::Shell,
+            Self::Exit | Self::End => Status::Exited,
             Self::Missing => Status::Failed,
             Self::Silent => Status::Starting,
             Self::Nothing => Status::Stopped,
@@ -137,7 +141,9 @@ impl Does {
         };
         match self {
             Self::Shell => custom(crate::fixture(), &["scene", "shell"]),
+            Self::Ring => custom(crate::fixture(), &["echo", "\u{7}"]),
             Self::Exit => custom(crate::fixture(), &["exit", "3"]),
+            Self::End => custom(crate::fixture(), &["exit", "0"]),
             Self::Light => custom(std::env::current_exe().unwrap().display().to_string(), &["light-program"]),
             Self::Missing => custom("missing-tool".into(), &[]),
             _ => Kind::Claude,
@@ -244,7 +250,7 @@ pub fn settle(stage: &mut Stage) -> bool {
         let (id, does) = (stage.ids[i].clone(), stage.does[i]);
         let drawn = |s: &Stage| s.app.terminal(&id).is_none_or(|t| !t.screen_text().trim().is_empty());
         let started = stage.started.contains(&id);
-        let settled = started && stage.as_told(i) && (does == Does::Exit || drawn(stage));
+        let settled = started && stage.as_told(i) && (does.status() == Status::Exited || drawn(stage));
         if does == Does::Nothing || settled {
             continue;
         }

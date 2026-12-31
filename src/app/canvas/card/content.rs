@@ -140,7 +140,7 @@ impl App {
             pos2(bar.left() + space::M, bar.center().y),
             &status.describe(),
             theme::ui_font(size::BODY),
-            theme::SECONDARY,
+            status.color(),
             bar.width() * 0.4,
         );
         let resume = s.kind.is_claude() && s.conversation.is_some();

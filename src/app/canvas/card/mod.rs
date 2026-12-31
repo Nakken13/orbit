@@ -1,22 +1,34 @@
-//! Terminal frames: level of detail, border and overview card.
+//! Terminal frames: level of detail, border, signs of selection and keyboard, and overview card.
 
 mod content;
 mod header;
+mod rename;
 
-use std::collections::HashMap;
-use std::path::PathBuf;
+use std::collections::HashSet;
 
-use eframe::egui::{self, Color32, Painter, Pos2, Rect, StrokeKind, Ui, Vec2, pos2};
+use eframe::egui::{
+    self, Color32, CornerRadius, Painter, Pos2, Rect, Shape, StrokeKind, Ui, Vec2, pos2, vec2,
+};
 
 use super::input::{Gesture, Hit};
-use crate::app::status::{Kind as StatusKind, Status, elapsed};
+use crate::app::status::{Status, elapsed};
 use crate::app::widgets::{line, state_label, text};
 use crate::app::{App, HEADER, Live, PAD};
 use crate::geometry::{Card, Detail, detail};
+use crate::git::conflicts::{self, Level};
 use crate::icons;
 use crate::model::Session;
 use crate::terminal::NEVER;
 use crate::theme::{self, border, motion, radius, size, space};
+pub(super) use rename::Rename;
+
+/// Corners around a selected card: length of a side, distance to the card, and to its inside when the next
+/// card is too near.
+const CORNER: f32 = 14.0;
+const OUTSIDE: f32 = 5.0;
+const WITHIN: f32 = 4.0;
+/// Under this zoom two cards side by side leave less than 12 points between them.
+const NEAR: f32 = 0.5;
 
 impl App {
     pub(super) fn detail_of(&self, id: &str) -> Detail {
@@ -67,19 +79,6 @@ impl App {
         detail(card, self.settings.blocks.readable.pixels(), previous.or_else(others))
     }
 
-    pub(super) fn header_height(&self, d: Detail) -> f32 {
-        match d {
-            // Its text has a smallest size. There is an empty strip above the rows, which it may
-            // use without its line touching them.
-            Detail::Interactive => {
-                let z = self.zoom();
-                (HEADER as f32 * z).max(18.0).min((HEADER + PAD) as f32 * z - 1.0)
-            }
-            Detail::Preview => 26.0,
-            Detail::Overview => f32::MAX,
-        }
-    }
-
     pub(super) fn content_origin(&self, s: &Session) -> Pos2 {
         let r = self.screen_rect(s.rect);
         let ppp = self.ctx.pixels_per_point();
@@ -88,24 +87,26 @@ impl App {
         pos2(snap(r.left() + PAD as f32 * z), snap(r.top() + (HEADER + PAD) as f32 * z))
     }
 
-    /// Sessions whose agent shares a Git working tree with another running agent.
-    pub(super) fn shared_worktrees(&self) -> HashMap<String, usize> {
-        let mut by_tree: HashMap<PathBuf, Vec<String>> = HashMap::new();
-        for s in self.doc.workspaces.iter().flat_map(|w| &w.sessions).filter(|s| s.kind.is_claude()) {
-            if self.live.get(&s.id).is_some_and(Live::running)
-                && let Some(info) = s.cwd.as_ref().and_then(|d| self.git.get(d))
-            {
-                by_tree.entry(info.worktree).or_default().push(s.id.clone());
-            }
-        }
-        by_tree
-            .into_values()
-            .filter(|v| v.len() > 1)
-            .flat_map(|v| {
-                let n = v.len();
-                v.into_iter().map(move |id| (id, n))
-            })
-            .collect()
+    /// Compares the working trees of the running agents.
+    pub(super) fn find_conflicts(&mut self) {
+        let agents = self.doc.workspaces.iter().flat_map(|w| &w.sessions).filter(|s| s.kind.is_claude());
+        let agents = agents.map(|s| conflicts::Session {
+            id: s.id.clone(),
+            running: self.live.get(&s.id).is_some_and(Live::running),
+            editing: false,
+            place: s.cwd.as_ref().and_then(|d| self.git.place(d)),
+        });
+        let agents = agents.collect();
+        self.canvas.conflicts.update(agents, &HashSet::new());
+    }
+
+    /// Whether another agent works in the same tree. Separate trees of one repository need no warning.
+    fn in_conflict(&self, id: &str) -> bool {
+        self.canvas
+            .conflicts
+            .all()
+            .iter()
+            .any(|c| c.level >= Level::SameTree && c.sessions.ids().contains(&id))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -118,7 +119,6 @@ impl App {
         r: Rect,
         status: &Status,
         now: u64,
-        shared: bool,
     ) {
         let z = self.zoom();
         let level = self.level(s);
@@ -140,13 +140,15 @@ impl App {
                 });
             }
         }
+        let owner = active && self.keyboard_target(ui.ctx()).is_some();
         let radius = radius::zoomed(radius::PANEL, z);
         p.rect_filled(r, radius, theme::TERMINAL);
         match level {
             Detail::Overview => self.paint_overview(p, s, r, status, now),
             _ => {
                 let h = self.header_height(level).min(r.height());
-                self.paint_header(ui, p, s, r, h, status, now, hovered, active, shared);
+                let card = header::Card { status, now, hovered, owner, conflict: self.in_conflict(&s.id) };
+                self.paint_header(ui, p, s, r, h, &card);
                 self.paint_content(ui, p, area, s, r, h, level, status, active);
             }
         }
@@ -155,7 +157,14 @@ impl App {
         {
             l.mesh.clear();
         }
-        self.paint_border(ui, p, s, r, radius, status, active, selected, hovered);
+        self.paint_border(ui, p, s, r, radius, status, hovered);
+        // A terminal that is selected only because the user types in it needs no other sign.
+        if selected && (self.selection.len() > 1 || !owner) {
+            paint_corners(p, if z < NEAR { r.shrink(WITHIN) } else { r.expand(OUTSIDE) });
+        }
+        if owner {
+            paint_rail(p, r, radius, PAD as f32 * z);
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -167,26 +176,18 @@ impl App {
         r: Rect,
         radius: f32,
         status: &Status,
-        active: bool,
-        selected: bool,
         hovered: bool,
     ) {
-        let (width, color) = if status.alerting() || status.kind == StatusKind::Failed {
-            (border::STATE, status.kind.color())
+        let (width, color) = if status.alerting() || status.failed() {
+            (border::STATE, status.color())
         } else if status.needs_attention() {
-            (border::NORMAL, theme::alpha(status.kind.color(), 0.5))
-        } else if active {
-            (border::STATE, theme::SELECTED)
+            (border::NORMAL, theme::alpha(status.color(), 0.5))
         } else if hovered {
             (border::NORMAL, theme::BORDER_HOVER)
         } else {
             (border::NORMAL, theme::BORDER)
         };
         p.rect_stroke(r, radius, line(p.ctx(), width, color), StrokeKind::Inside);
-        if selected && (self.selection.len() > 1 || status.needs_attention() || !active) {
-            let ring = line(p.ctx(), border::STATE, theme::SELECTED);
-            p.rect_stroke(r.expand(space::XS), radius + space::XS, ring, StrokeKind::Inside);
-        }
         // One quiet pulse when something new needs attention, then only the steady border.
         let reduced = self.reduced_motion();
         if let Some(l) = self.live.get_mut(&s.id)
@@ -213,7 +214,7 @@ impl App {
                 theme::alpha(status.kind.color(), if status.alerting() { theme::TINT } else { 0.05 }),
             );
         }
-        let color = status.kind.color();
+        let color = status.color();
         let inner = r.shrink((r.width() * 0.06).clamp(3.0, 14.0));
         if r.width() < 64.0 || r.height() < 34.0 {
             let size = inner.width().min(inner.height()).clamp(6.0, 18.0);
@@ -259,4 +260,29 @@ impl App {
             y += height;
         }
     }
+}
+
+/// The sign of a selected card.
+fn paint_corners(p: &Painter, r: Rect) {
+    let stroke = line(p.ctx(), border::STATE, theme::SELECTED);
+    let r = r.shrink(stroke.width / 2.0);
+    let side = CORNER.min(r.width() / 3.0).min(r.height() / 3.0);
+    for (at, x, y) in [
+        (r.left_top(), side, side),
+        (r.right_top(), -side, side),
+        (r.right_bottom(), -side, -side),
+        (r.left_bottom(), side, -side),
+    ] {
+        p.add(Shape::line(vec![at + vec2(x, 0.0), at, at + vec2(0.0, y)], stroke));
+    }
+}
+
+/// The sign of the terminal that has the keyboard, over the left side of any border. The text of the
+/// terminal starts `margin` points from the edge: when that is little, the rail reaches out of the card.
+fn paint_rail(p: &Painter, r: Rect, radius: f32, margin: f32) {
+    let ppp = p.pixels_per_point();
+    let width = border::whole(border::OWNER, ppp);
+    let right = r.left() + (((margin - 1.0) * ppp).floor() / ppp).min(width);
+    let rail = Rect::from_x_y_ranges(right - width..=right, r.y_range());
+    p.rect_filled(rail, CornerRadius { ne: 0, se: 0, ..radius.into() }, theme::OWNER);
 }
