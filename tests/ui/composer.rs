@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use eframe::egui::{Pos2, Shape};
 use orbit::geometry::Rect;
 use orbit::launch::State;
 use orbit::model::Kind;
@@ -36,6 +37,29 @@ fn over(s: &State) -> bool {
     matches!(s, State::Started | State::Failed(_) | State::Cancelled)
 }
 
+/// Everything written on screen, from the back to the front.
+fn written(ui: &Ui) -> Vec<(String, Pos2)> {
+    let text = |(clip, s): (eframe::egui::Rect, &Shape)| match s {
+        Shape::Text(t) => {
+            let at = s.visual_bounding_rect().center();
+            clip.contains(at).then(|| (t.galley.text().to_owned(), at))
+        }
+        _ => None,
+    };
+    ui.flat().into_iter().filter_map(text).collect()
+}
+
+/// Clicks the topmost text that reads exactly like this.
+fn press(ui: &mut Ui, what: &str) {
+    ui.settle();
+    let all = written(ui);
+    let Some((_, at)) = all.iter().rev().find(|(t, _)| t == what) else {
+        panic!("no {what:?} in {:?}", all.iter().map(|t| &t.0).collect::<Vec<_>>());
+    };
+    ui.click(*at);
+    ui.settle();
+}
+
 /// Two silent terminals that take both places, once their programs run.
 fn both_places(ui: &mut Ui) -> [String; 2] {
     ui.app.settings.blocks.launch.patience_s = 60;
@@ -44,6 +68,8 @@ fn both_places(ui: &mut Ui) -> [String; 2] {
     ui.until("both programs", |a| ids.iter().all(|i| a.terminal(i).is_some()));
     ids
 }
+
+mod templates;
 
 mod queue {
     use eframe::App as _;
@@ -294,7 +320,7 @@ mod queue {
 }
 
 mod panel {
-    use eframe::egui::{Event, Key, Modifiers, Pos2, pos2};
+    use eframe::egui::{Event, Key, Modifiers, pos2};
     use orbit::app::Start;
     use orbit::app::status::Kind as Status;
     use orbit::model::{Group, Template};
@@ -460,8 +486,8 @@ mod panel {
         let template = Template::capture("Storefront", ui.app.doc.current());
         ui.app.doc.templates.push(template);
         ui.click_text("Personal");
-        ui.click_text("New from template");
-        ui.click_text("Storefront");
+        ui.click_text("Templates");
+        ui.click_text("Open workspace");
         assert_eq!(ui.app.doc.active, 1);
         let ids: Vec<_> = ui.app.doc.current().sessions.iter().map(|s| s.id.clone()).collect();
         beside(&mut ui);
@@ -485,8 +511,8 @@ mod panel {
         let last = stopped(&mut ui, "last", tool(&["echo", "L"]), None);
         ui.app.start_several(vec![last.clone()]);
         ui.click_text("Personal");
-        ui.click_text("New from template");
-        ui.click_text("One");
+        ui.click_text("Templates");
+        ui.click_text("Open workspace");
         ui.settle();
         assert_eq!(ui.texts("0 of 3 started").len(), 1);
         assert!(ui.texts("1 not started").is_empty());
@@ -503,8 +529,8 @@ mod panel {
         ui.app.doc.templates.push(Template::capture("One", ui.app.doc.current()));
         let open = |ui: &mut Ui| {
             ui.click_text("Personal");
-            ui.click_text("New from template");
-            ui.click_text("One");
+            ui.click_text("Templates");
+            ui.click_text("Open workspace");
             ui.settle();
             assert_eq!(ui.texts("1 not started").len(), 1);
         };
@@ -539,7 +565,7 @@ mod panel {
 
 /// Preparing several terminals in one dialog.
 mod entries {
-    use eframe::egui::{Key, Modifiers, PointerButton, Pos2, Shape, vec2};
+    use eframe::egui::{Key, Modifiers, PointerButton, vec2};
     use orbit::model::Session;
     use orbit::settings::Action;
     use serde_json::Value;
@@ -563,29 +589,6 @@ mod entries {
         ui.app.settings.favorites = dirs.to_vec();
         ui.show(Action::Compose);
         dirs
-    }
-
-    /// Everything written on screen, from the back to the front.
-    fn written(ui: &Ui) -> Vec<(String, Pos2)> {
-        let text = |(clip, s): (eframe::egui::Rect, &Shape)| match s {
-            Shape::Text(t) => {
-                let at = s.visual_bounding_rect().center();
-                clip.contains(at).then(|| (t.galley.text().to_owned(), at))
-            }
-            _ => None,
-        };
-        ui.flat().into_iter().filter_map(text).collect()
-    }
-
-    /// Clicks the topmost text that reads exactly like this.
-    fn press(ui: &mut Ui, what: &str) {
-        ui.settle();
-        let all = written(ui);
-        let Some((_, at)) = all.iter().rev().find(|(t, _)| t == what) else {
-            panic!("no {what:?} in {:?}", all.iter().map(|t| &t.0).collect::<Vec<_>>());
-        };
-        ui.click(*at);
-        ui.settle();
     }
 
     /// Clicks the row of the list, left of a field with the same text.

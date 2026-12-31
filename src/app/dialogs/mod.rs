@@ -13,6 +13,7 @@ mod worktree;
 use eframe::egui::{self, Context, Id, RichText, Ui};
 
 use super::chrome::notices::Notice;
+use super::composer::Templates;
 use super::controls::let_go;
 use super::widgets::{hint, panel};
 use super::{App, Msg};
@@ -24,6 +25,7 @@ use worktree::Trees;
 pub use diagnostics::Diagnostics;
 pub use find::Find;
 pub use name::Naming;
+pub(super) use name::clean;
 pub use settings::{Choice, Tab};
 
 pub enum Dialog {
@@ -51,6 +53,7 @@ pub enum Dialog {
     Restore,
     /// Its entries are in `App::launch`, where they stay when it closes.
     Compose,
+    Templates(Box<Templates>),
 }
 
 impl Dialog {
@@ -113,6 +116,7 @@ impl App {
             Dialog::Worktrees(t) => self.worktree_dialog(ctx, t),
             Dialog::Restore => self.restore_dialog(ctx),
             Dialog::Compose => self.composer_dialog(ctx),
+            Dialog::Templates(t) => self.templates_dialog(ctx, t),
             Dialog::GroupFolder(_) => {
                 let (_, close) =
                     modal(ctx, 300.0, |ui| hint(ui, "Choose a folder in the window that opened"));
@@ -136,6 +140,9 @@ impl App {
         match (m, &mut self.dialog) {
             (Msg::Folders(key, dirs), _) => self.compose_folders(key, dirs),
             (Msg::Folder(Some(p)), Some(Dialog::New(n))) => n.folder = p.display().to_string(),
+            (Msg::Folder(Some(p)), Some(Dialog::Templates(t))) => t.set_base(p.display().to_string()),
+            (Msg::TemplateRead(path, r), _) => self.template_read(path, r),
+            (Msg::TemplateWritten(path, r), _) => self.template_written(&path, r),
             (Msg::MissingFavorites(m), Some(Dialog::New(n))) => n.missing = m,
             (Msg::Folder(dir), Some(Dialog::GroupFolder(id))) => {
                 let id = id.clone();

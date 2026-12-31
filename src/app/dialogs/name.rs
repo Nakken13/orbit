@@ -1,18 +1,17 @@
-//! Naming a workspace, terminal, group or template.
+//! Naming a workspace, terminal or group.
 
 use eframe::egui::Context;
 
 use super::{Dialog, Outcome, modal, title};
 use crate::app::App;
 use crate::app::controls::{Button, Field, actions, answer, autofocus};
-use crate::model::{Group, Session, Template, Workspace};
+use crate::model::{Group, Session, Workspace};
 
 pub enum Naming {
     NewWorkspace,
     Workspace(String),
     Session(String),
     Group(String),
-    Template,
 }
 
 impl Dialog {
@@ -92,12 +91,6 @@ impl App {
                         g.name = name;
                     }
                 }
-                Naming::Template => {
-                    let t = Template::capture(name, self.doc.current());
-                    self.doc.templates.retain(|o| o.name != t.name);
-                    self.doc.templates.push(t);
-                    self.info("Template saved");
-                }
             }
             self.touch();
             return Outcome::Close;
@@ -106,6 +99,6 @@ impl App {
     }
 }
 
-fn clean(name: &str) -> String {
+pub(in crate::app) fn clean(name: &str) -> String {
     name.trim().chars().filter(|c| !c.is_control()).take(80).collect()
 }

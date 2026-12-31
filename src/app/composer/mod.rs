@@ -8,11 +8,13 @@ mod facts;
 mod form;
 mod panel;
 mod place;
+mod templates;
 mod texts;
 
 use std::time::{Duration, Instant};
 
 pub(super) use entry::{Entry, Type};
+pub(super) use templates::{Templates, nothing_in};
 pub(super) use texts::section as texts;
 
 use super::status::Kind;

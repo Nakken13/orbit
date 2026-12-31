@@ -133,9 +133,10 @@ pub const SCENES: &[Scene] = &[
         },
         show: |_| {
             let mut steps = on_screen(Step::Click(Spot::Text("Storefront")));
-            steps.push(Step::Point(Spot::Text("Delete template")));
-            steps.push(Step::Rest(300));
-            steps.push(Step::Click(Spot::Text("Storefront at work")));
+            steps.push(Step::Click(Spot::Text("Templates")));
+            // Beside Import and the copy button.
+            steps.push(Step::Click(Spot::RightOf("Import", 100.0)));
+            steps.push(Step::Click(Spot::Text("Delete")));
             steps
         },
         shows: "Delete template Storefront at work?",

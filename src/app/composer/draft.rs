@@ -14,7 +14,7 @@ use crate::app::dialogs::Dialog;
 use crate::app::{App, CliState};
 use crate::claude::hooks::{self, Conversation};
 use crate::geometry::{Point, Rect, free_slot};
-use crate::model::{Kind, Session};
+use crate::model::{Kind, Session, Workspace};
 use crate::platform::process::pid_usage;
 use crate::platform::shell::{Resolved, join_args, resolve, split_args};
 
@@ -309,6 +309,21 @@ impl App {
             .map(|a| a.to_string_lossy().into_owned())
             .collect();
         Some(join_args(words.iter().map(String::as_str)).replace(NEW, "<new>"))
+    }
+
+    /// All entries as they would lie on the canvas, for a template.
+    pub(super) fn entries_workspace(&self, d: &Draft, now: &Now) -> Workspace {
+        let mut w = Workspace::new(self.doc.current().name.clone());
+        let entries = d.list.entries.iter().zip(&now.names).zip(&now.places);
+        w.sessions = entries.map(|((e, name), place)| e.session(name.clone(), *place)).collect();
+        w
+    }
+
+    /// Beside the title, once the entries are shown again.
+    pub(super) fn draft_says(&mut self, words: Option<&str>) {
+        if let (Some(d), Some(words)) = (&mut self.launch.draft, words) {
+            d.said = Some(Said::Told(words.into()));
+        }
     }
 
     /// Starts what can start. Tells whether nothing is left to do.

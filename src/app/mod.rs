@@ -96,6 +96,8 @@ enum Msg {
     MissingFavorites(Vec<PathBuf>),
     Worktrees(Result<Vec<crate::git::Worktree>, String>),
     WorktreeCreated(Result<PathBuf, String>),
+    TemplateRead(PathBuf, Result<crate::model::Imported, String>),
+    TemplateWritten(PathBuf, Result<(), String>),
     /// The file, the copy to keep when that is what failed, and why.
     SaveFailed(&'static str, Option<PathBuf>, String),
 }

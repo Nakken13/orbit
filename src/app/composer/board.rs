@@ -30,6 +30,8 @@ pub(super) struct Board {
     /// The row of the current entry takes the keyboard in the next frame.
     pub(super) row_next: bool,
     held: Option<Held>,
+    /// The entries are to become a template.
+    pub(super) save: bool,
 }
 
 /// An entry under the pointer. The preview keeps its scale meanwhile.
@@ -104,7 +106,7 @@ impl App {
                     d.list.duplicate();
                     d.name_next = true;
                 }
-                let more = icon_button(ui, Icon::More, "Order and removal");
+                let more = icon_button(ui, Icon::More, "More actions");
                 menu(&more, |ui| {
                     let (at, last) = (d.list.at, d.list.entries.len() - 1);
                     let shortcut = |s: &str| Some(s.to_owned());
@@ -121,6 +123,8 @@ impl App {
                     if Choice::new("Remove").shortcut(shortcut("Delete")).blocked(only).show(ui).clicked() {
                         remove(d);
                     }
+                    ui.separator();
+                    d.board.save |= Choice::new("Save all as template").show(ui).clicked();
                 });
             },
         );

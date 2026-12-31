@@ -6,7 +6,8 @@
 | `src/terminal/` | Emulation (`alacritty_terminal`), input encoding, palette, glyph meshes and their cache |
 | `src/claude/` | CLI discovery, session hook settings, pipe server, agent state machine |
 | `src/bin/orbit-hook.rs` | Hook bridge started by Claude Code |
-| `src/model.rs` | Workspaces, sessions, groups, templates, pile order, undo history |
+| `src/model.rs` | Workspaces, sessions, groups, pile order, undo history |
+| `src/model/template.rs` | Templates: what is kept of a workspace, opening in another base folder, the example. `file`: export and the checks of an import |
 | `src/objects/` | Canvas objects beside terminals: saved data, one file per kind of content; copies as text (`clip`) |
 | `src/persist.rs` | Versioned JSON, atomic replacement, upgrades, backups |
 | `src/timeline.rs` | History of session events on disk: limits, clearing, pages |
@@ -22,7 +23,7 @@
 | `src/app/{sessions,camera,edit,clipboard,restore}.rs` | Starting and ending sessions; camera movement; layout edits, with arrangements in `edit/arrange`; copy and paste; damaged files and reopening |
 | `src/app/{keyboard,status,widgets}.rs` | Keyboard owner; session states shown to the user; painting helpers |
 | `src/app/inspector.rs` | Panel about the selected session. `SLOTS` takes the sections of other features |
-| `src/app/composer/` | Starting several sessions: follows the queue (`mod`), its line and list (`panel`). Preparing them: entries and their problems (`entry`), places (`place`), folders, programs and memory looked up on threads (`facts`), the draft (`draft`), the dialog (`dialog`, `board`, `form`), what stays for the inspector (`texts`) |
+| `src/app/composer/` | Starting several sessions: follows the queue (`mod`), its line and list (`panel`). Preparing them: entries and their problems (`entry`), places (`place`), folders, programs and memory looked up on threads (`facts`), the draft (`draft`), the dialog (`dialog`, `board`, `form`), what stays for the inspector (`texts`). Templates (`templates/`): the list (`browse`), saving (`save`), a file before it is added (`review`) |
 | `src/app/controls/` | Buttons, fields, choices, menus, lists and parts of forms with all their states, and the ring of the keyboard |
 | `src/app/objects/` | What a kind of object draws and edits (`Face`, `Editor`), one file per kind; what the toolbar and the menus offer to make (`OFFERS`); the edited object (`editing`) |
 | `src/app/canvas/` | Order of drawing (`mod`), terminal frames (`card/`), pointer input and steps by keyboard (`input/`), frames of objects and what a gesture draws (`frames`), groups and what a drop would change (`groups`), the panel shown while Ctrl+Shift is held (`peek`), the result of an arrangement before it is applied (`arranging`) |
@@ -101,6 +102,12 @@ unreadable. While a file is not saved, a notice says so until dismissed.
 
 A frame only copies the document; the thread that writes also turns it into JSON, which takes tens of
 milliseconds for many long texts.
+
+A template keeps its folders as they were; opening replaces the folder that all of them have in common by the
+chosen one. In a file they are relative to it, and left out when they have nothing in common. The file has
+types of its own (`model/template/file.rs`), so a new field of a session is not exported by accident. An
+import refuses folders that lead elsewhere, characters that cannot be seen in a command, and options that
+Orbit does not run, and leaves out objects of unknown kinds.
 
 Version 2 adds `objects` to workspaces and templates. An object whose kind, or form of a known kind, this
 build cannot read keeps its content as the exact JSON text (`Content::Unknown`): it can be moved, grouped,

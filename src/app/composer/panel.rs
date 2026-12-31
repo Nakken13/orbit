@@ -16,7 +16,7 @@ use crate::app::status::count;
 use crate::app::widgets::{panel, text};
 use crate::app::{App, CliState};
 use crate::icons::{self, Icon};
-use crate::launch::State;
+use crate::launch::{State, shown_command};
 use crate::model::{Kind, Session};
 use crate::theme::{self, bar, icon, size, space};
 
@@ -134,12 +134,6 @@ impl Row {
 
     /// With its command in full: it is about to run.
     fn offered(s: &Session) -> Self {
-        let command = match &s.kind {
-            Kind::Custom { program, args } => {
-                Some(std::iter::once(program).chain(args).cloned().collect::<Vec<_>>().join(" "))
-            }
-            _ => s.startup.clone(),
-        };
         let word = if let Kind::Custom { .. } = s.kind { "Program" } else { s.kind.label() };
         Self {
             id: s.id.clone(),
@@ -147,7 +141,7 @@ impl Row {
             icon: Icon::Stopped,
             color: theme::SECONDARY,
             word: word.into(),
-            detail: command.filter(|c| !c.trim().is_empty()).map(|c| (c, usize::MAX)),
+            detail: shown_command(s).map(|c| (c, usize::MAX)),
             button: None,
         }
     }

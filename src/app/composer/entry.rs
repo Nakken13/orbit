@@ -316,15 +316,41 @@ pub struct Known<'a> {
 }
 
 /// Claude Code accepts these options without a word, and the terminal may be out of view.
-fn unasked(e: &Entry) -> Option<Problem> {
-    let args = if e.kind == Type::Claude { split_args(&e.args) } else { return None };
+fn skips_questions(args: &[String]) -> bool {
     let mode = "bypassPermissions";
     let skips = args
         .iter()
         .any(|a| a == "--dangerously-skip-permissions" || a.strip_prefix("--permission-mode=") == Some(mode));
     let chosen = args.windows(2).any(|w| w[0] == "--permission-mode" && w[1] == mode);
-    let words = "Claude will not ask before it changes files or runs commands".to_owned();
-    (skips || chosen).then_some(Problem { spot: Spot::Args, blocks: false, words, worktree: false })
+    skips || chosen
+}
+
+const UNASKED: &str = "Claude will not ask before it changes files or runs commands";
+
+fn unasked(e: &Entry) -> Option<Problem> {
+    let skips = e.kind == Type::Claude && skips_questions(&split_args(&e.args));
+    skips.then(|| Problem { spot: Spot::Args, blocks: false, words: UNASKED.into(), worktree: false })
+}
+
+/// What deserves a second look in a command that somebody else wrote.
+pub fn risks(kind: &Kind, args: &[String]) -> Vec<&'static str> {
+    if let Kind::Custom { program, .. } = kind {
+        let network = program.starts_with(r"\\") || program.starts_with("//");
+        return if network { vec!["This program is on a network"] } else { vec![] };
+    }
+    if !kind.is_claude() {
+        return vec![];
+    }
+    let has = |names: &[&str]| args.iter().any(|a| names.contains(&a.split('=').next().unwrap_or_default()));
+    let programs = ["--mcp-config", "--plugin-dir", "--plugin-url", "--agents", "--setting-sources"];
+    [
+        (skips_questions(args), UNASKED),
+        (has(&["--allowedTools", "--allowed-tools"]), "Claude will use some tools without asking"),
+        (has(&programs), "Its options can load other programs and instructions"),
+    ]
+    .into_iter()
+    .filter_map(|(on, words)| on.then_some(words))
+    .collect()
 }
 
 /// For each entry, what keeps it from starting first.
@@ -421,6 +447,23 @@ mod tests {
             l.current_mut().name = (*n).into();
         }
         l
+    }
+
+    #[test]
+    fn options_that_load_programs_or_skip_questions_deserve_a_second_look() {
+        let claude = |args: &str| risks(&Kind::Claude, &split_args(args)).len();
+        assert_eq!(claude("--add-dir docs --verbose"), 0);
+        for one in [
+            "--dangerously-skip-permissions",
+            "--permission-mode bypassPermissions",
+            "--allowedTools Bash",
+            "--mcp-config=a.json",
+            "--plugin-dir x",
+        ] {
+            assert_eq!(claude(one), 1, "{one}");
+        }
+        let program = |p: &str| risks(&Kind::Custom { program: p.into(), args: vec![] }, &[]).len();
+        assert_eq!((program("npm"), program(r"\\server\x.exe"), program("//server/x.exe")), (0, 1, 1));
     }
 
     fn order(l: &List) -> Vec<&str> {

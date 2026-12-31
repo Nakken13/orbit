@@ -450,9 +450,13 @@ impl Ui {
 
     fn ask_to_delete_template(&mut self, name: &str) {
         self.click_text("Personal");
-        self.frame(vec![Event::PointerMoved(self.texts("Delete template")[0])]);
+        self.click_text("Templates");
+        // The name is in the list at the left and above what the template holds.
+        let row = self.texts(name).into_iter().min_by(|a, b| a.x.total_cmp(&b.x)).unwrap();
+        self.click(row);
         self.settle();
-        self.click_text(name);
+        self.key(Key::Delete, Modifiers::NONE);
+        self.settle();
     }
 
     fn templates(&self) -> Vec<&str> {
@@ -490,6 +494,10 @@ fn every_question_names_its_object_and_enter_loses_nothing() {
         assert_eq!((ui.texts(title).len(), ui.texts(consequence).len()), (1, 1), "{title}");
         assert!(ui.rings().len() == 1 && ui.rings()[0].contains(ui.texts("Cancel")[0]), "{title}");
         ui.key(Key::Enter, Modifiers::NONE);
+        if title.contains("template") {
+            assert!(ui.app.dialog_open(), "back to the list");
+            ui.key(Key::Escape, Modifiers::NONE);
+        }
         assert!(!ui.app.dialog_open(), "{title}");
         assert_eq!((ui.app.doc.workspaces.len(), ui.templates().len()), (2, 2), "{title}");
         assert!(ids.iter().all(|id| ui.app.terminal(id).unwrap().pty().is_running()), "{title}");
@@ -525,8 +533,8 @@ fn a_template_goes_only_after_the_answer() {
     assert_eq!(ui.templates(), ["Morning", "Evening"]);
     ui.tab_to("Delete");
     ui.key(Key::Enter, Modifiers::NONE);
-    assert!(!ui.app.dialog_open());
     assert_eq!(ui.templates(), ["Evening"]);
+    assert!(ui.app.dialog_open(), "back to the list");
 }
 
 /// Draws it alone in a window. Returns whether its button was pressed, its texts and how long the

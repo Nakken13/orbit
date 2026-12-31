@@ -92,6 +92,7 @@ Keyboard:
 - When something could be lost, on closing, ending, deleting or pasting several lines, the safe answer has the ring from the start.
 - One exception: the question to restore workspaces has no default answer and Escape does not close it, because it appears by itself, maybe while the user types. "New terminal" after a new worktree also appears by itself: Enter does nothing there until the user has typed, clicked or pressed Tab.
 - Another exception: "Prepare several terminals" starts programs only with Ctrl+Enter or a click on Launch. Enter after the name of one entry would start all of them.
+- "Templates" opens with the keyboard in the base folder, so Enter opens the workspace, which starts nothing. Up and Down change the template from there too. "Check this template", for a file, has Cancel as its safe answer, its arrows scroll, and Add waits until the last command was on screen.
 - While a control has the ring, the single keys of the canvas do not act. A terminal that gets the keyboard takes the ring away, and gets nothing while a control has it. Tab does nothing while the active terminal cannot take it yet, or has just ended.
 
 Lists show whole rows or none. Each thing put in a list is a row; a control and the text that explains it go in one `Ui::scope`. A line at the bottom means that more follows. The scroll bar is in the margin, so rows are as wide as what is above them.

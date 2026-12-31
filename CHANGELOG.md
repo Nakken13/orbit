@@ -6,6 +6,8 @@ What changes for the user, newest first. Nothing has been released yet: Orbit is
 
 ### Added
 
+- Templates in the workspace menu: a list with the places, folders and commands of each template, which opens in the folder you choose. Rename, duplicate, update from the workspace, delete. Save as template, also from Prepare several terminals, asks whether to keep notes and objects, folders, models, and instructions. An example with five roles is built in.
+- Export a template to a file and import one. An import shows every command first, marks those that deserve a second look, and starts nothing. Conversations and environment values are never in the file.
 - Prepare several terminals, with Ctrl+Shift+S: a list with type, name, role, folder or worktree, model, effort, arguments and place of each one, its exact command, and what would stop it. A value can be copied to the others. Instructions and prompts stay beside the session in the inspector; nothing is sent.
 - Notes on the canvas. Double-click an empty place to add a note, a plain text, a terminal or Claude Code there, and double-click a note to write in it. N adds a note too, and a text pasted on the canvas becomes one.
 - Notes have six colors and three text sizes, for all selected ones at once. Zoomed out, a note shows its first line, then a block of its color with a title.

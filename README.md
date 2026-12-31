@@ -73,6 +73,11 @@ without `orbit-hook.exe`, Claude sessions run but report no state.
 - **Preparing several**: `Ctrl+Shift+S` lists terminals to launch together, each with its folder, model,
   arguments, place and exact command. Orbit sends nothing: instructions and prompts stay beside the session,
   in the inspector, and in clear in the saved workspace.
+- **Templates**: Templates in the workspace menu lists them with what they hold and the commands they run. A
+  template opens as a new workspace in the folder you choose, and nothing starts until you press Start all.
+  Save as template lets you leave out notes, folders, models or instructions. A template can be exported to a
+  file, without conversations, environment values or the path of its folder. A file from somebody else is
+  shown with every command before it is added; Orbit cannot tell whether a command is safe.
 - **Starting several**: a group, a template or a whole workspace starts two terminals at a time. A line
   under the workspace name counts them, names what failed and cancels what still waits.
 
