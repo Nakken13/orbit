@@ -48,7 +48,8 @@ without `orbit-hook.exe`, Claude sessions run but report no state.
 - **Inspector**: `Ctrl+Shift+O`, the header or the menu of a terminal shows its state and who reported it, last
   events, folder, branch, conversation, model and processes. Click a value to copy it.
 - **Corner panel**: minimap, zoom, and CPU, memory and GPU use of the computer, at the bottom right. Hide the
-  minimap or the load in Settings.
+  minimap or the load in Settings. In a small window, or over the terminal in use, it becomes one row, and Map opens
+  the minimap above it.
 - **Closing** a running terminal asks first and says what is lost, then lets the program exit before ending
   it. Reopen brings the terminal back until you quit Orbit, with a new process.
 - **Restarting**, from the menu of a terminal, waits for the old process to end. Claude resumes its

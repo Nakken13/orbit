@@ -124,9 +124,10 @@ Two corners. A bar shows only what exists; planned features get no control.
 - With `show_minimap` or `show_load` off, the panel loses that part and keeps the zoom row.
 - The workspace name takes up to 140 px, 120 in a compact window and 64 under 960 wide, then an ellipsis. Under 760 only the logo is left.
 - A click on a count is a filter: cards, notes, collapsed groups without a match and minimap blocks are dimmed, all but the last by the canvas color at 60%. The camera and the keyboard stay where they are. A second click or Escape ends it, and so does the end of its last session. Escape closes what is above first, and a program gets only the next one. A right-click on a count visits its sessions in turn.
-- Fit and Focus use the free rectangle: 12 left, 56 top, 56 bottom, 220 right, or 12 right in a compact window.
-- Compact window, under 1100 wide or 700 high: counts lose their words; the panel becomes one bar with Map, zoom and CPU; the toolbar has icons only, moves Duplicate to More, and with several terminals keeps the number and Close with the number. More does not exist yet for several terminals. Map opens the minimap above the bar.
-- The panel also becomes that bar when it would touch the active terminal.
+- Fit, Focus and bringing into view use the free rectangle: 12 left, 56 top, 56 bottom, 220 right, or 12 right in a compact window. The line of starts takes 48 more at the top while it shows, and the minimap opened in a compact window its own width at the right.
+- Compact window, under 1100 wide or 700 high: counts lose their words; the panel becomes one bar with Map, zoom and CPU; with a selection the toolbar has icons only, moves Duplicate to More, and with several terminals keeps the number and Close with the number. More does not exist yet for several terminals, so Duplicate stays there. Map, or the shortcut of the minimap, opens the minimap above the bar until a press outside the panel.
+- The panel also becomes that bar when it would touch the active terminal. It keeps its form while the pointer is on it, so that no button moves away.
+- A bar over the line where the user types is drawn at 25% and becomes solid again under the pointer. The attention bar never fades.
 - Sessions out of view: a 22x22 mark on the window edge, with a hit area of 28, for Error, Permission and Waiting only. Merging of near marks, the count and the name on hover stay as today. Marks keep clear of the top and bottom bars.
 
 ## Notes

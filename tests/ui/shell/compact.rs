@@ -228,6 +228,9 @@ fn a_bar_over_the_line_typed_in_lets_it_through() {
     ui.frame(vec![Event::PointerMoved(pos2(300.0, 300.0))]);
     ui.look((r.x + 100.0, r.bottom() - 30.0), (800.0, 970.0));
     assert!(solid(&ui, "toolbar"), "only the line that is typed in counts");
+    ui.look((r.x + 100.0, line), (300.0, 31.0));
+    assert!(!solid(&ui, "identity"));
+    assert!(solid(&ui, "attention"), "what needs the user is always seen");
 }
 
 #[test]
@@ -283,7 +286,7 @@ fn a_terminal_brought_into_view_is_clear_of_the_corner() {
     ui.look((r.right(), r.bottom()), (1580.0, 940.0));
     ui.app.trigger(Action::GoRight);
     ui.settle();
-    assert_eq!(ui.app.selected(), [other.clone()]);
+    assert_eq!(ui.app.selected(), std::slice::from_ref(&other));
     ui.assert_clear_of_bars(r, "after a step to it");
 }
 

@@ -120,8 +120,8 @@ impl App {
         let middle = window.center().x.min(right - half).max(left + half);
         let at = vec2(middle - window.center().x, bar::EDGE);
 
-        let opacity = self.opacity(ctx, "attention");
-        strip(ctx, "attention", Align2::CENTER_TOP, at, opacity, |ui| {
+        // Never faded: what needs the user is always seen.
+        strip(ctx, "attention", Align2::CENTER_TOP, at, 1.0, |ui| {
             for c in &alerts {
                 self.count_button(ui, c, words, queue);
             }
