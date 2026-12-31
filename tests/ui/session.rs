@@ -1050,7 +1050,12 @@ mod actions {
         let dir = ui.dir.join("project");
         std::fs::create_dir_all(dir.join(".claude")).unwrap();
         std::fs::write(dir.join(".claude/settings.json"), r#"{"disableAllHooks": true}"#).unwrap();
-        let id = ui.app.add_session(Session::new("agent", Kind::Claude, Some(dir), PLACE), Start::Fresh);
+        // The fixture sends its events whatever the settings say, unless it plays a silent script.
+        let script = ui.dir.join("silent.jsonl");
+        std::fs::write(&script, r#"{"wait": 1}"#).unwrap();
+        let mut s = Session::new("agent", Kind::Claude, Some(dir), PLACE);
+        s.env.insert("ORBIT_FIXTURE_SCRIPT".into(), script.display().to_string());
+        let id = ui.app.add_session(s, Start::Fresh);
         ui.until("the state", |a| a.status(a.doc.current().session(&id).unwrap()).kind == Status::Unknown);
         ui.app.select(vec![id.clone()]);
         ui.show(Action::CloseTerminal);
