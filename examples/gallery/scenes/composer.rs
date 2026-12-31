@@ -75,6 +75,17 @@ pub const SCENES: &[Scene] = &[
         ..SCENE
     },
     Scene {
+        name: "new-existing",
+        build: folders,
+        show: |_| {
+            let mut steps = fit_then(Action::NewTerminal);
+            steps.push(Step::Click(Spot::Text("Choose existing")));
+            steps
+        },
+        shows: "Prepare several",
+        ..SCENE
+    },
+    Scene {
         name: "compose-environment",
         build: folders,
         show: |_| {
