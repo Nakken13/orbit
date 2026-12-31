@@ -9,6 +9,7 @@ mod feedback;
 mod keyboard;
 mod look;
 mod notes;
+mod restore;
 mod session;
 mod shell;
 

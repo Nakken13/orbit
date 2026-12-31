@@ -68,6 +68,7 @@ impl App {
         self.offscreen_marks(ctx, &queue);
         self.identity(ctx);
         self.launch_bar(ctx);
+        self.reopen_bar(ctx);
         self.attention_bar(ctx, &queue);
         self.top_right(ctx);
         self.navigation(ctx);

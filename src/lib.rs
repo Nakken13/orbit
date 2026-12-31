@@ -15,6 +15,7 @@ pub mod persist;
 pub mod platform;
 pub mod prompts;
 pub mod pty;
+pub mod recovery;
 pub mod settings;
 pub mod terminal;
 pub mod theme;

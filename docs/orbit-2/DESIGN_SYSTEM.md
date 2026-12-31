@@ -113,7 +113,7 @@ Two corners. A bar shows only what exists; planned features get no control.
 | Place | Content |
 |---|---|
 | Top left | Workspace menu, then Back and Forward |
-| Under the workspace name | While several terminals start: how many, Cancel, and a list on click. Gone by itself unless one failed. Also the offer to start a template |
+| Under the workspace name | While several terminals start: how many, Cancel, and a list on click. Gone by itself unless one failed. Also the offer to start a template, and after opening Orbit the terminals that are not running: how many, Reopen with the number of the last choice or Choose, and a list by project. A launch comes before it |
 | Top center | Error, Permission, Waiting, Limited, Response, then Working, total, queue. Zero counts are hidden. The bar leaves the middle when the corners need the place, and loses the word of the total, then all words, when they do not fit |
 | Top right | Search, Settings. The history of events goes between them (`e12-timeline-panel`) |
 | Bottom center | New terminal; with a selection it is shortened to New and the selection toolbar follows it, so that a new terminal stays one click away. The bar moves left when the panel needs the place |

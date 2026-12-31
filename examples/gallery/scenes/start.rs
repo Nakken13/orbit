@@ -3,9 +3,14 @@
 use std::os::windows::fs::OpenOptionsExt;
 use std::time::{Duration, SystemTime};
 
+use orbit::geometry::Rect;
+use orbit::model::{Document, Kind, Session};
+use orbit::persist;
 use orbit::platform::uuid_v4;
+use orbit::recovery::{LastState, Memory, now};
 
-use super::{SCENE, Scene, stopped};
+use super::{SCENE, Scene, on_screen, stopped};
+use crate::stage::{Spot, Step};
 
 const LAYOUT: &str = include_str!("../../../tests/persistence/workspaces.v1.json");
 
@@ -21,6 +26,22 @@ pub const SCENES: &[Scene] = &[
             }
         },
         shows: "Not running",
+        ..SCENE
+    },
+    Scene { name: "reopen", files: |dir| yesterday(dir, true), shows: "Reopen 5", ..SCENE },
+    Scene { name: "reopen-first", files: |dir| yesterday(dir, false), shows: "Choose", ..SCENE },
+    Scene {
+        name: "reopen-list",
+        files: |dir| yesterday(dir, true),
+        show: |_| on_screen(Step::Click(Spot::Window(60.0, 76.0))),
+        shows: "All terminals",
+        ..SCENE
+    },
+    Scene {
+        name: "reopen-list-first",
+        files: |dir| yesterday(dir, false),
+        show: |_| on_screen(Step::Click(Spot::Text("Choose"))),
+        shows: "All terminals",
         ..SCENE
     },
     Scene {
@@ -60,3 +81,45 @@ pub const SCENES: &[Scene] = &[
         ..SCENE
     },
 ];
+
+/// Twelve sessions in three projects, left as they were on other days. With what Orbit remembers of them, or
+/// without, as after an update.
+fn yesterday(dir: &std::path::Path, remembered: bool) -> Option<std::fs::File> {
+    use LastState as S;
+    const ALL: [(&str, &str, Kind, S, u64); 12] = [
+        ("Checkout flow", "storefront", Kind::Claude, S::Finished, 1),
+        ("Search index", "storefront", Kind::Claude, S::Working, 1),
+        ("Dev server", "storefront", Kind::PowerShell, S::Running, 1),
+        ("Type cleanup of the listing pages and their tests", "storefront", Kind::Claude, S::Idle, 4),
+        ("Session expiry", "auth-service", Kind::Claude, S::Question, 2),
+        ("Token refresh", "auth-service", Kind::Claude, S::Error, 2),
+        ("Shell", "auth-service", Kind::Cmd, S::Exited, 3),
+        ("Audit", "auth-service", Kind::Claude, S::Ready, 6),
+        ("Billing webhooks", "billing", Kind::Claude, S::Limited, 5),
+        ("Migration", "billing", Kind::Claude, S::Permission, 5),
+        ("Invoices", "billing", Kind::Claude, S::Unknown, 8),
+        ("Logs", "billing", Kind::PowerShell, S::Running, 12),
+    ];
+    let (mut doc, mut memory) = (Document::default(), Memory::default());
+    let mut picked = std::collections::HashSet::new();
+    for (i, (name, project, kind, state, days)) in ALL.into_iter().enumerate() {
+        let folder = dir.join(project);
+        std::fs::create_dir_all(&folder).unwrap();
+        let (x, y) = ((i % 4) as f64 * 840.0, (i / 4) as f64 * 582.0);
+        let mut s = Session::new(name, kind, Some(folder), Rect::new(x, y, 816.0, 558.0));
+        s.conversation = (s.kind == Kind::Claude && state != S::Ready).then(uuid_v4);
+        // Half a day away from a change of the number on screen.
+        memory.saw(&s.id, state, now() - days * 86_400_000 - 43_200_000);
+        if [0, 1, 2, 3, 5].contains(&i) {
+            picked.insert(s.id.clone());
+        }
+        doc.current_mut().sessions.push(s);
+    }
+    doc.current_mut().name = "Storefront".into();
+    memory.choose(picked.iter().map(String::as_str), &picked);
+    std::fs::write(dir.join("workspaces.json"), persist::encode(&doc).unwrap()).unwrap();
+    if remembered {
+        std::fs::write(dir.join("reopen.json"), persist::encode(&memory).unwrap()).unwrap();
+    }
+    None
+}

@@ -347,6 +347,7 @@ impl App {
         self.find.take().is_some()
             || std::mem::take(&mut self.queue_open)
             || std::mem::take(&mut self.launch.open)
+            || std::mem::take(&mut self.reopen.open)
             || self.filter.take().is_some()
     }
 

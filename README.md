@@ -53,8 +53,10 @@ without `orbit-hook.exe`, Claude sessions run but report no state.
   it. Reopen brings the terminal back until you quit Orbit, with a new process.
 - **Restarting**, from the menu of a terminal, waits for the old process to end. Claude resumes its
   conversation, everything else runs its command again.
-- **Reopening** Orbit restores the layout. Nothing starts until you click Start or Resume, unless
-  you enable starting every terminal in Settings.
+- **Reopening** Orbit restores the layout. Nothing starts by itself, unless you enable starting every terminal
+  in Settings. A bar under the workspace name offers the terminals that are not running, by project, with their
+  last state and last use. Your choice is offered again the next time. The programs are always new ones: a Claude
+  session resumes its conversation when Orbit knows it, a shell opens with an empty history.
 - **Starting several**: a group, a template or a whole workspace starts two terminals at a time. A line
   under the workspace name counts them, names what failed and cancels what still waits.
 
@@ -100,8 +102,9 @@ Versions older than 2.1.200 run as plain terminals, without states.
 
 ## Data
 
-`%APPDATA%\Orbit` (or `ORBIT_DATA_DIR`) holds workspaces and settings. Terminal content, typed input
-and environment overrides are not saved. The commands and arguments you configure for a terminal are.
+`%APPDATA%\Orbit` (or `ORBIT_DATA_DIR`) holds workspaces, settings, and the last state and last use of each
+terminal. Terminal content, typed input and environment overrides are not saved. The commands and arguments
+you configure for a terminal are.
 
 ## Tests
 

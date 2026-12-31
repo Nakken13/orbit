@@ -22,6 +22,7 @@ What changes for the user, newest first. Nothing has been released yet: Orbit is
 - Duplicate with changes opens New terminal with the configuration of a terminal filled in.
 - The menu of the canvas closes all terminals whose program has ended, after showing which, and reopens closed terminals until you quit Orbit, with a new process.
 - Settings can restore the default of one shortcut, and a conflict stays shown beside its action.
+- After opening Orbit, a bar offers the terminals that are not running. Its list shows them by project, with their last state, their last use and what reopening gives. The choice is remembered and offered in one click the next time.
 - A damaged file with a good backup opens a question that offers to restore it. The last three saves are kept.
 
 ### Changed
