@@ -1,8 +1,9 @@
 //! Plain text.
 
-use eframe::egui::{Frame, Id, Margin, Painter, Rect, ScrollArea, TextEdit, Ui, UiBuilder};
+use eframe::egui::{Id, Painter, Rect, Ui};
 
 use super::{Editor, Face};
+use crate::app::controls::text_area;
 use crate::objects::{Content, Text};
 use crate::theme::{self, size, space};
 
@@ -33,16 +34,8 @@ struct Draft {
 
 impl Editor for Draft {
     fn show(&mut self, ui: &mut Ui, id: Id, r: Rect, zoom: f32) -> Result<Option<Content>, &'static str> {
-        let mut inside = ui.new_child(UiBuilder::new().max_rect(r));
-        inside.shrink_clip_rect(r);
-        let field = TextEdit::multiline(&mut self.text)
-            .id(id)
-            .font(theme::ui_font(size::zoomed(size::BODY, zoom)))
-            .frame(Frame::NONE.inner_margin(Margin::same((space::S * zoom).round() as i8)))
-            .desired_width(r.width())
-            .min_size(r.size());
-        let edited = ScrollArea::vertical().id_salt(id).show(&mut inside, |ui| ui.add(field).changed());
-        if !edited.inner {
+        let font = theme::ui_font(size::zoomed(size::BODY, zoom));
+        if !text_area(ui, id, r, &mut self.text, font, space::S * zoom) {
             return Ok(None);
         }
         let Some(text) = Text::new(&self.text) else {
