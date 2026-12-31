@@ -43,6 +43,19 @@ pub const SCENES: &[Scene] = &[
     Scene { name: "toolbar", build: four, show: |_| on_screen(select(0)), shows: "Terminal", ..SCENE },
     Scene { name: "toolbar-one", build: four, show: |_| on_screen(select(1)), shows: "Focus", ..SCENE },
     Scene {
+        name: "toolbar-more",
+        build: four,
+        show: |_| {
+            let mut steps = on_screen(select(0));
+            steps.push(Step::Click(Spot::RightOf("Note", 40.0)));
+            steps
+        },
+        undo: || vec![Step::Press(Key::Escape)],
+        shows: "Text",
+        focused: true,
+        ..SCENE
+    },
+    Scene {
         name: "toolbar-pan",
         build: four,
         show: |_| {

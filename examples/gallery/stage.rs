@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use eframe::egui::{Key, Modifiers, Pos2, pos2};
+use eframe::egui::{Key, Modifiers, Pos2, pos2, vec2};
 use orbit::app::App;
 use orbit::geometry::{Rect, point};
 use orbit::model::Session;
@@ -64,6 +64,8 @@ pub enum Spot {
     Window(f32, f32),
     /// The topmost text that reads exactly like this.
     Text(&'static str),
+    /// This many points to the right of the middle of such a text, for a control without words.
+    RightOf(&'static str, f32),
 }
 
 impl Stage {
@@ -119,6 +121,7 @@ impl Stage {
                 let found = labels.iter().rev().find(|l| l.text == text && l.rect.is_positive());
                 return found.map(|l| l.rect.center());
             }
+            Spot::RightOf(text, dx) => return self.find(Spot::Text(text), labels).map(|p| p + vec2(dx, 0.0)),
         };
         let p = self.app.doc.current().camera.to_screen(point(x, y));
         Some(pos2(p.x as f32, p.y as f32))
