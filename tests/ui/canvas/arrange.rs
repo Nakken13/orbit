@@ -14,7 +14,7 @@ use crate::{CTRL_SHIFT, Shape, Ui};
 /// Terminals of 100 x 30 cells.
 const CARD: (f64, f64) = (816.0, 558.0);
 
-fn small(ui: &mut Ui, name: &str, x: f64, y: f64) -> String {
+pub fn small(ui: &mut Ui, name: &str, x: f64, y: f64) -> String {
     ui.place(name, Kind::PowerShell, None, Rect::new(x, y, 300.0, 200.0))
 }
 
@@ -22,7 +22,7 @@ fn rects(ui: &Ui, ids: &[String]) -> Vec<Rect> {
     ids.iter().map(|id| ui.rect(id)).collect()
 }
 
-fn group(ui: &mut Ui, name: &str, ids: &[String]) -> String {
+pub fn group(ui: &mut Ui, name: &str, ids: &[String]) -> String {
     let g = Group::new(name, bounds(rects(ui, ids)).unwrap());
     let id = g.id.clone();
     let w = ui.app.doc.current_mut();

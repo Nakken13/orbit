@@ -74,6 +74,29 @@ pub fn bounds(rects: impl IntoIterator<Item = Rect>) -> Option<Rect> {
         Rect::new(x, y, a.right().max(b.right()) - x, a.bottom().max(b.bottom()) - y)
     })
 }
+/// `rect` with one side or corner moved, in a size that fits. The opposite side stays.
+pub fn stretch(rect: Rect, edge: (i8, i8), by: (f64, f64), fit: impl Fn(f64, f64) -> (f64, f64)) -> Rect {
+    if by == (0.0, 0.0) {
+        // Also when it comes back: a size that does not fit whole cells stays as it was.
+        return rect;
+    }
+    let (w, h) = fit(rect.w + by.0 * f64::from(edge.0), rect.h + by.1 * f64::from(edge.1));
+    let mut r = rect;
+    if edge.0 != 0 {
+        r.w = w;
+    }
+    if edge.1 != 0 {
+        r.h = h;
+    }
+    if edge.0 < 0 {
+        r.x = rect.right() - w;
+    }
+    if edge.1 < 0 {
+        r.y = rect.bottom() - h;
+    }
+    r
+}
+
 pub const MIN_ZOOM: f64 = 0.05;
 pub const MAX_ZOOM: f64 = 3.0;
 /// Maps world to screen: `screen = (world - origin) * zoom`, relative to the canvas corner.

@@ -2,33 +2,27 @@
 
 use eframe::egui::{self, Event, Key, Modifiers, PointerButton, Pos2, pos2, vec2};
 use orbit::app::status::Kind as Status;
-use orbit::geometry::{Camera, Rect, bounds, point};
+use orbit::geometry::{Camera, Rect, point};
 use orbit::model::{Group, Kind, Workspace};
 use orbit::settings::Action;
 use orbit::theme;
 
+use super::arrange::{group, small};
 use super::objects::{act, double_click, note};
 use crate::{Shape, Ui};
 
 /// Clear of the bars and of what these tests place.
 const FREE: Pos2 = pos2(1100.0, 760.0);
 
-fn small(ui: &mut Ui, name: &str, x: f64, y: f64) -> String {
-    ui.place(name, Kind::PowerShell, None, Rect::new(x, y, 300.0, 200.0))
-}
-
 /// A group around some, or an empty one at `rect`.
 fn review(ui: &mut Ui, rect: Rect, members: &[&String]) -> String {
-    let w = ui.app.doc.current_mut();
-    let g = match bounds(members.iter().filter_map(|id| w.item(id)).map(|i| i.rect())) {
-        Some(b) => Group::new("Review", b),
-        None => Group::empty("Review", rect),
+    let id = if members.is_empty() {
+        let g = Group::empty("Review", rect);
+        ui.app.doc.current_mut().groups.push(g.clone());
+        g.id
+    } else {
+        group(ui, "Review", &members.iter().map(|id| (*id).clone()).collect::<Vec<_>>())
     };
-    let id = g.id.clone();
-    w.groups.push(g);
-    for (_, _, group) in w.frames_mut().filter(|(i, ..)| members.iter().any(|m| m == i)) {
-        *group = Some(id.clone());
-    }
     ui.frame(vec![]);
     id
 }
@@ -44,16 +38,6 @@ fn group_of(ui: &Ui, id: &str) -> Option<String> {
 fn on_screen(ui: &Ui, x: f64, y: f64) -> Pos2 {
     let p = ui.app.doc.current().camera.to_screen(point(x, y));
     pos2(p.x as f32, p.y as f32)
-}
-
-/// Presses at `from` and goes to `to` without letting go.
-fn hold(ui: &mut Ui, from: Pos2, to: Pos2) {
-    std::thread::sleep(std::time::Duration::from_millis(420));
-    ui.frame(vec![Event::PointerMoved(from)]);
-    ui.button(from, PointerButton::Primary, true);
-    for i in 1..=4 {
-        ui.frame(vec![Event::PointerMoved(from + (to - from) * (i as f32 / 4.0))]);
-    }
 }
 
 /// Outlines in the color and width of a selected frame.
@@ -159,7 +143,7 @@ fn a_drop_inside_joins_the_group_and_says_so_before() {
     let (from, before) = (ui.header(&a), frame(&ui, &g));
     // Its middle is inside, its right side is not yet.
     let to = from + vec2(1000.0, 100.0);
-    hold(&mut ui, from, to);
+    ui.pull(from, to, PointerButton::Primary);
     assert_eq!(ui.texts("Joins Review").len(), 1);
     let grown = Rect::new(700.0, 200.0, 720.0, 500.0);
     assert!(outlined(&ui, grown), "the frame as it will be");
@@ -181,7 +165,7 @@ fn a_member_dragged_out_leaves_the_group_and_says_so_before() {
     let n = note(&mut ui, "Plan", 420.0, 200.0);
     let g = review(&mut ui, Rect::default(), &[&a, &n]);
     let (from, before) = (ui.header(&a), frame(&ui, &g));
-    hold(&mut ui, from, from + vec2(20.0, 10.0));
+    ui.pull(from, from + vec2(20.0, 10.0), PointerButton::Primary);
     assert!(ui.texts("Leaves").is_empty() && ui.texts("Joins").is_empty(), "it stays in its group");
     let to = from + vec2(800.0, 300.0);
     ui.frame(vec![Event::PointerMoved(to)]);
@@ -203,7 +187,7 @@ fn several_that_change_together_are_counted() {
     ui.frame(vec![]);
     let from = ui.header(&ids[0]);
     let to = from + vec2(800.0, 20.0);
-    hold(&mut ui, from, to);
+    ui.pull(from, to, PointerButton::Primary);
     assert_eq!(ui.texts("2 join Review").len(), 1);
     ui.button(to, PointerButton::Primary, false);
     assert!(ids.iter().all(|id| group_of(&ui, id).as_ref() == Some(&g)));

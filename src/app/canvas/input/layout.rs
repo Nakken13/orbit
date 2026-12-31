@@ -8,7 +8,7 @@ use eframe::egui::{CursorIcon, Modifiers, Pos2, Ui};
 use super::{DEAD, Gesture};
 use crate::app::objects::face;
 use crate::app::{App, HEADER, MIN_SIZE, PAD};
-use crate::geometry::{self as geo, Guide, snap};
+use crate::geometry::{self as geo, Guide, snap, stretch};
 use crate::model;
 
 pub(in crate::app::canvas) struct Move {
@@ -51,7 +51,7 @@ impl Move {
     ) -> Option<(geo::Rect, model::Landing)> {
         let Held::Item(id) = &self.held else { return None };
         let held = w.item(id).filter(|_| self.moved)?.rect();
-        Some((held, w.landing(self.frames.keys().map(String::as_str))))
+        Some((held, w.landing(|id| self.frames.contains_key(id))))
     }
 }
 
@@ -186,32 +186,4 @@ impl App {
             }
         }
     }
-}
-
-/// `rect` with one side or corner moved, in a size that fits. The opposite side stays.
-fn stretch(
-    rect: geo::Rect,
-    edge: (i8, i8),
-    by: (f64, f64),
-    fit: impl Fn(f64, f64) -> (f64, f64),
-) -> geo::Rect {
-    if by == (0.0, 0.0) {
-        // Also when it comes back: a size that does not fit whole cells stays as it was.
-        return rect;
-    }
-    let (w, h) = fit(rect.w + by.0 * f64::from(edge.0), rect.h + by.1 * f64::from(edge.1));
-    let mut r = rect;
-    if edge.0 != 0 {
-        r.w = w;
-    }
-    if edge.1 != 0 {
-        r.h = h;
-    }
-    if edge.0 < 0 {
-        r.x = rect.right() - w;
-    }
-    if edge.1 < 0 {
-        r.y = rect.bottom() - h;
-    }
-    r
 }

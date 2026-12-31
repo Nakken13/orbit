@@ -4,8 +4,8 @@ use eframe::egui::{self, Align2, Context, FocusDirection, Id, Key, Rangef, vec2}
 
 use super::Outcome;
 use crate::app::App;
-use crate::app::canvas::frames::contents;
 use crate::app::controls::{Field, autofocus, refocus, row, scroll, was_enter};
+use crate::app::status::contents;
 use crate::app::widgets::{elided, hint, panel, text};
 use crate::icons::{self, Icon};
 use crate::settings::Action;

@@ -8,6 +8,7 @@ use crate::claude::activity::ActivityKind;
 use crate::claude::server::AgentView;
 use crate::claude::state::{AgentState, Confidence};
 use crate::icons::Icon;
+use crate::model::{Group, Workspace};
 use crate::theme;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -263,6 +264,17 @@ fn doing(call: ActivityKind) -> &'static str {
         ActivityKind::Searching => "Searching",
         ActivityKind::Delegating => "Using subagents",
         ActivityKind::Other => "Using a tool",
+    }
+}
+
+/// What a group holds, in words.
+pub(in crate::app) fn contents(w: &Workspace, g: &Group) -> String {
+    let objects = w.objects.iter().filter(|o| o.group.as_ref() == Some(&g.id)).count();
+    match (w.members(&g.id).count(), objects) {
+        (0, 0) => "Empty".into(),
+        (n, 0) => count(n, "terminal"),
+        (0, n) => count(n, "object"),
+        (n, m) => format!("{}, {}", count(n, "terminal"), count(m, "object")),
     }
 }
 

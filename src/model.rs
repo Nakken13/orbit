@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::geometry::{Camera, Point, Rect, bounds, free_slot};
+use crate::geometry::{Camera, Point, Rect, bounds, free_slot, stretch};
 use crate::objects::Object;
 use crate::persist::{Saved, Step};
 use crate::platform::{is_uuid, uuid_v4};
@@ -136,15 +136,11 @@ pub struct Group {
     pub collapsed: bool,
     /// The user chose its size: it grows with its members, but no longer shrinks to them. It also stays
     /// when it is empty.
-    #[serde(default, skip_serializing_if = "is_false")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub sized: bool,
     /// Without a background.
-    #[serde(default, skip_serializing_if = "is_false")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub clear: bool,
-}
-
-fn is_false(b: &bool) -> bool {
-    !b
 }
 
 /// Space reserved above members for the group title.
@@ -270,17 +266,6 @@ pub fn numbered(base: &str, taken: impl Fn(&str) -> bool) -> String {
 fn joined(a: Rect, b: Rect) -> Rect {
     let holds = b.x >= a.x && b.y >= a.y && b.right() <= a.right() && b.bottom() <= a.bottom();
     if holds { a } else { bounds([a, b]).unwrap_or(a) }
-}
-
-/// Start and end of a frame along one axis after its `edge` moved. It stops at the content and at the least
-/// length, and the other end stays.
-fn side((lo, hi): (f64, f64), edge: i8, by: f64, least: f64, content: Option<(f64, f64)>) -> (f64, f64) {
-    let least = least.min(hi - lo);
-    match edge {
-        0 => (lo, hi),
-        1.. => (lo, (hi + by).max(lo + least).max(content.map_or(f64::MIN, |c| c.1))),
-        _ => ((lo + by).min(hi - least).min(content.map_or(f64::MAX, |c| c.0)), hi),
-    }
 }
 
 impl Workspace {
@@ -493,24 +478,26 @@ impl Workspace {
 
     /// Moves one side or corner of a group, given as it was. It stops at the members.
     pub fn resize_group(&mut self, was: &Group, edge: (i8, i8), by: (f64, f64)) {
-        let wrap = self.wrap(&was.id);
-        let Some(g) = self.group_mut(&was.id) else { return };
         let r = was.rect;
-        let across = side((r.x, r.right()), edge.0, by.0, GROUP_MIN.0, wrap.map(|w| (w.x, w.right())));
-        let down = side((r.y, r.bottom()), edge.1, by.1, GROUP_MIN.1, wrap.map(|w| (w.y, w.bottom())));
-        // Also when it comes back: a group that was not resized still wraps its members.
-        let sides = [across.0 - r.x, across.1 - r.right(), down.0 - r.y, down.1 - r.bottom()];
-        // Less is rounding.
-        let moved = by != (0.0, 0.0) && sides.iter().any(|d| d.abs() > 0.01);
-        g.sized = was.sized || moved;
-        g.rect =
-            if moved { Rect::new(across.0, down.0, across.1 - across.0, down.1 - down.0) } else { was.rect };
+        // From the side that stays to the end of the members.
+        let wrap = self.wrap(&was.id).map_or((0.0, 0.0), |w| {
+            let across = if edge.0 < 0 { r.right() - w.x } else { w.right() - r.x };
+            (across, if edge.1 < 0 { r.bottom() - w.y } else { w.bottom() - r.y })
+        });
+        let least = (GROUP_MIN.0.min(r.w).max(wrap.0), GROUP_MIN.1.min(r.h).max(wrap.1));
+        let new = stretch(r, edge, by, |w, h| (w.max(least.0), h.max(least.1)));
+        // Less is rounding. A group that was not resized still wraps its members.
+        let moved = [new.x - r.x, new.y - r.y, new.w - r.w, new.h - r.h].iter().any(|d| d.abs() > 0.01);
+        if let Some(g) = self.group_mut(&was.id) {
+            g.sized = was.sized || moved;
+            g.rect = if moved { new } else { r };
+        }
     }
 
     /// Each one belongs to the open group under its middle, which grows to hold it.
-    pub fn landing<'a>(&self, ids: impl IntoIterator<Item = &'a str>) -> Landing {
+    pub fn landing(&self, held: impl Fn(&str) -> bool) -> Landing {
         let mut landing = Landing::default();
-        for i in ids.into_iter().filter_map(|id| self.item(id)) {
+        for i in self.items().filter(|i| held(i.id())) {
             let to = self.group_at(i.rect().center());
             if i.group() != to.map(|g| g.id.as_str()) {
                 landing.changes.push((i.id().to_owned(), to.map(|g| g.id.clone())));
@@ -528,8 +515,8 @@ impl Workspace {
     }
 
     /// Leaves sessions and objects where they are now.
-    pub fn settle<'a>(&mut self, ids: impl IntoIterator<Item = &'a str>) {
-        let Landing { changes, frames } = self.landing(ids);
+    pub fn settle(&mut self, held: impl Fn(&str) -> bool) {
+        let Landing { changes, frames } = self.landing(held);
         for (id, _, group) in self.frames_mut() {
             if let Some((_, to)) = changes.iter().find(|(i, _)| i == id) {
                 group.clone_from(to);
@@ -809,10 +796,10 @@ mod tests {
     fn regroup_follows_position() {
         let mut w = workspace();
         let id = w.sessions[2].id.clone();
-        w.settle([id.as_str()]);
+        w.settle(|i| i == id);
         assert_eq!(w.sessions[2].group, None);
         w.sessions[2].rect.x = 50.0;
-        w.settle([id.as_str()]);
+        w.settle(|i| i == id);
         assert_eq!(w.sessions[2].group, Some(w.groups[0].id.clone()));
     }
 
@@ -1047,7 +1034,7 @@ mod tests {
         let mut w = workspace();
         let a = note(&mut w, "a", 150.0);
         let g = w.groups[0].id.clone();
-        w.settle([a.as_str()]);
+        w.settle(|i| i == a);
         assert_eq!(w.object(&a).unwrap().group.as_ref(), Some(&g));
         w.move_group(&g, 1000.0, 0.0);
         assert_eq!(w.object(&a).unwrap().rect.x, 1150.0);
@@ -1190,16 +1177,16 @@ mod tests {
         w.groups.push(Group::empty("Review", Rect::new(1000.0, 0.0, 400.0, 300.0)));
         let (id, review) = (w.sessions[2].id.clone(), w.groups[1].id.clone());
         w.sessions[2].rect = Rect::new(1330.0, 100.0, 90.0, 50.0);
-        let landing = w.landing([id.as_str()]);
+        let landing = w.landing(|i| i == id);
         let grown = Rect::new(1000.0, 0.0, 420.0 + GROUP_PAD, 300.0);
         assert_eq!(landing.changes, [(id.clone(), Some(review.clone()))]);
         assert_eq!(landing.frames, [(review.clone(), grown)]);
         assert_eq!((w.sessions[2].group.clone(), w.groups[1].rect.w), (None, 400.0), "only a look");
-        w.settle([id.as_str()]);
+        w.settle(|i| i == id);
         assert_eq!((w.sessions[2].group.clone(), w.groups[1].rect), (Some(review), grown));
-        assert_eq!(w.landing([id.as_str()]), Landing::default(), "nothing is left to change");
+        assert_eq!(w.landing(|i| i == id), Landing::default(), "nothing is left to change");
         w.sessions[2].rect.x = 5000.0;
-        w.settle([id.as_str()]);
+        w.settle(|i| i == id);
         assert_eq!((w.sessions[2].group.clone(), w.groups[1].rect), (None, grown));
     }
 
@@ -1209,7 +1196,7 @@ mod tests {
         let (id, before) = (w.sessions[2].id.clone(), w.layout());
         edit(&mut w, &mut h, |w| {
             w.sessions[2].rect = Rect::new(150.0, 20.0, 90.0, 50.0);
-            w.settle([id.as_str()]);
+            w.settle(|i| i == id);
         });
         assert!(w.sessions[2].group.is_some() && w.groups[0].rect != before.frames.groups[0].rect);
         h.undo(&mut w);

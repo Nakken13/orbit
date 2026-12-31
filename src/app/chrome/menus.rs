@@ -238,11 +238,14 @@ impl App {
     }
 
     fn group_menu(&mut self, ui: &mut Ui, id: &str) {
-        let Some(g) = self.doc.current().group(id).cloned() else { return };
+        let w = self.doc.current();
+        let Some(g) = w.group(id).cloned() else { return };
+        let held = w.items().filter(|i| i.group() == Some(id)).count();
+        let ids: Vec<String> = w.members(id).map(|s| s.id.clone()).collect();
         if Entry::new("Fit group").show(ui).clicked() {
             self.fit_group(id);
         }
-        if !g.collapsed && self.doc.current().items().filter(|i| i.group() == Some(id)).count() > 1 {
+        if !g.collapsed && held > 1 {
             let scope = Scope::Group(id.to_owned());
             submenu(ui, "Arrange members", |ui| self.arrange_entries(ui, &scope));
         }
@@ -252,8 +255,7 @@ impl App {
         if Entry::new("New terminal in this group").show(ui).clicked() {
             self.open_new(Some(id.to_owned()));
         }
-        let members = self.doc.current().members(id).map(|s| s.id.clone());
-        let idle: Vec<_> = members.filter(|i| !self.has_program(i)).collect();
+        let idle: Vec<_> = ids.iter().filter(|i| !self.has_program(i)).cloned().collect();
         let none = idle.is_empty().then_some("None of its terminals is stopped");
         if Entry::new("Start its stopped terminals").blocked(none).show(ui).clicked() {
             self.start_several(idle);
@@ -281,11 +283,9 @@ impl App {
             self.duplicate_group(&g);
         }
         ui.separator();
-        let empty = self.doc.current().items().all(|i| i.group() != Some(id));
-        if Entry::new(if empty { "Remove group" } else { "Ungroup" }).show(ui).clicked() {
+        if Entry::new(if held == 0 { "Remove group" } else { "Ungroup" }).show(ui).clicked() {
             self.ungroup(id);
         }
-        let ids: Vec<_> = self.doc.current().members(id).map(|s| s.id.clone()).collect();
         if !ids.is_empty() && Entry::new("Close its terminals").show(ui).clicked() {
             self.request_close(ids);
         }

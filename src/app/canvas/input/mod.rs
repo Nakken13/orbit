@@ -306,7 +306,7 @@ impl App {
             }
             Gesture::Marquee { from, keep } => {
                 let area = geo::Rect::from_corners(from, at);
-                if area.w * camera.zoom > 4.0 || area.h * camera.zoom > 4.0 {
+                if area.w * camera.zoom > DEAD || area.h * camera.zoom > DEAD {
                     let w = self.doc.current();
                     let caught = w.shown_items().filter(|i| i.rect().intersects(&area));
                     let kept: HashSet<&str> = keep.iter().map(String::as_str).collect();
@@ -358,7 +358,7 @@ impl App {
                     Held::Item(id) if !mv.moved => self.select_only(id),
                     Held::Item(_) => {
                         let w = self.doc.current_mut();
-                        w.settle(mv.frames.keys().map(String::as_str));
+                        w.settle(|id| mv.frames.contains_key(id));
                     }
                     Held::Group(..) => {}
                 }

@@ -222,8 +222,8 @@ impl App {
             // Like after a drag, each one belongs to the group it is in now.
             let moved =
                 order.iter().zip(&old).filter(|(id, old)| w.item(id).is_some_and(|i| i.rect() != **old));
-            let moved: Vec<&str> = moved.map(|(id, _)| id.as_str()).collect();
-            w.settle(moved);
+            let moved: HashSet<&str> = moved.map(|(id, _)| id.as_str()).collect();
+            w.settle(|id| moved.contains(id));
             return;
         };
         let frame = |w: &Workspace| w.group(&g).map(Group::shown).unwrap_or_default();

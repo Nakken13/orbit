@@ -2,7 +2,8 @@
 
 mod arranging;
 mod card;
-pub(super) mod frames;
+mod frames;
+mod groups;
 mod input;
 pub(crate) mod peek;
 

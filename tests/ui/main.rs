@@ -363,13 +363,18 @@ impl Ui {
         self.button(p, PointerButton::Primary, false);
     }
 
-    fn drag(&mut self, from: Pos2, to: Pos2, button: PointerButton) {
+    /// Presses at `from` and goes to `to` without letting go.
+    fn pull(&mut self, from: Pos2, to: Pos2, button: PointerButton) {
         std::thread::sleep(Duration::from_millis(420));
         self.frame(vec![Event::PointerMoved(from)]);
         self.button(from, button, true);
         for i in 1..=6 {
             self.frame(vec![Event::PointerMoved(from + (to - from) * (i as f32 / 6.0))]);
         }
+    }
+
+    fn drag(&mut self, from: Pos2, to: Pos2, button: PointerButton) {
+        self.pull(from, to, button);
         self.button(to, button, false);
     }
 
