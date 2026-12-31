@@ -21,6 +21,9 @@ pub struct Button<'a> {
     toggle: bool,
     blocked: Blocked<'a>,
     size: Vec2,
+    /// Widest label. A longer one is cut.
+    most: f32,
+    faded: bool,
 }
 
 impl<'a> Button<'a> {
@@ -35,6 +38,8 @@ impl<'a> Button<'a> {
             toggle: false,
             blocked: None,
             size: DIALOG,
+            most: f32::INFINITY,
+            faded: false,
         }
     }
 
@@ -63,8 +68,13 @@ impl<'a> Button<'a> {
         Self { icon: Some((icon, Some(color))), tip, ..Self::quiet(label) }
     }
 
+    /// Opens a menu.
+    pub fn opens(self) -> Self {
+        Self { end: Some(Icon::ChevronDown), ..self }
+    }
+
     pub(super) fn dropdown(label: &'a str, open: bool) -> Self {
-        Self { end: Some(Icon::ChevronDown), on: open, ..Self::new(label) }
+        Self { on: open, ..Self::new(label).opens() }
     }
 
     pub fn tip(self, tip: &'a str) -> Self {
@@ -85,6 +95,16 @@ impl<'a> Button<'a> {
         Self { size, ..self }
     }
 
+    /// Cuts a label wider than this.
+    pub fn label_within(self, most: f32) -> Self {
+        Self { most, ..self }
+    }
+
+    /// Less visible than the buttons beside it.
+    pub fn faded(self) -> Self {
+        Self { faded: true, ..self }
+    }
+
     /// Room before and after the label.
     fn sides(&self) -> (f32, f32) {
         (
@@ -100,8 +120,8 @@ impl<'a> Button<'a> {
     /// Size with the label.
     pub fn measure(&self, p: &Painter) -> Vec2 {
         let (before, after) = self.sides();
-        let words =
-            if self.label.is_empty() { 0.0 } else { before + measure(p, self.label, self.font()) + after };
+        let label = || measure(p, self.label, self.font()).min(self.most);
+        let words = if self.label.is_empty() { 0.0 } else { before + label() + after };
         vec2(self.size.x.max(words), self.size.y)
     }
 
@@ -135,7 +155,7 @@ impl<'a> Button<'a> {
             rect.center().x - measure(p, self.label, self.font()) / 2.0
         };
         // Beside an icon the text is content, such as the name of the workspace.
-        let ink = if self.icon.is_some() && !s.disabled { theme::TEXT } else { look.ink };
+        let ink = if self.icon.is_some() && !s.disabled && !self.faded { theme::TEXT } else { look.ink };
         text(p, pos2(left, y), self.label, self.font(), ink, rect.right() - after - left + 1.0);
     }
 

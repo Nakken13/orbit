@@ -110,18 +110,19 @@ Two corners. A bar shows only what exists; planned features get no control.
 
 | Place | Content |
 |---|---|
-| Top left | Workspace menu, then Back |
+| Top left | Workspace menu, then Back and Forward |
 | Under the workspace name | While several terminals start: how many, Cancel, and a list on click. Gone by itself unless one failed. Also the offer to start a template |
-| Top center | Error, Permission, Waiting, Limited, Response, then Working, total, queue. Zero counts are hidden |
-| Top right | Search, Settings |
-| Bottom center | New terminal; the selection toolbar replaces it |
+| Top center | Error, Permission, Waiting, Limited, Response, then Working, total, queue. Zero counts are hidden. The bar leaves the middle when the corners need the place, and loses the word of the total, then all words, when they do not fit |
+| Top right | Search, Settings. The history of events goes between them (`e12-timeline-panel`) |
+| Bottom center | New terminal; with a selection it is shortened to New and the selection toolbar follows it, so that a new terminal stays one click away. The bar moves left when the panel needs the place |
 | Bottom right | One panel 200 wide: minimap 188x112 (188x92 when the window is narrower than 1600), zoom out, value, zoom in, fit, then the load line in 11 px |
 
 - Inspector: a panel 320 wide at the right edge, between the tools and the minimap, open or closed by the user and never by itself. Lines of 24: label, value, and at the end its age, replaced on hover by the copy sign. A click copies the value. What is not known reads Not available in Muted, with the reason in the tooltip. A path loses its beginning first. The canvas ends at the panel while at least 660 remain beside it; in a narrower window the panel lies over the canvas. When it opens over the active terminal the camera moves to show both, unless all of the terminal would then be too small to type in.
 - Mission Control: a dialog at the top of the window, up to 1160 wide, over the canvas, which does not move. Rows of 30, one line each: state, name, project, activity, last event, waiting time. Narrower than 900 it loses the last event, than 620 the project and the activity; the two lines under the list say them for the row under the pointer, or else the chosen one. Rows keep their place until the user changes the filter or asks for a new order; the line above the list, always there, announces what is new. Peek shows the newest lines of the chosen terminal beside the rows.
 - Selection toolbar, one terminal: Focus, Group, Folder, Duplicate, More, then Close. Several: count, Arrange, row, column, Group, Duplicate, then Close with the count. Close is last and neutral.
 - With `show_minimap` or `show_load` off, the panel loses that part and keeps the zoom row.
-- The workspace name takes up to 140 px, 120 in a compact window and 64 under 960 wide, then an ellipsis.
+- The workspace name takes up to 140 px, 120 in a compact window and 64 under 960 wide, then an ellipsis. Under 760 only the logo is left.
+- A click on a count is a filter: cards, notes, collapsed groups without a match and minimap blocks are dimmed, all but the last by the canvas color at 60%. The camera and the keyboard stay where they are. A second click or Escape ends it, and so does the end of its last session. Escape closes what is above first, and a program gets only the next one. A right-click on a count visits its sessions in turn.
 - Fit and Focus use the free rectangle: 12 left, 56 top, 56 bottom, 220 right, or 12 right in a compact window.
 - Compact window, under 1100 wide or 700 high: counts lose their words; the panel becomes one bar with Map, zoom and CPU; the toolbar has icons only, moves Duplicate to More, and with several terminals keeps the number and Close with the number. More does not exist yet for several terminals. Map opens the minimap above the bar.
 - The panel also becomes that bar when it would touch the active terminal.

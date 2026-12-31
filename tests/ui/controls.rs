@@ -376,8 +376,8 @@ fn a_disabled_control_says_why() {
     assert_eq!(ui.texts("Enter a name").len(), 1);
     ui.key(Key::Escape, Modifiers::NONE);
 
-    // Last button of the bar at the bottom left.
-    ui.rest_at(pos2(178.0, 970.0));
+    // Last but one of the bar with the workspace.
+    ui.rest_at(ui.bar("identity").right_center() - vec2(50.0, 0.0));
     assert_eq!(ui.texts("There is no earlier view").len(), 1);
 
     ui.show_worktrees(&id);

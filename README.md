@@ -39,14 +39,17 @@ without `orbit-hook.exe`, Claude sessions run but report no state.
 - **Notes**: double-click an empty place to add one, double-click the note to write. Notes are selected,
   moved, copied and deleted like terminals. Copies leave terminals out; undo never brings one back.
 - **Rename**: double-click the name in a header. Enter accepts, Escape cancels.
-- **Attention**: the top bar counts sessions by state. `Ctrl+Shift+J` goes to the most urgent one.
+- **Attention**: the top bar counts sessions by state. Click a count to highlight its sessions and dim the
+  others; Escape or a second click ends that. Right-click it to visit them in turn. `Ctrl+Shift+J` goes to
+  the most urgent one.
   Acknowledging silences an alert; it does not answer it.
 - **Mission Control**: `Ctrl+Shift+E` lists every session of every workspace, the most urgent first. Filter it or
   type a name, then go to a session, peek at its screen, acknowledge or snooze. Rows do not move while you use the
   list: what is new is announced above it.
 - **Inspector**: `Ctrl+Shift+O`, the header or the menu of a terminal shows its state and who reported it, last
   events, folder, branch, conversation, model and processes. Click a value to copy it.
-- **Computer load**: the bottom right bar shows CPU, memory and GPU use. Hide it in Settings.
+- **Corner panel**: minimap, zoom, and CPU, memory and GPU use of the computer, at the bottom right. Hide the
+  minimap or the load in Settings.
 - **Closing** a running terminal asks first, then lets the program exit before ending it.
 - **Reopening** Orbit restores the layout. Nothing starts until you click Start or Resume, unless
   you enable starting every terminal in Settings.

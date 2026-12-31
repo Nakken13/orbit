@@ -38,12 +38,13 @@ pub fn fitted(p: &Painter, text: Arc<Galley>, width: f32, least: f32) -> Option<
     (width >= least).then(|| elided(p, text.text(), format.font_id.clone(), format.color, width))
 }
 
-/// Paints text vertically centred at `left`, returns the used width.
+/// Paints text vertically centred at `left`, returns the used width. Nothing when it would be cut to a sign or
+/// two.
 pub fn text(p: &Painter, left: Pos2, text: &str, font: FontId, color: Color32, width: f32) -> f32 {
-    if width < 8.0 || text.is_empty() {
+    if text.is_empty() {
         return 0.0;
     }
-    let Some(g) = fitted(p, whole(p, text, font, color), width, 0.0) else { return 0.0 };
+    let Some(g) = fitted(p, whole(p, text, font, color), width, 8.0) else { return 0.0 };
     let width = g.size().x;
     put(p, left, g);
     width

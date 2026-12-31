@@ -12,6 +12,8 @@ const fn c(v: u32) -> Color32 {
 }
 
 pub const CANVAS: Color32 = c(0x0b0b0c);
+/// The canvas at 60%, over what a filter leaves out.
+pub const VEIL: Color32 = Color32::from_rgba_premultiplied(7, 7, 7, 153);
 pub const DOTS: Color32 = c(0x242426);
 pub const TERMINAL: Color32 = c(0x111113);
 pub const HEADER: Color32 = c(0x18181b);
