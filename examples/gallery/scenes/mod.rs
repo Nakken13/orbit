@@ -1,6 +1,7 @@
 //! What each capture shows. One file per family; a new family adds its file to `all`.
 
 mod canvas;
+mod composer;
 mod controls;
 mod dialogs;
 mod inspector;
@@ -65,6 +66,7 @@ pub fn all() -> impl Iterator<Item = &'static Scene> {
         objects::SCENES,
         inspector::SCENES,
         launch::SCENES,
+        composer::SCENES,
         menus::SCENES,
         dialogs::SCENES,
         controls::SCENES,

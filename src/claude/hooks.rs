@@ -131,10 +131,14 @@ pub fn settings_json(bridge: &Path, version: Version) -> Value {
     json!({ "hooks": hooks })
 }
 
+pub fn settings_path(dir: &Path, version: Version) -> PathBuf {
+    dir.join(format!("claude-hooks-{version}.json"))
+}
+
 /// Writes the settings file into Orbit's own runtime directory and returns its path.
 pub fn write_settings(dir: &Path, bridge: &Path, version: Version) -> io::Result<PathBuf> {
     std::fs::create_dir_all(dir)?;
-    let path = dir.join(format!("claude-hooks-{version}.json"));
+    let path = settings_path(dir, version);
     let text = serde_json::to_string_pretty(&settings_json(bridge, version))?;
     if std::fs::read_to_string(&path).is_ok_and(|old| old == text) {
         return Ok(path);
@@ -152,6 +156,20 @@ pub enum Conversation {
     /// Let Claude show its own conversation picker.
     Pick,
 }
+
+/// Names that `claude --model` documents. Each follows the newest model of its kind.
+pub const MODELS: [(&str, &str); 9] = [
+    ("default", "chosen by your account"),
+    ("best", "the most capable"),
+    ("fable", "Claude Fable"),
+    ("opus", "Claude Opus"),
+    ("sonnet", "Claude Sonnet"),
+    ("haiku", "Claude Haiku"),
+    ("opus[1m]", "Opus with a long context"),
+    ("sonnet[1m]", "Sonnet with a long context"),
+    ("opusplan", "Opus to plan, Sonnet to write"),
+];
+pub const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
 pub struct Launch<'a> {
     pub settings: Option<&'a Path>,

@@ -408,6 +408,7 @@ fn an_open_panel_asks_for_no_frames_while_nothing_happens() {
         (Action::NewTerminal, "PowerShell"),
         (Action::Rename, "Save"),
         (Action::Palette, "Fit all"),
+        (Action::Compose, "PowerShell"),
         (Action::Settings, "Show the dot grid"),
     ] {
         ui.show(action);
@@ -925,13 +926,14 @@ fn what_changes_is_drawn_without_waiting_for_the_pointer() {
         ui.settle();
         assert_eq!((page, focus), (ui.page(), ui.focus().map(|f| f.1)), "{what}");
     };
-    for action in [Action::NewTerminal, Action::Settings, Action::Palette] {
+    for action in [Action::NewTerminal, Action::Settings, Action::Palette, Action::Compose] {
         ui.app.trigger(action);
         ui.frame(vec![]);
         check(&mut ui, action.label());
         match action {
             Action::NewTerminal => ui.click(ui.texts("More options")[0]),
             Action::Settings => ui.click(ui.texts("Shortcuts")[0]),
+            Action::Compose => ui.key(Key::D, Modifiers::CTRL),
             _ => ui.text("zoom"),
         }
         check(&mut ui, action.label());

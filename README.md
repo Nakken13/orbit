@@ -59,6 +59,9 @@ without `orbit-hook.exe`, Claude sessions run but report no state.
   last state and last use. Your choice is offered again the next time. The programs are always new ones: a Claude
   session resumes its conversation when Orbit knows it, a shell opens with an empty history and runs its
   startup command.
+- **Preparing several**: `Ctrl+Shift+S` lists terminals to launch together, each with its folder, model,
+  arguments, place and exact command. Orbit sends nothing: instructions and prompts stay beside the session,
+  in the inspector, and in clear in the saved workspace.
 - **Starting several**: a group, a template or a whole workspace starts two terminals at a time. A line
   under the workspace name counts them, names what failed and cancels what still waits.
 
@@ -67,6 +70,7 @@ without `orbit-hook.exe`, Claude sessions run but report no state.
 | Action | Default |
 |---|---|
 | New terminal | Ctrl+Shift+N |
+| Prepare several terminals | Ctrl+Shift+S |
 | New note | N, on the canvas only |
 | Command palette | Ctrl+Shift+K |
 | Next session needing attention / queue | Ctrl+Shift+J / Ctrl+Shift+U |

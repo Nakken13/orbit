@@ -46,6 +46,7 @@ macro_rules! actions {
 
 actions! {
     NewTerminal Everywhere "New terminal" "Ctrl+Shift+N",
+    Compose Everywhere "Prepare several terminals" "Ctrl+Shift+S",
     NewNote Canvas "New note" "N",
     Palette Everywhere "Command palette" "Ctrl+Shift+K",
     NextAttention Everywhere "Next session needing attention" "Ctrl+Shift+J",

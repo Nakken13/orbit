@@ -536,3 +536,325 @@ mod panel {
         assert_eq!(again.app.settings.blocks.launch.patience_s, 10);
     }
 }
+
+/// Preparing several terminals in one dialog.
+mod entries {
+    use eframe::egui::{Key, Modifiers, Pos2, Shape, vec2};
+    use orbit::model::Session;
+    use orbit::settings::Action;
+    use serde_json::Value;
+
+    use super::*;
+
+    const REPORT: &str = "{\"hook\": \"SessionStart\"}\n{\"report\": \"seen\"}";
+
+    /// A folder whose Claude sessions report what they get.
+    fn project(ui: &Ui, name: &str) -> PathBuf {
+        let dir = ui.dir.join(name);
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("orbit-fixture.jsonl"), REPORT).unwrap();
+        dir
+    }
+
+    /// A stopped session, whose folder the dialog proposes first.
+    fn begin(ui: &mut Ui) -> [PathBuf; 3] {
+        let dirs = ["api", "web", "docs"].map(|n| project(ui, n));
+        stopped(ui, "old", Kind::PowerShell, Some(dirs[0].clone()));
+        ui.app.settings.favorites = dirs.to_vec();
+        ui.show(Action::Compose);
+        dirs
+    }
+
+    /// Everything written on screen, from the back to the front.
+    fn written(ui: &Ui) -> Vec<(String, Pos2)> {
+        let text = |(clip, s): (eframe::egui::Rect, &Shape)| match s {
+            Shape::Text(t) => {
+                let at = s.visual_bounding_rect().center();
+                clip.contains(at).then(|| (t.galley.text().to_owned(), at))
+            }
+            _ => None,
+        };
+        ui.flat().into_iter().filter_map(text).collect()
+    }
+
+    /// Clicks the topmost text that reads exactly like this.
+    fn press(ui: &mut Ui, what: &str) {
+        ui.settle();
+        let all = written(ui);
+        let Some((_, at)) = all.iter().rev().find(|(t, _)| t == what) else {
+            panic!("no {what:?} in {:?}", all.iter().map(|t| &t.0).collect::<Vec<_>>());
+        };
+        ui.click(*at);
+        ui.settle();
+    }
+
+    /// Clicks the row of the list, left of a field with the same text.
+    fn row(ui: &mut Ui, name: &str) {
+        let at = ui.texts(name).into_iter().min_by(|a, b| a.x.total_cmp(&b.x)).unwrap();
+        ui.click(at);
+        ui.settle();
+    }
+
+    /// The command line of the current entry, once its program was found.
+    fn command(ui: &mut Ui) -> String {
+        ui.wait_text("--session-id");
+        written(ui).into_iter().find(|(t, _)| t.contains("--session-id")).unwrap().0
+    }
+
+    fn add(ui: &mut Ui, folder: &str) {
+        press(ui, "Add");
+        press(ui, folder);
+    }
+
+    fn new_sessions(ui: &Ui) -> Vec<Session> {
+        ui.app.doc.current().sessions.iter().filter(|s| s.name != "old").cloned().collect()
+    }
+
+    #[test]
+    fn five_terminals_in_three_folders_start_and_receive_nothing() {
+        let mut ui = Ui::new();
+        let dirs = begin(&mut ui);
+        let mut shown = vec![command(&mut ui)];
+        for (i, folder) in ["web", "docs"].into_iter().enumerate() {
+            add(&mut ui, folder);
+            ui.text(&format!("extra {i}"));
+            shown.push(command(&mut ui));
+        }
+        for _ in 0..2 {
+            ui.key(Key::D, Modifiers::CTRL);
+            shown.push(command(&mut ui));
+        }
+        ui.wait_text("Their edits can collide");
+        assert_eq!(ui.texts("Nothing is sent").len(), 1);
+        press(&mut ui, "Launch 5 terminals");
+        assert!(!ui.app.dialog_open(), "sharing a folder is only a warning");
+
+        let sessions = new_sessions(&ui);
+        let folders: Vec<_> = sessions.iter().map(|s| s.cwd.clone().unwrap()).collect();
+        assert_eq!(folders, [&dirs[0], &dirs[1], &dirs[2], &dirs[2], &dirs[2]].map(Clone::clone));
+        let names: std::collections::HashSet<_> = sessions.iter().map(|s| &s.name).collect();
+        assert_eq!(names.len(), 5, "{names:?}");
+        let all = &ui.app.doc.current().sessions;
+        for (i, a) in all.iter().enumerate() {
+            assert!(all[i + 1..].iter().all(|b| !a.rect.intersects(&b.rect)), "{} covers another", a.name);
+        }
+
+        let reports = |dir: &PathBuf| {
+            let files = std::fs::read_dir(dir).unwrap().flatten().map(|f| f.path());
+            files.filter(|f| f.extension().is_some_and(|e| e == "json")).collect::<Vec<_>>()
+        };
+        ui.until("five reports", |_| dirs.iter().map(|d| reports(d).len()).sum::<usize>() == 5);
+        // Time for input that nobody asked for to arrive.
+        std::thread::sleep(Duration::from_millis(700));
+        let mut ran = Vec::new();
+        for file in dirs.iter().flat_map(&reports) {
+            let report: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+            assert_eq!(report["input"], "", "a launch types nothing");
+            let args: Vec<String> = serde_json::from_value(report["args"].clone()).unwrap();
+            assert!(args.iter().step_by(2).all(|a| a.starts_with("--")), "a prompt in {args:?}");
+            ran.push(args);
+        }
+        for args in &ran {
+            let id = args.iter().position(|a| a == "--session-id").unwrap() + 1;
+            let line = shown
+                .iter()
+                .filter(|line| args.iter().enumerate().all(|(i, a)| i == id || line.contains(a.as_str())));
+            assert!(line.count() > 0, "{args:?} is not in {shown:?}");
+        }
+    }
+
+    #[test]
+    fn what_cannot_start_stays_with_its_reason_while_the_rest_starts() {
+        let mut ui = Ui::new();
+        let dirs = begin(&mut ui);
+        add(&mut ui, "web");
+        std::fs::rename(&dirs[1], ui.dir.join("moved")).unwrap();
+        ui.refocus();
+        ui.wait_text("This folder does not exist");
+        press(&mut ui, "Launch 1 of 2 terminals");
+        assert!(ui.app.dialog_open());
+        assert_eq!(new_sessions(&ui).len(), 1);
+        assert_eq!(ui.texts("1 launched, 1 needs a fix").len(), 1);
+        assert_eq!(ui.texts("This folder does not exist").len(), 1);
+        ui.key(Key::Enter, Modifiers::CTRL);
+        assert_eq!(new_sessions(&ui).len(), 1, "nothing is ready");
+        std::fs::rename(ui.dir.join("moved"), &dirs[1]).unwrap();
+        ui.refocus();
+        ui.until_drawn("the folder", |ui| ui.texts("This folder does not exist").is_empty());
+        ui.key(Key::Enter, Modifiers::CTRL);
+        assert!(!ui.app.dialog_open());
+        assert_eq!(new_sessions(&ui).len(), 2);
+    }
+
+    #[test]
+    fn one_value_goes_to_all_entries_and_can_be_taken_back() {
+        let mut ui = Ui::new();
+        begin(&mut ui);
+        add(&mut ui, "web");
+        ui.tab_to("Default model");
+        ui.text("haiku");
+        ui.settle();
+        assert!(command(&mut ui).contains("--model haiku"));
+        // The list of models, the effort, then the button that gives both to others.
+        for _ in 0..3 {
+            ui.key(Key::Tab, Modifiers::NONE);
+        }
+        ui.key(Key::Enter, Modifiers::NONE);
+        press(&mut ui, "All other entries");
+        assert_eq!(ui.texts("Model and effort copied to 1 entry").len(), 1);
+        press(&mut ui, "api");
+        assert!(command(&mut ui).contains("--model haiku"));
+        press(&mut ui, "Undo");
+        assert!(!command(&mut ui).contains("--model"));
+    }
+
+    #[test]
+    fn a_removed_entry_comes_back_until_something_else_changes() {
+        let mut ui = Ui::new();
+        begin(&mut ui);
+        add(&mut ui, "web");
+        ui.text("second");
+        ui.settle();
+        ui.key(Key::Delete, Modifiers::NONE);
+        assert_eq!(ui.texts("Launch 2 terminals").len(), 1, "Delete belongs to the field");
+        row(&mut ui, "second");
+        ui.key(Key::Delete, Modifiers::NONE);
+        ui.settle();
+        assert_eq!(ui.texts("Launch 1 terminal").len(), 1);
+        press(&mut ui, "Undo");
+        assert_eq!(ui.texts("Launch 2 terminals").len(), 1);
+        row(&mut ui, "second");
+        ui.key(Key::Delete, Modifiers::NONE);
+        ui.settle();
+        assert_eq!(ui.texts("second removed").len(), 1);
+        ui.key(Key::Enter, Modifiers::NONE);
+        ui.text("typed since");
+        ui.settle();
+        assert!(ui.texts("Undo").is_empty(), "it would take the name back as well");
+    }
+
+    #[test]
+    fn entries_are_ordered_and_removed_with_the_keyboard() {
+        let mut ui = Ui::new();
+        begin(&mut ui);
+        ui.text("first");
+        add(&mut ui, "web");
+        ui.text("second");
+        ui.key(Key::ArrowUp, Modifiers::ALT);
+        let height = |ui: &Ui, name: &str| {
+            let row = written(ui).into_iter().find(|(t, _)| t == name).unwrap_or_else(|| panic!("no {name}"));
+            row.1.y
+        };
+        assert!(height(&ui, "second") < height(&ui, "first"));
+        assert_eq!(ui.texts("Launch 2 terminals").len(), 1);
+        press(&mut ui, "first");
+        ui.key(Key::Enter, Modifiers::CTRL);
+        let names: Vec<_> = new_sessions(&ui).into_iter().map(|s| s.name).collect();
+        assert_eq!(names, ["second", "first"]);
+    }
+
+    #[test]
+    fn a_draft_waits_until_it_is_launched() {
+        let mut ui = Ui::new();
+        begin(&mut ui);
+        ui.text("kept");
+        add(&mut ui, "docs");
+        ui.key(Key::Escape, Modifiers::NONE);
+        ui.settle();
+        assert!(!ui.app.dialog_open() && new_sessions(&ui).is_empty());
+        ui.show(Action::Compose);
+        assert!(!ui.texts("kept").is_empty());
+        assert_eq!(ui.texts("Launch 2 terminals").len(), 1);
+        press(&mut ui, "Start over");
+        assert!(ui.texts("kept").is_empty());
+        assert_eq!(ui.texts("Launch 1 terminal").len(), 1);
+    }
+
+    #[test]
+    fn texts_stay_beside_the_session_for_the_user_to_insert() {
+        let mut ui = Ui::new();
+        begin(&mut ui);
+        ui.text("writer");
+        ui.tab_to("Rules for this session");
+        ui.text("Read the plan first.");
+        ui.tab_to("First request, for you to insert");
+        ui.text("Write the guide");
+        ui.key(Key::Enter, Modifiers::CTRL);
+        let s = new_sessions(&ui).remove(0);
+        assert_eq!(s.instructions.as_deref(), Some("Read the plan first."));
+        assert_eq!(s.prompt.as_deref(), Some("Write the guide"));
+        ui.app.trigger(Action::Inspector);
+        ui.settle();
+        assert_eq!(ui.texts("Read the plan first.").len(), 1);
+        press(&mut ui, "Copy prompt");
+        assert_eq!(ui.app.test_clipboard.as_deref(), Some("Write the guide"));
+    }
+
+    #[test]
+    fn memory_is_estimated_only_from_sessions_that_run() {
+        let mut ui = Ui::new();
+        begin(&mut ui);
+        std::thread::sleep(Duration::from_millis(300));
+        ui.settle();
+        assert!(ui.texts("Estimate").is_empty(), "there is nothing to compare with");
+        ui.key(Key::Escape, Modifiers::NONE);
+        let id = claude(&mut ui, "running", READY);
+        ui.app.start_several(vec![id.clone()]);
+        ui.until("the session", |a| a.launches().iter().any(|l| l.1 == State::Started));
+        ui.show(Action::Compose);
+        ui.wait_text("Estimate: about ");
+        assert_eq!(ui.texts("from 1 running terminal").len(), 1);
+    }
+
+    #[test]
+    fn a_shared_repository_offers_a_worktree_and_comes_back_with_it() {
+        let mut ui = Ui::new();
+        let dirs = begin(&mut ui);
+        let git = std::process::Command::new("git").args(["init", "-q"]).current_dir(&dirs[0]).status();
+        assert!(git.unwrap().success());
+        ui.refocus();
+        ui.key(Key::D, Modifiers::CTRL);
+        ui.wait_text("A Git worktree avoids colliding edits");
+        press(&mut ui, "Use a worktree");
+        assert_eq!(ui.texts("Git worktrees").len(), 1);
+        // The list moves the buttons when it arrives.
+        ui.wait_text("Open here");
+        press(&mut ui, "Close");
+        ui.settle();
+        assert_eq!(ui.texts("Launch 2 terminals").len(), 1, "back to the entries: {:?}", written(&ui));
+        press(&mut ui, "Use a worktree");
+        ui.wait_text("Open here");
+        press(&mut ui, "Open here");
+        assert_eq!(ui.texts("Launch 2 terminals").len(), 1);
+    }
+
+    #[test]
+    fn a_model_that_claude_refuses_is_explained() {
+        let mut ui = Ui::new();
+        let script = "{\"hook\": \"SessionStart\"}\n{\"hook\": \"UserPromptSubmit\"}\n\
+                      {\"hook\": \"StopFailure\", \"error\": \"model_not_found\"}";
+        let id = claude(&mut ui, "typo", script);
+        ui.app.doc.current_mut().session_mut(&id).unwrap().model = Some("opsu".into());
+        ui.app.select(vec![id.clone()]);
+        ui.app.trigger(Action::Inspector);
+        ui.app.start_several(vec![id]);
+        ui.wait_text("Claude Code did not accept the model opsu");
+    }
+
+    #[test]
+    fn everything_can_be_reached_in_a_small_window() {
+        for size in [vec2(911.0, 432.0), vec2(640.0, 420.0)] {
+            let mut ui = Ui::new();
+            ui.size = size;
+            begin(&mut ui);
+            let window = ui.window();
+            for what in ["Close", "Launch 1 terminal", "Nothing is sent", "Add"] {
+                let at = ui.texts(what);
+                assert!(at.len() == 1 && window.shrink(8.0).contains(at[0]), "{size:?}: {what} at {at:?}");
+            }
+            ui.tab_to("First request, for you to insert");
+            press(&mut ui, "Positions");
+            assert_eq!(ui.texts("Add").len(), 0, "{size:?}");
+        }
+    }
+}

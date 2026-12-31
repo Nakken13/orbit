@@ -90,6 +90,8 @@ enum Msg {
     /// Result of the search with this number; only the latest one counts.
     Cli(u64, Option<Cli>),
     Folder(Option<PathBuf>),
+    /// For this entry of the composer, or for a new entry each.
+    Folders(Option<u64>, Vec<PathBuf>),
     /// Favorites whose folder is not reachable right now.
     MissingFavorites(Vec<PathBuf>),
     Worktrees(Result<Vec<crate::git::Worktree>, String>),
@@ -481,6 +483,7 @@ impl App {
         }
         match action {
             Action::NewTerminal => self.open_new(None),
+            Action::Compose => self.compose(None),
             Action::NewNote => self.create_note(self.view_middle()),
             Action::Palette => self.dialog = Some(Dialog::palette(false)),
             Action::SearchSessions => self.dialog = Some(Dialog::palette(true)),

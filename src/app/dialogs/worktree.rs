@@ -32,6 +32,7 @@ impl App {
             let _ = tx.send(Msg::Worktrees(crate::git::worktrees(&at)));
             ctx.request_repaint();
         });
+        self.launch.tree_for = None;
         self.dialog = Some(Dialog::Worktrees(Box::new(Trees {
             dir: dir.to_owned(),
             kind,
@@ -142,9 +143,13 @@ impl App {
             cancel
         });
         if let Some(d) = open {
-            self.open_new_in(d, t.kind.clone(), None);
+            self.worktree_chosen(d, t.kind.clone());
             return Outcome::Close;
         }
-        if cancel || dismissed { Outcome::Close } else { Outcome::Keep }
+        if cancel || dismissed {
+            self.worktrees_closed();
+            return Outcome::Close;
+        }
+        Outcome::Keep
     }
 }

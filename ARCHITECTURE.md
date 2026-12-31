@@ -22,7 +22,7 @@
 | `src/app/{sessions,camera,edit,clipboard,restore}.rs` | Starting and ending sessions; camera movement; layout edits; copy and paste; damaged files and reopening |
 | `src/app/{keyboard,status,widgets}.rs` | Keyboard owner; session states shown to the user; painting helpers |
 | `src/app/inspector.rs` | Panel about the selected session. `SLOTS` takes the sections of other features |
-| `src/app/composer/` | Starting several sessions: follows the queue (`mod`), its line and list (`panel`) |
+| `src/app/composer/` | Starting several sessions: follows the queue (`mod`), its line and list (`panel`). Preparing them: entries and their problems (`entry`), places (`place`), folders, programs and memory looked up on threads (`facts`), the draft (`draft`), the dialog (`dialog`, `board`, `form`), what stays for the inspector (`texts`) |
 | `src/app/controls/` | Buttons, fields, choices, menus, lists and parts of forms with all their states, and the ring of the keyboard |
 | `src/app/objects/` | What a kind of object draws and edits (`Face`, `Editor`), one file per kind; the edited object (`editing`) |
 | `src/app/canvas/` | Order of drawing (`mod`), terminal frames (`card/`), pointer input and steps by keyboard (`input/`), frames of groups and objects (`frames`) |

@@ -496,7 +496,7 @@ impl App {
 }
 
 /// The hook bridge ships next to the application.
-fn bridge_path() -> Option<PathBuf> {
+pub(super) fn bridge_path() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let dir = exe.parent()?;
     [dir.join("orbit-hook.exe"), dir.parent()?.join("orbit-hook.exe")].into_iter().find(|p| p.is_file())

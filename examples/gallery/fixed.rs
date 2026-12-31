@@ -50,6 +50,12 @@ pub fn apply(ctx: &Context) -> (Vec<Label>, bool) {
                     t.pos.x = left;
                     changed = true;
                 }
+                if let Some(new) = fixed_estimate(t.galley.text()) {
+                    let left = t.pos.x;
+                    replace(ctx, t, new);
+                    t.pos.x = left;
+                    changed = true;
+                }
                 let text = t.galley.text();
                 // The zoom value above has another size.
                 let small = t.galley.job.sections.first().is_some_and(|s| s.format.font_id.size < 12.0);
@@ -100,6 +106,12 @@ fn replace(ctx: &Context, shape: &mut TextShape, text: String) -> bool {
     shape.pos.x += wider;
     shape.galley = galley;
     wider == 0.0
+}
+
+/// The memory that the composer expects, from that of the programs of the scene.
+fn fixed_estimate(text: &str) -> Option<String> {
+    let (_, from) = text.strip_prefix("Estimate: about ")?.split_once(" of memory")?;
+    Some(format!("Estimate: about 420 MB of memory{from}"))
 }
 
 /// Another value of the same form, for a process number, a size, a load or a conversation.

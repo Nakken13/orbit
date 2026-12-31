@@ -10,10 +10,12 @@ use crate::app::controls::{
     menu, scroll, segmented,
 };
 use crate::app::widgets::{hint, note};
-use crate::app::{App, CliState, Live, Msg, Start};
+use crate::app::{App, CliState, Live, Msg, Start, composer};
+use crate::claude::hooks::EFFORTS;
 use crate::geometry as geo;
 use crate::icons::Icon;
 use crate::model::{Kind, Session};
+use crate::platform::shell::join_args;
 use crate::theme::{self, icon, space};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -52,7 +54,30 @@ pub struct New {
     pub(super) unasked: bool,
 }
 
-const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+impl New {
+    /// For the composer. A chosen conversation and the environment stay behind.
+    fn entry(&self) -> composer::Entry {
+        let custom = self.choice == Choice::Custom;
+        composer::Entry {
+            kind: match self.choice {
+                Choice::Claude => composer::Type::Claude,
+                Choice::PowerShell => composer::Type::PowerShell,
+                Choice::Cmd => composer::Type::Cmd,
+                Choice::Custom => composer::Type::Other,
+            },
+            name: self.name.clone(),
+            folder: self.folder.clone(),
+            model: self.model.clone(),
+            effort: self.effort.unwrap_or_default().to_owned(),
+            // The field is also there, unseen, for the other types.
+            args: join_args(self.args.lines().filter(|l| custom && !l.is_empty())),
+            program: self.program.clone(),
+            startup: self.startup.clone(),
+            at: self.near,
+            ..composer::Entry::default()
+        }
+    }
+}
 
 impl App {
     pub(in crate::app) fn open_new(&mut self, group: Option<String>) {
@@ -67,16 +92,21 @@ impl App {
     }
 
     fn open_new_of(&mut self, kind: Kind, group: Option<String>) {
+        let dir = self.likely_folder(group.as_deref());
+        self.open_new_in(dir, kind, group);
+    }
+
+    /// Where the next terminal most probably goes.
+    pub(in crate::app) fn likely_folder(&self, group: Option<&str>) -> PathBuf {
         let w = self.doc.current();
         // The folder of the terminal in use is the most likely one.
         let near = self.chosen_terminal().and_then(|id| w.session(&id)?.cwd.clone());
         let dir = group
-            .as_ref()
             .and_then(|g| w.group(g)?.dir.clone().or_else(|| w.members(g).find_map(|s| s.cwd.clone())))
             .or(near)
             .or_else(|| w.sessions.last().and_then(|s| s.cwd.clone()))
             .or_else(|| std::env::var_os("USERPROFILE").map(PathBuf::from));
-        self.open_new_in(dir.unwrap_or_default(), kind, group);
+        dir.unwrap_or_default()
     }
 
     pub(in crate::app) fn open_new_in(&mut self, dir: PathBuf, kind: Kind, group: Option<String>) {
@@ -209,7 +239,7 @@ impl App {
         }
     }
 
-    fn recent_folders(&self) -> Vec<PathBuf> {
+    pub(in crate::app) fn recent_folders(&self) -> Vec<PathBuf> {
         let mut dirs: Vec<PathBuf> = Vec::new();
         for s in self.doc.workspaces.iter().flat_map(|w| w.sessions.iter().rev()) {
             if let Some(d) = &s.cwd
@@ -236,7 +266,7 @@ impl App {
             // Pressed for the dialog that was here before. It would start a program.
             ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
         }
-        let mut create = false;
+        let (mut create, mut several) = (false, false);
         let (cancel, dismissed) = modal(ctx, 470.0, |ui| {
             title(ui, "New terminal");
             let kinds = [
@@ -332,9 +362,19 @@ impl App {
             actions(ui, |ui| {
                 create = answer(ui, "Open", None);
                 cancel = Button::new("Cancel").show(ui).clicked();
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    several = Button::quiet("Prepare several")
+                        .tip("Continues with these values")
+                        .show(ui)
+                        .clicked();
+                });
             });
             cancel
         });
+        if several {
+            self.compose(Some(n.entry()));
+            return Outcome::Close;
+        }
         if create {
             match self.build_session(n) {
                 Ok(s) => {
