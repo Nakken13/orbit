@@ -239,22 +239,16 @@ impl App {
             Hit::Header(id) | Hit::Object(id) if toggle => self.toggle_selected(id),
             Hit::Header(id) if clicks == 2 => self.focus_session(&id),
             Hit::Object(id) if clicks == 2 => self.begin_edit(&id),
-            Hit::Header(id) | Hit::Object(id) => {
-                self.grab(&id);
-                let frames = self.held_with(&id);
-                self.begin_move(at, Held::Item(id), frames);
-            }
+            Hit::Header(id) | Hit::Object(id) => self.drag_from(&id, p),
             Hit::Body(id) => self.press_body(&id, p, clicks, m),
         }
     }
 
-    /// Starts to move a card whose press at `from` was not left to the canvas.
+    /// Starts to move a card or an object that was pressed at `from`.
     pub(super) fn drag_from(&mut self, id: &str, from: Pos2) {
         self.grab(id);
         let start = self.doc.current().camera.to_world(world(from));
         self.begin_move(start, Held::Item(id.to_owned()), self.held_with(id));
-        // The pointer may rest where it is now.
-        self.ctx.request_repaint();
     }
 
     fn toggle_selected(&mut self, id: String) {

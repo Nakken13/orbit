@@ -17,9 +17,13 @@ pub fn note(ui: &mut Ui, text: &str, x: f64, y: f64) -> String {
     id
 }
 
-fn act(ui: &mut Ui, action: Action) {
+pub fn act(ui: &mut Ui, action: Action) {
     ui.app.trigger(action);
     ui.frame(vec![]);
+}
+
+pub fn apart(rects: &[Rect]) -> bool {
+    rects.iter().enumerate().all(|(i, a)| rects[i + 1..].iter().all(|b| !a.intersects(b)))
 }
 
 fn drag(ui: &mut Ui, from: Pos2, by: Vec2) {
@@ -345,10 +349,7 @@ fn a_group_of_objects_is_duplicated_and_ungrouped_with_them() {
 #[test]
 fn arranging_places_objects_beside_terminals() {
     let (mut ui, shells, notes, _) = with_a_group_of_objects();
-    let apart = |ui: &Ui, ids: &[&String]| {
-        let all: Vec<Rect> = ids.iter().map(|id| ui.rect(id)).collect();
-        all.iter().enumerate().all(|(i, a)| all[i + 1..].iter().all(|b| !a.intersects(b)))
-    };
+    let apart = |ui: &Ui, ids: &[&String]| apart(&ids.iter().map(|id| ui.rect(id)).collect::<Vec<_>>());
     let all = [&shells[0], &shells[1], &notes[0], &notes[1]];
     // Everything on one pile, first chosen, then as the whole workspace.
     for chosen in [vec![shells[0].clone(), shells[1].clone(), notes[0].clone()], vec![]] {
@@ -483,7 +484,7 @@ mod clipboard {
         }
         let all: Vec<Rect> = ui.app.doc.current().objects.iter().map(|o| o.rect).collect();
         assert_eq!(all.len(), 3);
-        assert!(all.iter().enumerate().all(|(i, a)| all[i + 1..].iter().all(|b| !a.intersects(b))));
+        assert!(apart(&all));
     }
 
     #[test]

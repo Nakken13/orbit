@@ -1,6 +1,6 @@
 //! Marks at the window edge for sessions out of view.
 
-use eframe::egui::{self, Align2, Area, Context, Id, Order, Rect, Sense, StrokeKind, Vec2, pos2, vec2};
+use eframe::egui::{Align2, Area, Context, Id, Order, Pos2, Rect, Sense, StrokeKind, Vec2, pos2, vec2};
 
 use super::{area, drawn};
 use crate::app::App;
@@ -14,6 +14,20 @@ use crate::theme::{self, bar, border, icon, radius, size, space};
 const MARK: f32 = 22.0;
 /// Width that reacts for several sessions, with their number.
 const MERGED: f32 = icon::HIT + space::M;
+
+/// Where the way from the middle to a point leaves `frame`, beside the panel in the corner.
+pub(in crate::app) fn at_edge(frame: Rect, panel: Option<Rect>, to: Pos2) -> Pos2 {
+    let way = to - frame.center();
+    let reach = (frame.width() / 2.0 / way.x.abs().max(0.01))
+        .min(frame.height() / 2.0 / way.y.abs().max(0.01))
+        .min(1.0);
+    let mut at = frame.center() + way * reach;
+    if let Some(r) = panel.filter(|r| r.contains(at)) {
+        // Along the edge that the mark is on.
+        if frame.right() - at.x < frame.bottom() - at.y { at.y = r.top() } else { at.x = r.left() }
+    }
+    at
+}
 
 impl App {
     /// Marks at the window edge for terminals outside the view that need the user.
@@ -37,7 +51,7 @@ impl App {
         // The toolbar, where it goes when the user types under it. Elsewhere no mark reaches it.
         let toolbar = drawn(ctx, "toolbar").map(clear);
         // Nearby marks merge; the most urgent one names the mark.
-        let mut marks: Vec<(egui::Pos2, &Attention, usize)> = Vec::new();
+        let mut marks: Vec<(Pos2, &Attention, usize)> = Vec::new();
         for a in queue.iter().filter(|a| a.workspace == self.doc.active && a.status.strong()) {
             let Some(s) = w.session(&a.id) else { continue };
             let r = match s.group.as_deref().and_then(|g| w.group(g)).filter(|g| g.collapsed) {
@@ -48,16 +62,7 @@ impl App {
                 continue;
             }
             let c = camera.to_screen(r.center());
-            let mid = frame.center();
-            let d = vec2(c.x as f32, c.y as f32) - mid.to_vec2();
-            let k = (frame.width() / 2.0 / d.x.abs().max(0.01))
-                .min(frame.height() / 2.0 / d.y.abs().max(0.01))
-                .min(1.0);
-            let mut at = mid + d * k;
-            if let Some(r) = panel.filter(|r| r.contains(at)) {
-                // Along the edge that the mark is on.
-                if frame.right() - at.x < frame.bottom() - at.y { at.y = r.top() } else { at.x = r.left() }
-            }
+            let mut at = at_edge(frame, panel, pos2(c.x as f32, c.y as f32));
             if let Some(r) = toolbar.filter(|r| r.contains(at)) {
                 at.y = r.top();
             }

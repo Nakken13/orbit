@@ -218,10 +218,14 @@ fn lines(rects: &[Rect]) -> Vec<Vec<usize>> {
     lines
 }
 
+fn free_of_overlap(rects: &[Rect]) -> bool {
+    rects.iter().enumerate().all(|(i, a)| rects[i + 1..].iter().all(|b| !a.intersects(b)))
+}
+
 /// All frames in one size. They stay where they are, or are moved apart when they would overlap.
 pub fn same_size(rects: &[Rect], (w, h): (f64, f64)) -> Vec<Rect> {
     let mut out: Vec<Rect> = rects.iter().map(|r| Rect { w, h, ..*r }).collect();
-    if !out.iter().enumerate().any(|(i, a)| out[i + 1..].iter().any(|b| a.intersects(b))) {
+    if free_of_overlap(&out) {
         return out;
     }
     let mut top = f64::NEG_INFINITY;
@@ -305,10 +309,6 @@ mod tests {
     /// With a title, like a group.
     fn framed(r: Rect) -> Rect {
         Rect::new(r.x - 20.0, r.y - 56.0, r.w + 40.0, r.h + 76.0)
-    }
-
-    fn free_of_overlap(rects: &[Rect]) -> bool {
-        rects.iter().enumerate().all(|(i, a)| rects[i + 1..].iter().all(|b| !a.intersects(b)))
     }
 
     fn sizes(rects: &[Rect]) -> Vec<(f64, f64)> {

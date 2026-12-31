@@ -3,7 +3,7 @@
 mod attention;
 mod empty;
 mod identity;
-mod marks;
+pub(super) mod marks;
 mod menus;
 pub(in crate::app) mod minimap;
 pub(crate) mod monitor;

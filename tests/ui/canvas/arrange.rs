@@ -8,16 +8,11 @@ use orbit::model::{Group, Kind};
 use orbit::settings::Action;
 use orbit::theme;
 
-use super::objects::note;
+use super::objects::{act, apart, note};
 use crate::{CTRL_SHIFT, Shape, Ui};
 
 /// Terminals of 100 x 30 cells.
 const CARD: (f64, f64) = (816.0, 558.0);
-
-fn act(ui: &mut Ui, action: Action) {
-    ui.app.trigger(action);
-    ui.frame(vec![]);
-}
 
 fn small(ui: &mut Ui, name: &str, x: f64, y: f64) -> String {
     ui.place(name, Kind::PowerShell, None, Rect::new(x, y, 300.0, 200.0))
@@ -25,10 +20,6 @@ fn small(ui: &mut Ui, name: &str, x: f64, y: f64) -> String {
 
 fn rects(ui: &Ui, ids: &[String]) -> Vec<Rect> {
     ids.iter().map(|id| ui.rect(id)).collect()
-}
-
-fn apart(rects: &[Rect]) -> bool {
-    rects.iter().enumerate().all(|(i, a)| rects[i + 1..].iter().all(|b| !a.intersects(b)))
 }
 
 fn group(ui: &mut Ui, name: &str, ids: &[String]) -> String {
@@ -73,6 +64,14 @@ fn outlines(ui: &Ui) -> Vec<eframe::egui::Rect> {
         _ => None,
     };
     ui.flat().into_iter().filter_map(outline).collect()
+}
+
+/// Everything is now where an outline was.
+fn were_shown(ui: &Ui, ids: &[String], shown: &[eframe::egui::Rect]) {
+    for id in ids {
+        let at = ui.at(id, 0.0, 0.0);
+        assert!(shown.iter().any(|s| s.min.distance(at) < 1.0), "{at:?} was not shown in {shown:?}");
+    }
 }
 
 #[test]
@@ -139,14 +138,8 @@ fn a_result_is_shown_before_it_is_applied() {
     ui.click(row);
     ui.settle();
     assert_eq!(outlines(&ui), [], "it is real now");
-    let after = rects(&ui, &ids);
-    assert_ne!(after, before);
-    let camera = ui.app.doc.current().camera;
-    for r in after {
-        let r = camera.rect_to_screen(r);
-        let at = pos2(r.x as f32, r.y as f32);
-        assert!(shown.iter().any(|s| s.min.distance(at) < 1.0), "{r:?} was not shown in {shown:?}");
-    }
+    assert_ne!(rects(&ui, &ids), before);
+    were_shown(&ui, &ids, &shown);
     act(&mut ui, Action::Undo);
     assert_eq!(rects(&ui, &ids), before, "one step");
 }
@@ -294,12 +287,7 @@ fn everything_arranged_is_shown_as_the_view_will_be() {
     assert_eq!((shown.len(), ui.app.doc.current().camera), (10, Camera::default()));
     ui.click(entry);
     ui.settle();
-    let camera = ui.app.doc.current().camera;
-    for r in rects(&ui, &ids) {
-        let r = camera.rect_to_screen(r);
-        let at = pos2(r.x as f32, r.y as f32);
-        assert!(shown.iter().any(|s| s.min.distance(at) < 1.0), "{r:?} was not shown in {shown:?}");
-    }
+    were_shown(&ui, &ids, &shown);
 }
 
 #[test]

@@ -5,6 +5,7 @@ use eframe::egui::{Align2, Color32, Event, Painter, Pos2, Rect, Sense, StrokeKin
 use super::to_egui;
 use crate::app::App;
 use crate::app::chrome::area;
+use crate::app::chrome::marks::at_edge;
 use crate::app::controls::fill;
 use crate::app::edit::arrange::{How, Scope};
 use crate::app::status::count;
@@ -107,14 +108,10 @@ impl App {
                 titles.push((self.group_title_in(g, camera), &g.name));
             }
         }
-        for i in new.shown_items() {
-            let takes_part = match scope {
-                Scope::All => true,
-                Scope::Group(g) => i.group() == Some(g),
-                Scope::Items(ids) => ids.iter().any(|id| id == i.id()),
-            };
-            // The rest of a group that moves as a whole.
-            let moves = now.item(i.id()).is_some_and(|old| old.rect() != i.rect());
+        // An arrangement changes no order.
+        for (old, i) in now.items().zip(new.items()).filter(|(_, i)| !new.is_collapsed(i.group())) {
+            // Also the rest of a group that moves as a whole.
+            let (takes_part, moves) = (scope.holds(&i), old.rect() != i.rect());
             if (takes_part || moves)
                 && let Some(r) = outline(i.rect(), radius::PANEL, theme::RAISED)
                 && let Item::Session(s) = &i
@@ -138,31 +135,30 @@ impl App {
         let selected = |i: &Item<'_>| {
             self.selection.iter().any(|id| id == i.id()) || (group.is_some() && i.group() == group)
         };
-        let chosen: Vec<_> = w.shown_items().filter(selected).collect();
-        let area = bounds(chosen.iter().map(Item::rect));
-        let hidden = |i: &&Item<'_>| {
-            self.canvas.arranging.away.iter().any(|id| id == i.id()) && !i.rect().intersects(&view)
-        };
-        let away: Vec<_> = chosen.iter().filter(hidden).collect();
+        let left = &self.canvas.arranging.away;
+        let hidden = |i: &Item<'_>| left.iter().any(|id| id == i.id()) && !i.rect().intersects(&view);
+        let away: Vec<_> = w.shown_items().filter(|i| hidden(i) && selected(i)).collect();
         let ids = away.iter().map(|i| i.id().to_owned()).collect();
         // While the camera moves, some of them may still be on the screen.
         let now = w.camera.visible(self.view.w, self.view.h);
         let gone = away.iter().filter(|i| !i.rect().intersects(&now));
         let middles: Vec<_> = gone.map(|i| self.screen_rect(i.rect()).center()).collect();
-        let mut clicked = false;
+        let (mut clicked, mut places) = (false, Vec::new());
         for (i, mark) in self.marks(&middles).into_iter().enumerate() {
             let place = Rect::from_center_size(mark.at, Vec2::splat(icon::HIT));
             let r = ui.interact(place, ui.scope_id().with(("moved away", i)), Sense::click());
             mark.paint(p, fill(ui, &r));
-            self.canvas.buttons.push(place);
+            places.push(place);
             clicked |= r.clicked();
             r.on_hover_text(format!(
                 "{} moved out of view. Click to show the selection.",
                 count(mark.n, "item")
             ));
         }
+        let area = clicked.then(|| bounds(w.shown_items().filter(selected).map(|i| i.rect()))).flatten();
+        self.canvas.buttons.extend(places);
         self.canvas.arranging.away = ids;
-        if let Some(area) = area.filter(|_| clicked) {
+        if let Some(area) = area {
             self.bring_into_view(area);
         }
     }
@@ -179,17 +175,10 @@ impl App {
             area(&self.ctx, "minimap", Align2::RIGHT_BOTTOM).map(|r| r.expand(icon::HIT / 2.0 + space::XS));
         let mut marks: Vec<Mark> = Vec::new();
         for to in points {
-            let way = *to - frame.center();
-            let reach = (frame.width() / 2.0 / way.x.abs().max(0.01))
-                .min(frame.height() / 2.0 / way.y.abs().max(0.01))
-                .min(1.0);
-            let mut at = frame.center() + way * reach;
-            if let Some(panel) = panel.filter(|r| r.contains(at)) {
-                at.x = panel.left();
-            }
+            let at = at_edge(frame, panel, *to);
             match marks.iter_mut().find(|m| m.at.distance(at) < icon::HIT + space::S) {
                 Some(m) => m.n += 1,
-                None => marks.push(Mark { at, way: way.normalized(), n: 1 }),
+                None => marks.push(Mark { at, way: (*to - frame.center()).normalized(), n: 1 }),
             }
         }
         marks

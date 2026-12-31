@@ -104,6 +104,8 @@ impl App {
                     } else {
                         self.canvas.clicks = None;
                         self.drag_from(&n.id, from);
+                        // The pointer may rest where it is now.
+                        self.ctx.request_repaint();
                     }
                     return false;
                 }

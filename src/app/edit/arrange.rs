@@ -28,6 +28,16 @@ pub(in crate::app) enum Scope {
     Items(Vec<String>),
 }
 
+impl Scope {
+    pub(in crate::app) fn holds(&self, i: &Item<'_>) -> bool {
+        match self {
+            Self::All => true,
+            Self::Group(g) => i.group() == Some(g),
+            Self::Items(ids) => ids.iter().any(|id| id == i.id()),
+        }
+    }
+}
+
 const PLACES: [(&str, How); 6] = [
     ("Balanced", How::Place(Arrange::Balanced)),
     ("Grid", How::Place(Arrange::Grid)),
@@ -84,11 +94,7 @@ impl App {
             entry(self, ui, label, how, None);
         }
         if *scope != Scope::All {
-            let n = match scope {
-                Scope::Group(g) => self.doc.current().items().filter(|i| i.group() == Some(g)).count(),
-                Scope::Items(ids) => ids.len(),
-                Scope::All => 0,
-            };
+            let n = self.doc.current().items().filter(|i| scope.holds(i)).count();
             ui.separator();
             for (label, axis) in GAPS {
                 entry(self, ui, label, How::Space(axis), (n < 3).then_some("Needs three or more"));
@@ -110,8 +116,10 @@ impl App {
         // What was typed in an object is a step of its own.
         self.end_edit();
         let new = self.result(how, scope);
-        let old: HashMap<String, Rect> =
-            self.doc.current().items().map(|i| (i.id().to_owned(), i.rect())).collect();
+        // An arrangement changes no order.
+        let both = self.doc.current().items().zip(new.items());
+        let moved = both.filter(|(old, i)| old.rect() != i.rect() && !new.is_collapsed(i.group()));
+        let moved: Vec<(String, Rect)> = moved.map(|(_, i)| (i.id().to_owned(), i.rect())).collect();
         self.edit_layout(|w| *w = new);
         if how == How::SameSize {
             self.sync_grids();
@@ -120,22 +128,19 @@ impl App {
             self.fit_all();
             return;
         }
-        let w = self.doc.current();
         let view = self.heading().visible(self.view.w, self.view.h);
-        let away = w.shown_items().filter(|i| old[i.id()] != i.rect() && !i.rect().intersects(&view));
-        self.canvas.arranging.away = away.map(|i| i.id().to_owned()).collect();
+        let away = moved.into_iter().filter(|(_, r)| !r.intersects(&view));
+        self.canvas.arranging.away = away.map(|(id, _)| id).collect();
     }
 
     /// The workspace as an arrangement would leave it.
     pub(in crate::app) fn result(&self, how: How, scope: &Scope) -> Workspace {
         let mut w = self.doc.current().clone();
-        match scope {
-            Scope::All => self.arrange_all(&mut w, how),
-            Scope::Group(g) => {
-                let members = w.items().filter(|i| i.group() == Some(g)).map(|i| i.id().to_owned()).collect();
-                self.arrange_items(&mut w, how, &members);
-            }
-            Scope::Items(ids) => self.arrange_items(&mut w, how, &ids.iter().cloned().collect()),
+        if *scope == Scope::All {
+            self.arrange_all(&mut w, how);
+        } else {
+            let ids = w.items().filter(|i| scope.holds(i)).map(|i| i.id().to_owned()).collect();
+            self.arrange_items(&mut w, how, &ids);
         }
         w
     }
