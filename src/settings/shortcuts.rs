@@ -20,8 +20,10 @@ pub enum Context {
 /// What has the keyboard when a key is pressed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Owner {
-    /// A terminal or a text field.
+    /// A terminal.
     Typing,
+    /// A text field, or an object whose text is edited.
+    Field,
     /// The window, with something other than the canvas in use: an open menu, a control that Tab
     /// reached, or an active terminal that does not accept input.
     Window,
@@ -157,6 +159,14 @@ impl Shortcut {
         let m = self.modifiers;
         (m.ctrl && m.shift) || (m.ctrl && m.alt) || (m.ctrl && self.key == Key::Num0)
     }
+
+    /// Whether a text field selects or deletes with it. What is typed next would replace that text, and
+    /// must not go to a terminal instead.
+    fn edits_text(&self) -> bool {
+        use Key::*;
+        let key = matches!(self.key, Home | End | ArrowLeft | ArrowRight | Backspace | Delete);
+        key && self.modifiers == Modifiers::CTRL | Modifiers::SHIFT
+    }
 }
 
 fn parse_key(s: &str) -> Option<Key> {
@@ -224,6 +234,7 @@ impl Settings {
         let acts = |a: Action, s: Shortcut| match (a.context(), owner) {
             (_, Owner::Canvas) | (Context::Everywhere, Owner::Window) => true,
             (Context::Everywhere, Owner::Typing) => s.works_in_terminal(),
+            (Context::Everywhere, Owner::Field) => s.works_in_terminal() && !s.edits_text(),
             (Context::Canvas, _) => false,
         };
         let pressed = |a: &Action| self.shortcut(*a).is_some_and(|s| s.matches(key, m) && acts(*a, s));
@@ -236,7 +247,7 @@ mod tests {
     use super::*;
     use crate::persist::Saved;
 
-    const OWNERS: [Owner; 3] = [Owner::Typing, Owner::Window, Owner::Canvas];
+    const OWNERS: [Owner; 4] = [Owner::Typing, Owner::Field, Owner::Window, Owner::Canvas];
 
     /// Keys that programs use by default. Sources: `Get-PSReadLineKeyHandler` and `KeyBindings.cs` of
     /// PSReadLine in Windows mode, the doskey page, the key binding pages of Claude Code.
@@ -324,16 +335,30 @@ mod tests {
     fn canvas_actions_act_only_on_the_canvas() {
         let mut s = Settings::default();
         let acts = |s: &Settings, key, m| OWNERS.map(|o| s.action_for(key, m, o) == Some(Action::Rename));
-        assert_eq!(acts(&s, Key::F2, Modifiers::NONE), [false, false, true]);
+        assert_eq!(acts(&s, Key::F2, Modifiers::NONE), [false, false, false, true]);
         s.shortcuts.insert(Action::Rename, "R".into());
-        assert_eq!(acts(&s, Key::R, Modifiers::NONE), [false, false, true]);
+        assert_eq!(acts(&s, Key::R, Modifiers::NONE), [false, false, false, true]);
         // Not even with a combination that terminals leave to Orbit.
         s.shortcuts.insert(Action::Rename, "Ctrl+Shift+R".into());
-        assert_eq!(acts(&s, Key::R, Modifiers::CTRL | Modifiers::SHIFT), [false, false, true]);
+        assert_eq!(acts(&s, Key::R, Modifiers::CTRL | Modifiers::SHIFT), [false, false, false, true]);
         for o in OWNERS {
             let undo = s.action_for(Key::Z, Modifiers::CTRL, o);
-            assert_eq!(undo, (o != Owner::Typing).then_some(Action::Undo), "{o:?}");
+            let typing = matches!(o, Owner::Typing | Owner::Field);
+            assert_eq!(undo, (!typing).then_some(Action::Undo), "{o:?}");
         }
+    }
+
+    #[test]
+    fn a_text_field_keeps_the_keys_that_select_and_delete_in_it() {
+        let s = Settings::default();
+        let m = Modifiers::CTRL | Modifiers::SHIFT;
+        for (key, action) in
+            [(Key::Home, Action::GoLeft), (Key::End, Action::GoRight), (Key::Backspace, Action::GoPrevious)]
+        {
+            let acts = OWNERS.map(|o| s.action_for(key, m, o) == Some(action));
+            assert_eq!(acts, [true, false, true, true], "{key:?}");
+        }
+        assert_eq!(s.action_for(Key::PageDown, m, Owner::Field), Some(Action::GoDown));
     }
 
     #[test]

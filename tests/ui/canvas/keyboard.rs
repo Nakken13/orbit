@@ -135,6 +135,37 @@ fn a_terminal_too_small_to_read_does_not_get_the_keyboard() {
     assert!(!ui.screen(&ids[1]).contains("lost"));
 }
 
+#[test]
+fn a_step_closes_an_open_menu_and_leaves_its_terminal() {
+    for action in [Action::GoRight, Action::GoNext] {
+        let (mut ui, ids) = echoes(2, 1);
+        ui.menu_at(ui.header(&ids[0]));
+        assert_eq!(ui.texts("Select all").len(), 1);
+        ui.app.trigger(action);
+        ui.settle();
+        assert!(ui.texts("Select all").is_empty());
+        types(&mut ui, &ids[1], "B", "here");
+        assert!(!ui.screen(&ids[0]).contains("here"));
+    }
+}
+
+#[test]
+fn enter_shows_a_terminal_that_a_collapsed_group_hides() {
+    let (mut ui, ids) = echoes(1, 1);
+    let words = note(&mut ui, "words", 500.0, 160.0);
+    ui.app.select(vec![ids[0].clone(), words.clone()]);
+    ui.app.trigger(Action::Group);
+    ui.frame(vec![]);
+    ui.app.doc.current_mut().groups[0].collapsed = true;
+    ui.app.select(vec![words]);
+    ui.key(Key::Enter, NONE);
+    assert_eq!((ui.app.edited(), ui.app.notices().len()), (None, 1));
+    ui.app.select(vec![ids[0].clone()]);
+    ui.key(Key::Enter, NONE);
+    assert!(!ui.app.doc.current().groups[0].collapsed);
+    types(&mut ui, &ids[0], "A", "shown");
+}
+
 /// At this zoom a terminal is a preview until it is in use.
 #[test]
 fn a_preview_that_gets_the_keyboard_takes_the_first_letter() {
@@ -228,11 +259,15 @@ fn enter_types_in_a_terminal_and_edits_an_object() {
     ui.key(Key::End, CTRL);
     ui.text(" more");
     assert_eq!(says(&ui, &words), "words more");
-    // Leaving with the keyboard ends the edit, which stays one step.
+    // In a text these keys select, and what is typed next replaces it.
     ui.key(Key::Home, CTRL_SHIFT);
+    ui.text("other");
+    assert_eq!((ui.app.edited(), says(&ui, &words).as_str()), (Some(words.as_str()), "other"));
+    // Leaving with the keyboard ends the edit, which stays one step.
+    ui.key(Key::Space, CTRL_SHIFT);
     assert_eq!(ui.app.edited(), None);
     types(&mut ui, &ids[0], "A", "left");
-    assert_eq!(says(&ui, &words), "words more");
+    assert_eq!(says(&ui, &words), "other");
     ui.app.trigger(Action::Undo);
     ui.frame(vec![]);
     assert_eq!(says(&ui, &words), "words");

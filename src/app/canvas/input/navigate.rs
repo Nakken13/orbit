@@ -44,7 +44,9 @@ impl App {
     /// Gives the keyboard to the terminal or object that was selected last.
     pub(in crate::app) fn open_selected(&mut self) {
         let w = self.doc.current();
-        let Some(i) = self.selection.last().and_then(|id| w.item(id)) else {
+        // A terminal in a collapsed group can still be shown.
+        let there = |i: &Item<'_>| matches!(i, Item::Session(_)) || !w.is_collapsed(i.group());
+        let Some(i) = self.selection.last().and_then(|id| w.item(id)).filter(there) else {
             self.info("Select a terminal or an object first");
             return;
         };
@@ -63,8 +65,10 @@ impl App {
     /// Gives the keyboard to a terminal after the smallest move that shows it, if it can be typed in from
     /// there. Tells whether it did.
     fn type_in(&mut self, id: &str, rect: Rect) -> bool {
-        let types =
-            self.live.get(id).is_some_and(|l| l.running()) && self.readable_from(id, self.view_showing(rect));
+        let w = self.doc.current();
+        let types = self.live.get(id).is_some_and(|l| l.running())
+            && w.session(id).is_some_and(|s| !w.is_hidden(s))
+            && self.readable_from(id, self.view_showing(rect));
         if types {
             self.select_only(id);
             self.give_keyboard(id);

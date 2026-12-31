@@ -80,23 +80,28 @@ impl App {
         object
     }
 
-    /// Takes the keyboard from any control or object and gives it to this terminal, once it can be read.
+    /// Takes the keyboard from any control, menu or object and gives it to this terminal, once it can be
+    /// read.
     pub(super) fn give_keyboard(&mut self, id: &str) {
         self.end_edit();
         self.active = Some(id.to_owned());
+        self.leave_controls();
+    }
+
+    /// An open menu would give the keyboard back to the terminal that it belongs to.
+    fn leave_controls(&self) {
         if self.dialog.is_none() {
+            egui::Popup::close_all(&self.ctx);
             self.ctx.memory_mut(|m| m.stop_text_input());
         }
     }
 
-    /// Takes the keyboard from any terminal, object, control or panel and leaves it to the canvas.
+    /// Takes the keyboard from any terminal, object, control, menu or panel and leaves it to the canvas.
     pub(super) fn free_keyboard(&mut self) {
         self.end_edit();
         self.active = None;
         self.inspector.keys = PanelKeys::default();
-        if self.dialog.is_none() {
-            self.ctx.memory_mut(|m| m.stop_text_input());
-        }
+        self.leave_controls();
     }
 
     /// A press in the panel takes the keyboard from the terminal, one elsewhere takes it from the panel.
@@ -217,7 +222,8 @@ impl App {
         // Meant for the active terminal, which cannot take it now.
         let lost = !typing && !control && self.expects_text();
         let owner = match (typing, control || lost) {
-            (true, _) => Owner::Typing,
+            (true, _) if target.is_some() => Owner::Typing,
+            (true, _) => Owner::Field,
             (_, true) => Owner::Window,
             _ => Owner::Canvas,
         };
