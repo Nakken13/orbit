@@ -41,7 +41,7 @@ const EVERY: Duration = Duration::from_secs(2);
 
 /// Sections of other features, below those of the session: usage first, then changes in Git. Each draws
 /// its own title, and nothing at all while it has nothing to show.
-const SLOTS: &[fn(&mut App, &mut Ui, &Session)] = &[];
+const SLOTS: &[fn(&mut App, &mut Ui, &Session)] = &[super::composer::texts];
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]

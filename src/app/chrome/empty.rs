@@ -27,6 +27,9 @@ impl App {
                 if let Some(s) = self.settings.shortcut(Action::NewTerminal) {
                     hint(ui, s.to_string());
                 }
+                if Button::quiet("Prepare several").tip(&self.tip(Action::Compose)).show(ui).clicked() {
+                    self.actions.push(Action::Compose);
+                }
                 if matches!(self.cli, CliState::Missing) {
                     ui.add_space(space::S);
                     ui.label(RichText::new("Claude Code was not found on this computer. Shells still work.").color(theme::WAITING));

@@ -58,6 +58,7 @@ impl App {
 
     fn canvas_menu(&mut self, ui: &mut Ui) {
         self.item(ui, Action::NewTerminal);
+        self.item(ui, Action::Compose);
         if self.chosen(ui, Action::NewNote) {
             self.create_note(self.canvas.clicked);
         }
