@@ -105,7 +105,7 @@ Reserved in `src/settings/shortcuts.rs`. A feature moves its line to the list of
 | Neighbour above, below | Ctrl+Shift+PageUp, PageDown |
 | Next, previous in reading order | Ctrl+Shift+Space, Backspace. A group is read to its end first |
 | Temporary preview | hold Ctrl+Shift for 150 ms, pointer over a session. Right Ctrl or off in Settings |
-| Canvas only | V select, H pan, T terminal, C Claude, N note; arrows select, Shift+arrows add, Enter types or edits, F2 renames |
+| Canvas only | V select, H pan (Escape leaves it), T terminal, C Claude, N note; arrows select, Shift+arrows add, Enter types or edits, F2 renames |
 
 The preview ends with the first frame after the keys are released, the window loses the focus, or another key or a button is pressed; then the keys must be held again. AltGr is Ctrl and Alt, so with Shift it does not count. The terminal in use has no preview over its own card while it can be read there.
 

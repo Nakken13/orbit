@@ -20,6 +20,7 @@ What changes for the user, newest first. Nothing has been released yet: Orbit is
 - When the settings of Claude Code turn hooks off, the session is Unknown and says why, instead of keeping a state that nothing updates.
 - Hold Ctrl+Shift to look at the terminal under the pointer, also from the minimap, the queue and the marks at the window edge, without moving the view or the keyboard. The end of Settings, Shortcuts, has another key and can turn it off.
 - F2 renames the selected terminal or group, on the canvas.
+- With nothing selected, the bar at the bottom shows what can be made: a terminal, Claude, a note, and a plain text under More. It has the tools Select and Pan too. With Pan the left button moves the view from any place; Escape leaves it. On the canvas the keys are T, C, N, V and H.
 - Restart in the menu of a running terminal. The new process starts only when the old one has ended, and Claude resumes its conversation.
 - Duplicate with changes opens New terminal with the configuration of a terminal filled in.
 - The menu of the canvas closes all terminals whose program has ended, after showing which, and reopens closed terminals until you quit Orbit, with a new process.
@@ -30,6 +31,7 @@ What changes for the user, newest first. Nothing has been released yet: Orbit is
 ### Changed
 
 - The bars have two corners instead of three: previous and next view are beside the workspace name, and minimap, zoom and computer load are one panel at the bottom right. New terminal is at the bottom centre, also while something is selected.
+- The bar at the bottom shows the actions of what is selected, and the first one has a word: Focus, Edit, Fit, or Arrange with the names of the four layouts. It moves up when you type under it.
 - A click on an attention count highlights its sessions and dims the others, without moving the view or the keyboard. Escape or a second click ends it. A right-click visits the sessions in turn, as a click did before.
 - Escape also closes the attention queue when no terminal is in use.
 - Rate limited sessions have a count of their own, and the most urgent counts come first.
