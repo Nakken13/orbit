@@ -5,7 +5,7 @@ use eframe::egui::{Id, InputState, Rect, Ui};
 
 use super::{Editor, face};
 use crate::app::App;
-use crate::geometry::{Point, free_slot};
+use crate::geometry::Point;
 use crate::objects::{Content, Object, Text};
 
 /// World size of a new note.
@@ -34,8 +34,7 @@ impl App {
     /// An empty text at a free place near `at`, ready to be written.
     pub(in crate::app) fn create_note(&mut self, at: Point) {
         let Some(text) = Text::new("") else { return };
-        let taken: Vec<_> = self.doc.current().items().map(|i| i.rect()).collect();
-        let note = Object::new(Content::Text { text }, free_slot(NOTE, at, &taken));
+        let note = Object::new(Content::Text { text }, self.doc.current().free_slot(NOTE, at));
         let id = note.id.clone();
         self.add_objects(vec![note]);
         self.begin_edit(&id);

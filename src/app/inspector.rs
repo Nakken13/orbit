@@ -19,7 +19,7 @@ use super::widgets::{hint, measure, next_age, panel, sign, text};
 use crate::claude::feed::{Cursor, Event, EventKind};
 use crate::claude::server::AgentView;
 use crate::claude::state::{AgentState, Confidence};
-use crate::geometry::{self as geo, Camera, Card, Detail};
+use crate::geometry::{self as geo, Camera, Detail};
 use crate::icons::Icon;
 use crate::model::Session;
 use crate::platform::process::{load_percent, pid_usage};
@@ -303,16 +303,9 @@ impl App {
     fn whole_ends_typing(&self, s: &Session) -> bool {
         let typed_in = Some(Detail::Interactive);
         let zoom = Camera::fitting(s.rect, self.view.expanded(-AROUND), 1.0).zoom;
-        let card = Card {
-            w: s.rect.w * zoom,
-            h: s.rect.h * zoom,
-            cell: f64::from(self.cell.y) * zoom,
-            scale: self.ctx.pixels_per_point().into(),
-            in_use: true,
-        };
         let readable = self.settings.blocks.readable.pixels();
         self.live.get(&s.id).is_some_and(|l| l.detail == typed_in)
-            && Some(geo::detail(card, readable, typed_in)) != typed_in
+            && Some(geo::detail(self.card_at(s, zoom), readable, typed_in)) != typed_in
     }
 
     /// The terminal in use, or the only one that is selected.

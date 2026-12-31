@@ -6,7 +6,7 @@ use eframe::egui::{self, Event, ImeEvent, Key, Modifiers};
 
 use super::App;
 use super::status::Kind;
-use crate::geometry::{Card, Detail, detail};
+use crate::geometry::{Detail, detail};
 use crate::settings::{Action, Owner};
 use crate::terminal::input::{Peer, encode_key};
 
@@ -71,6 +71,15 @@ impl App {
             && !self.ctx.text_edit_focused()
     }
 
+    /// Whether this is an object. One that is taken hold of takes the keyboard from the terminal in use.
+    pub(super) fn hold_object(&mut self, id: &str) -> bool {
+        let object = self.doc.current().object(id).is_some();
+        if object {
+            self.active = None;
+        }
+        object
+    }
+
     /// Takes the keyboard from any control or object and gives it to this terminal, once it can be read.
     pub(super) fn give_keyboard(&mut self, id: &str) {
         self.end_edit();
@@ -120,15 +129,9 @@ impl App {
     pub(super) fn readable_ahead(&self, id: &str) -> bool {
         let camera = self.heading();
         self.doc.current().session(id).is_some_and(|s| {
-            let card = Card {
-                w: s.rect.w * camera.zoom,
-                h: s.rect.h * camera.zoom,
-                cell: f64::from(self.cell.y) * camera.zoom,
-                scale: self.ctx.pixels_per_point().into(),
-                in_use: true,
-            };
+            let readable = self.settings.blocks.readable.pixels();
             camera.visible(self.view.w, self.view.h).intersects(&s.rect)
-                && detail(card, self.settings.blocks.readable.pixels(), None) == Detail::Interactive
+                && detail(self.card_at(s, camera.zoom), readable, None) == Detail::Interactive
         })
     }
 
@@ -192,13 +195,13 @@ impl App {
         if !has_keys {
             return;
         }
-        let target = self.keyboard_target(ctx);
-        let edited = self.edited_object();
         let taker = self.taker(ctx);
+        let target = if let Taker::Terminal(id) = &taker { Some(id.clone()) } else { None };
+        let edited = matches!(taker, Taker::Object(_));
         let control = ctx.memory(|m| m.focused()).is_some()
             || egui::Popup::is_any_open(ctx)
             || self.inspector.keys.holds;
-        let typing = target.is_some() || edited.is_some() || self.dialog.is_some() || ctx.text_edit_focused();
+        let typing = target.is_some() || edited || self.dialog.is_some() || ctx.text_edit_focused();
         // Meant for the active terminal, which cannot take it now.
         let lost = !typing && !control && self.expects_text();
         let owner = match (typing, control || lost) {
@@ -240,8 +243,8 @@ impl App {
                     if first.is_none() || repeats {
                         match a {
                             // The control that edits a text has its own copy and paste.
-                            Action::Copy if edited.is_some() => kept.push(Event::Copy),
-                            Action::Paste if edited.is_some() => {
+                            Action::Copy if edited => kept.push(Event::Copy),
+                            Action::Paste if edited => {
                                 kept.extend(self.clipboard_text().map(Event::Paste));
                             }
                             a => self.actions.push(a),

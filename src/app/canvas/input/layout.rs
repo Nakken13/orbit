@@ -17,6 +17,8 @@ pub(in crate::app::canvas) struct Move {
     /// Original frames of all sessions and objects that move, and the area of the whole.
     pub(super) frames: HashMap<String, geo::Rect>,
     area: Option<geo::Rect>,
+    /// Frames that stay, to snap to. Known from the first movement on.
+    still: Option<Vec<geo::Rect>>,
     pub(super) before: model::Layout,
     pub(in crate::app::canvas) guides: Vec<Guide>,
     pub(super) moved: bool,
@@ -48,10 +50,8 @@ impl App {
             self.select_only(id);
         }
         self.selected_group = None;
-        if self.doc.current().session(id).is_some() {
+        if !self.hold_object(id) {
             self.give_keyboard(id);
-        } else {
-            self.active = None;
         }
         self.raise(id);
     }
@@ -66,8 +66,7 @@ impl App {
     }
 
     pub(in crate::app) fn raise(&mut self, id: &str) {
-        if self.doc.current().stack().last().is_some_and(|i| i.id() != id) {
-            self.doc.current_mut().raise(id);
+        if self.doc.current_mut().raise(id) {
             self.touch();
         }
     }
@@ -82,6 +81,7 @@ impl App {
             held,
             frames,
             area,
+            still: None,
             before: self.doc.current().layout(),
             guides: Vec::new(),
             moved: false,
@@ -108,10 +108,12 @@ impl App {
             && !m.alt
             && let Some(area) = mv.area
         {
-            let w = self.doc.current();
-            let still = w.items().filter(|i| !mv.frames.contains_key(i.id()) && !w.is_collapsed(i.group()));
-            let others: Vec<_> = still.map(|i| i.rect()).collect();
-            let (sx, sy, guides) = snap(area.translated(dx, dy), &others, 7.0 / zoom);
+            let (w, frames) = (self.doc.current(), &mv.frames);
+            let still = mv.still.get_or_insert_with(|| {
+                let still = |i: &model::Item<'_>| !frames.contains_key(i.id()) && !w.is_collapsed(i.group());
+                w.items().filter(still).map(|i| i.rect()).collect()
+            });
+            let (sx, sy, guides) = snap(area.translated(dx, dy), still, 7.0 / zoom);
             (dx, dy) = (dx + sx, dy + sy);
             mv.guides = guides;
         }

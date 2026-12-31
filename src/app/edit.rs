@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::{App, Start};
-use crate::geometry::{self as geo, Rect, bounds, free_slot};
+use crate::geometry::{self as geo, Rect, bounds};
 use crate::model::{self, Group, Item, Session, Workspace};
 use crate::objects::Object;
 
@@ -13,8 +13,17 @@ impl App {
         self.selected_group = None;
     }
 
-    /// Applies a layout edit and records it for undo.
+    /// Selects copies that were just made. None of them gets the keyboard.
+    pub(super) fn select_copies(&mut self, ids: Vec<String>) {
+        self.selection = ids;
+        self.selected_group = None;
+        self.active = None;
+    }
+
+    /// Applies a layout edit and records it for undo. What was typed in an object is a step of its own,
+    /// before this one.
     pub(super) fn edit_layout(&mut self, f: impl FnOnce(&mut model::Workspace)) {
+        self.end_edit();
         let before = self.doc.current().layout();
         f(self.doc.current_mut());
         self.record(before);
@@ -85,7 +94,9 @@ impl App {
             w.stack().iter().map(|i| i.id().to_owned()).filter(|i| all.contains_key(i)).collect();
         // The last one ends up furthest, which keeps their own order.
         if front {
-            ids.iter().for_each(|id| w.raise(id));
+            for id in &ids {
+                w.raise(id);
+            }
         } else {
             ids.iter().rev().for_each(|id| w.lower(id));
         }
@@ -130,8 +141,7 @@ impl App {
         let w = self.doc.current();
         let chosen: Vec<_> = w.stack().into_iter().filter(|i| ids.iter().any(|id| id == i.id())).collect();
         let Some(area) = bounds(chosen.iter().map(Item::rect)) else { return };
-        let taken: Vec<_> = w.items().map(|i| i.rect()).collect();
-        let to = free_slot((area.w, area.h), area.center(), &taken);
+        let to = w.free_slot((area.w, area.h), area.center());
         let (dx, dy) = (to.x - area.x, to.y - area.y);
         let mut sessions = Vec::new();
         let mut objects = Vec::new();
@@ -159,9 +169,7 @@ impl App {
         if !objects.is_empty() {
             self.add_objects(objects);
         }
-        self.selection = copies;
-        self.selected_group = None;
-        self.active = None;
+        self.select_copies(copies);
         if let Some(id) = keyboard {
             self.give_keyboard(&id);
         }

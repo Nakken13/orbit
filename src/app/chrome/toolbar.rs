@@ -107,12 +107,7 @@ impl App {
                     if icon_button(ui, Icon::Group, &self.tip(Action::Group)).clicked() {
                         self.group_selection();
                     }
-                    let names = if terminals == n {
-                        ["Duplicate terminal", "Close terminal"]
-                    } else {
-                        ["Duplicate", "Delete"]
-                    };
-                    if icon_button(ui, Icon::Plus, &self.tip_as(names[0], Action::Duplicate)).clicked() {
+                    if icon_button(ui, Icon::Plus, &self.tip(Action::Duplicate)).clicked() {
                         self.duplicate(&ids);
                     }
                     if n == 1 {
@@ -125,7 +120,7 @@ impl App {
                         }
                         menu(&r, |ui| self.context_menu(ui));
                     }
-                    if icon_button(ui, Icon::Close, &self.tip_as(names[1], Action::CloseTerminal)).clicked() {
+                    if icon_button(ui, Icon::Close, &self.tip(Action::CloseTerminal)).clicked() {
                         self.request_close(ids);
                     }
                 });

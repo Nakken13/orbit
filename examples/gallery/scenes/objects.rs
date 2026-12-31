@@ -8,7 +8,11 @@ use orbit::settings::Action;
 use super::{SCENE, Scene, four, on_screen};
 use crate::stage::{Spot, Stage, Step};
 
-const PLAN: &str = "Release plan\n\n1. Merge the checkout flow once its tests pass.\n2. Freeze the search index.\n3. Tell support about the new address form before Friday.";
+const PLAN: &str = "Release plan
+
+1. Merge the checkout flow once its tests pass.
+2. Freeze the search index.
+3. Tell support about the new address form before Friday.";
 const NOTES: [&str; 3] = [
     "Postal codes come from the shared service. Do not validate them twice.",
     "Überprüfen: déjà vu, naïve, 日本語, emoji 🚀",

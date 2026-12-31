@@ -17,16 +17,6 @@ pub fn note(ui: &mut Ui, text: &str, x: f64, y: f64) -> String {
     id
 }
 
-fn place(ui: &Ui, id: &str) -> Rect {
-    ui.app.doc.current().items().find(|i| i.id() == id).unwrap().rect()
-}
-
-pub fn inside(ui: &Ui, id: &str, fx: f64, fy: f64) -> Pos2 {
-    let r = place(ui, id);
-    let p = ui.app.doc.current().camera.to_screen(point(r.x + r.w * fx, r.y + r.h * fy));
-    pos2(p.x as f32, p.y as f32)
-}
-
 fn act(ui: &mut Ui, action: Action) {
     ui.app.trigger(action);
     ui.frame(vec![]);
@@ -49,17 +39,17 @@ fn a_mixed_selection_moves_together_and_undo_is_one_step() {
     let mut ui = Ui::new();
     let t = ui.add("t", &["idle"], 100.0);
     let (a, b) = (note(&mut ui, "a", 600.0, 100.0), note(&mut ui, "b", 900.0, 100.0));
-    let before = [&t, &a, &b].map(|id| place(&ui, id));
+    let before = [&t, &a, &b].map(|id| ui.rect(id));
     ui.app.select(vec![t.clone(), a.clone()]);
-    let (from, by) = (inside(&ui, &a, 0.5, 0.5), vec2(30.0, 200.0));
+    let (from, by) = (ui.at(&a, 0.5, 0.5), vec2(30.0, 200.0));
     drag(&mut ui, from, by);
-    assert!(shifted(before[0], place(&ui, &t), by), "the terminal");
-    assert!(shifted(before[1], place(&ui, &a), by), "the object");
-    assert_eq!(place(&ui, &b), before[2], "not selected");
+    assert!(shifted(before[0], ui.rect(&t), by), "the terminal");
+    assert!(shifted(before[1], ui.rect(&a), by), "the object");
+    assert_eq!(ui.rect(&b), before[2], "not selected");
     act(&mut ui, Action::Undo);
-    assert_eq!([&t, &a, &b].map(|id| place(&ui, id)), before);
+    assert_eq!([&t, &a, &b].map(|id| ui.rect(id)), before);
     act(&mut ui, Action::Redo);
-    assert!(shifted(before[0], place(&ui, &t), by) && shifted(before[1], place(&ui, &a), by));
+    assert!(shifted(before[0], ui.rect(&t), by) && shifted(before[1], ui.rect(&a), by));
 }
 
 #[test]
@@ -67,28 +57,28 @@ fn a_terminal_takes_the_selected_objects_with_it() {
     let mut ui = Ui::new();
     let t = ui.add("t", &["idle"], 100.0);
     let a = note(&mut ui, "a", 600.0, 100.0);
-    let before = place(&ui, &a);
+    let before = ui.rect(&a);
     ui.app.select(vec![t.clone(), a.clone()]);
     let (from, by) = (ui.header(&t), vec2(30.0, 200.0));
     drag(&mut ui, from, by);
-    assert!(shifted(before, place(&ui, &a), by));
+    assert!(shifted(before, ui.rect(&a), by));
 }
 
 #[test]
 fn a_click_selects_an_object_and_a_drag_of_another_moves_that_one_only() {
     let mut ui = Ui::new();
     let (a, b) = (note(&mut ui, "a", 100.0, 200.0), note(&mut ui, "b", 500.0, 200.0));
-    ui.click(inside(&ui, &a, 0.5, 0.5));
+    ui.click(ui.at(&a, 0.5, 0.5));
     assert_eq!(ui.app.selected(), [a.as_str()]);
     ui.modifiers = CTRL;
-    ui.click(inside(&ui, &b, 0.5, 0.5));
+    ui.click(ui.at(&b, 0.5, 0.5));
     ui.modifiers = Modifiers::NONE;
     assert_eq!(ui.app.selected(), [a.clone(), b.clone()]);
-    ui.click(inside(&ui, &b, 0.5, 0.5));
+    ui.click(ui.at(&b, 0.5, 0.5));
     assert_eq!(ui.app.selected(), [b.as_str()], "a plain click narrows the selection");
-    let (from, was) = (inside(&ui, &a, 0.5, 0.5), place(&ui, &b));
+    let (from, was) = (ui.at(&a, 0.5, 0.5), ui.rect(&b));
     drag(&mut ui, from, vec2(0.0, 150.0));
-    assert_eq!((ui.app.selected(), place(&ui, &b)), (&[a][..], was));
+    assert_eq!((ui.app.selected(), ui.rect(&b)), (&[a][..], was));
 }
 
 #[test]
@@ -104,7 +94,7 @@ fn the_pointer_reaches_what_is_on_top() {
     ui.click(ui.at(&t, 0.2, 0.5));
     ui.click(over);
     assert_eq!(ui.app.selected(), [t]);
-    ui.click(inside(&ui, &n, 0.9, 0.9));
+    ui.click(ui.at(&n, 0.9, 0.9));
     ui.click(over);
     assert_eq!(ui.app.selected(), [n]);
 }
@@ -132,11 +122,11 @@ fn a_dragged_group_takes_its_objects_with_it() {
     let title = pos2(g.rect.x as f32 + 100.0, g.rect.y as f32 + 15.0);
     w.groups.push(g);
     ui.frame(vec![]);
-    let (before, by) = (place(&ui, &n), vec2(40.0, 200.0));
+    let (before, by) = (ui.rect(&n), vec2(40.0, 200.0));
     drag(&mut ui, title, by);
-    assert!(shifted(before, place(&ui, &n), by));
+    assert!(shifted(before, ui.rect(&n), by));
     act(&mut ui, Action::Undo);
-    assert_eq!(place(&ui, &n), before);
+    assert_eq!(ui.rect(&n), before);
 }
 
 #[test]
@@ -144,9 +134,9 @@ fn a_moving_frame_snaps_to_objects() {
     let mut ui = Ui::new();
     ui.app.settings.snapping = true;
     let (a, b) = (note(&mut ui, "a", 200.0, 100.0), note(&mut ui, "b", 700.0, 500.0));
-    let from = inside(&ui, &b, 0.5, 0.5);
+    let from = ui.at(&b, 0.5, 0.5);
     drag(&mut ui, from, vec2(-496.0, 0.0));
-    assert_eq!(place(&ui, &b).x, place(&ui, &a).x, "4 points beside the edge of the other");
+    assert_eq!(ui.rect(&b).x, ui.rect(&a).x, "4 points beside the edge of the other");
 }
 
 #[test]
@@ -161,7 +151,7 @@ fn objects_without_terminals_are_not_an_empty_workspace() {
 
 /// Where the right edge of a frame is held.
 fn right_edge(ui: &Ui, id: &str) -> Pos2 {
-    inside(ui, id, 1.0, 0.5) - vec2(1.0, 0.0)
+    ui.at(id, 1.0, 0.5) - vec2(1.0, 0.0)
 }
 
 #[test]
@@ -170,26 +160,26 @@ fn resizing_one_of_several_resizes_all_and_undo_is_one_step() {
     let t = ui.add("t", &["size", "30"], 100.0);
     ui.wait(&t, "size 40x12");
     let (a, b) = (note(&mut ui, "a", 600.0, 100.0), note(&mut ui, "b", 1000.0, 100.0));
-    let before = [&t, &a, &b].map(|id| place(&ui, id));
+    let before = [&t, &a, &b].map(|id| ui.rect(id));
     ui.app.select(vec![t.clone(), a.clone()]);
     let from = right_edge(&ui, &a);
     drag(&mut ui, from, vec2(80.0, 0.0));
-    assert_eq!(place(&ui, &a), Rect { w: before[1].w + 80.0, ..before[1] });
-    assert_eq!(place(&ui, &t), Rect { w: before[0].w + 80.0, ..before[0] }, "10 whole cells");
-    assert_eq!(place(&ui, &b), before[2]);
+    assert_eq!(ui.rect(&a), Rect { w: before[1].w + 80.0, ..before[1] });
+    assert_eq!(ui.rect(&t), Rect { w: before[0].w + 80.0, ..before[0] }, "10 whole cells");
+    assert_eq!(ui.rect(&b), before[2]);
     ui.wait(&t, "size 50x12");
     act(&mut ui, Action::Undo);
-    assert_eq!([&t, &a, &b].map(|id| place(&ui, id)), before);
+    assert_eq!([&t, &a, &b].map(|id| ui.rect(id)), before);
 }
 
 #[test]
 fn an_object_keeps_a_smallest_size_and_its_other_edge() {
     let mut ui = Ui::new();
     let a = note(&mut ui, "a", 600.0, 300.0);
-    let before = place(&ui, &a);
-    let left = inside(&ui, &a, 0.0, 0.5) + vec2(1.0, 0.0);
+    let before = ui.rect(&a);
+    let left = ui.at(&a, 0.0, 0.5) + vec2(1.0, 0.0);
     drag(&mut ui, left, vec2(900.0, 0.0));
-    let after = place(&ui, &a);
+    let after = ui.rect(&a);
     assert!(after.w >= 40.0 && after.w < before.w, "{after:?}");
     assert_eq!(after.right(), before.right());
 }
@@ -198,13 +188,13 @@ fn an_object_keeps_a_smallest_size_and_its_other_edge() {
 fn an_edge_brought_back_leaves_the_size_as_it_was() {
     let mut ui = Ui::new();
     let a = note(&mut ui, "a", 600.0, 300.0);
-    let (before, from) = (place(&ui, &a), right_edge(&ui, &a));
+    let (before, from) = (ui.rect(&a), right_edge(&ui, &a));
     ui.button(from, PointerButton::Primary, true);
     ui.frame(vec![Event::PointerMoved(from + vec2(90.0, 0.0))]);
-    assert_eq!(place(&ui, &a).w, before.w + 90.0);
+    assert_eq!(ui.rect(&a).w, before.w + 90.0);
     ui.frame(vec![Event::PointerMoved(from)]);
     ui.button(from, PointerButton::Primary, false);
-    assert_eq!(place(&ui, &a), before);
+    assert_eq!(ui.rect(&a), before);
 }
 
 #[test]
@@ -284,7 +274,7 @@ fn duplicates_of_a_mixed_selection_keep_its_arrangement() {
     let mut ui = Ui::new();
     let t = ui.add("t", &["idle"], 100.0);
     let a = note(&mut ui, "a", 600.0, 150.0);
-    let (rt, ra) = (place(&ui, &t), place(&ui, &a));
+    let (rt, ra) = (ui.rect(&t), ui.rect(&a));
     ui.app.select(vec![t.clone(), a.clone()]);
     act(&mut ui, Action::Duplicate);
     let w = ui.app.doc.current();
@@ -325,7 +315,7 @@ fn grouping_takes_objects_and_keeps_groups_that_hold_only_objects() {
     let new = w.groups.iter().find(|g| g.id != ideas).unwrap();
     assert_eq!(w.object(&notes[0]).unwrap().group.as_ref(), Some(&new.id));
     assert_eq!(w.object(&notes[1]).unwrap().group.as_ref(), Some(&ideas));
-    let r = place(&ui, &notes[0]);
+    let r = ui.rect(&notes[0]);
     assert!(new.rect.x < r.x && new.rect.bottom() > r.bottom(), "the frame surrounds the object");
     act(&mut ui, Action::Undo);
     let w = ui.app.doc.current();
@@ -356,7 +346,7 @@ fn a_group_of_objects_is_duplicated_and_ungrouped_with_them() {
 fn arranging_places_objects_beside_terminals() {
     let (mut ui, shells, notes, _) = with_a_group_of_objects();
     let apart = |ui: &Ui, ids: &[&String]| {
-        let all: Vec<Rect> = ids.iter().map(|id| place(ui, id)).collect();
+        let all: Vec<Rect> = ids.iter().map(|id| ui.rect(id)).collect();
         all.iter().enumerate().all(|(i, a)| all[i + 1..].iter().all(|b| !a.intersects(b)))
     };
     let all = [&shells[0], &shells[1], &notes[0], &notes[1]];
@@ -381,13 +371,13 @@ fn the_menu_of_an_object_changes_its_height_and_deletes_it() {
     let (a, b) = (note(&mut ui, "a", 300.0, 300.0), note(&mut ui, "b", 400.0, 340.0));
     let top = |ui: &Ui| ui.app.doc.current().stack().last().unwrap().id().to_owned();
     assert_eq!(top(&ui), b);
-    ui.menu_at(inside(&ui, &a, 0.1, 0.2));
+    ui.menu_at(ui.at(&a, 0.1, 0.2));
     ui.click_text("Bring to front");
     assert_eq!(top(&ui), a);
-    ui.menu_at(inside(&ui, &a, 0.1, 0.2));
+    ui.menu_at(ui.at(&a, 0.1, 0.2));
     ui.click_text("Send to back");
     assert_eq!(top(&ui), b);
-    ui.menu_at(inside(&ui, &a, 0.1, 0.2));
+    ui.menu_at(ui.at(&a, 0.1, 0.2));
     ui.click_text("Delete");
     let w = ui.app.doc.current();
     assert!(w.object(&a).is_none() && w.object(&b).is_some());
@@ -398,14 +388,29 @@ fn a_whole_selection_comes_to_the_front_in_its_order() {
     let mut ui = Ui::new();
     let [a, b, c] = [100.0, 400.0, 700.0].map(|x| note(&mut ui, "n", x, 300.0));
     ui.app.select(vec![b.clone(), a.clone()]);
-    ui.menu_at(inside(&ui, &a, 0.5, 0.5));
+    ui.menu_at(ui.at(&a, 0.5, 0.5));
     ui.click_text("Bring to front");
     let pile: Vec<String> = ui.app.doc.current().stack().iter().map(|i| i.id().to_owned()).collect();
     assert_eq!(pile, [c.clone(), a.clone(), b.clone()]);
-    ui.menu_at(inside(&ui, &a, 0.5, 0.5));
+    ui.menu_at(ui.at(&a, 0.5, 0.5));
     ui.click_text("Send to back");
     let pile: Vec<String> = ui.app.doc.current().stack().iter().map(|i| i.id().to_owned()).collect();
     assert_eq!(pile, [a, b, c]);
+}
+
+#[test]
+fn actions_are_named_after_what_is_selected() {
+    let mut ui = Ui::new();
+    let t = ui.add("t", &["idle"], 100.0);
+    let a = note(&mut ui, "a", 600.0, 300.0);
+    for (chosen, name, other) in [(&t, "Close terminal", "Delete"), (&a, "Delete", "Close terminal")] {
+        ui.app.select(vec![chosen.clone()]);
+        ui.show(Action::Palette);
+        ui.text(name);
+        ui.settle();
+        assert_eq!((ui.texts(name).len(), ui.texts(other).len()), (2, 0), "typed and found: {name}");
+        ui.key(eframe::egui::Key::Escape, Modifiers::NONE);
+    }
 }
 
 #[test]
@@ -419,7 +424,7 @@ fn deleting_a_workspace_counts_its_objects() {
     ui.wait_text("0 terminals and 2 objects");
 }
 
-fn says(ui: &Ui, id: &str) -> String {
+pub fn says(ui: &Ui, id: &str) -> String {
     match &ui.app.doc.current().object(id).unwrap().content {
         Content::Text { text } => text.as_str().to_owned(),
         Content::Unknown(raw) => raw.json().to_owned(),
@@ -433,7 +438,7 @@ fn double_click(ui: &mut Ui, at: Pos2) {
 }
 
 pub fn double_click_on(ui: &mut Ui, id: &str) {
-    double_click(ui, inside(ui, id, 0.5, 0.5));
+    double_click(ui, ui.at(id, 0.5, 0.5));
 }
 
 /// Copying objects and pasting them. `canvas::objects::clipboard` selects these tests.
@@ -516,7 +521,7 @@ mod clipboard {
         let a = note(&mut ui, "a", 600.0, 100.0);
         let idle = ui.screen(&t);
         ui.app.activate(Some(&t));
-        ui.menu_at(inside(&ui, &a, 0.5, 0.5));
+        ui.menu_at(ui.at(&a, 0.5, 0.5));
         ui.click_text("Copy");
         ui.app.activate(Some(&t));
         ui.menu_at(pos2(1200.0, 700.0));

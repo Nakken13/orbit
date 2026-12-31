@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 
 use super::{App, canvas};
-use crate::geometry::{self as geo, Camera, Point, bounds, point};
+use crate::geometry::{self as geo, Camera, Card, Point, bounds, point};
 use crate::model;
 use crate::theme::motion;
 pub(super) use trail::{Trail, Way};
@@ -37,6 +37,17 @@ impl App {
 
     fn view_size(&self) -> Point {
         point(self.view.w, self.view.h)
+    }
+
+    /// Card of a terminal in use, as it would be at this zoom.
+    pub(super) fn card_at(&self, s: &model::Session, zoom: f64) -> Card {
+        Card {
+            w: s.rect.w * zoom,
+            h: s.rect.h * zoom,
+            cell: f64::from(self.cell.y) * zoom,
+            scale: self.ctx.pixels_per_point().into(),
+            in_use: true,
+        }
     }
 
     /// Where the camera goes, or where it is. The middle of a flight is not a view to return to.

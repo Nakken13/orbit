@@ -23,20 +23,15 @@ impl App {
     }
 
     fn item(&mut self, ui: &mut Ui, a: Action) {
-        self.item_as(ui, a.label(), a);
-    }
-
-    /// For an action that has another name in this place.
-    fn item_as(&mut self, ui: &mut Ui, label: &str, a: Action) {
-        if self.chosen(ui, label, a) {
+        if self.chosen(ui, a) {
             self.actions.push(a);
         }
     }
 
-    /// Entry with the shortcut of an action, for a menu that already says what the action is for.
-    fn chosen(&self, ui: &mut Ui, label: &str, a: Action) -> bool {
+    /// Entry of an action, for a menu that already says what the action is for.
+    fn chosen(&self, ui: &mut Ui, a: Action) -> bool {
         let shortcut = self.settings.shortcut(a).map(|s| s.to_string());
-        Entry::new(label).shortcut(shortcut).show(ui).clicked()
+        Entry::new(self.label(a)).shortcut(shortcut).show(ui).clicked()
     }
 
     /// What can be made at a place. The first entry has the keyboard when the menu `opens`.
@@ -62,7 +57,7 @@ impl App {
     fn canvas_menu(&mut self, ui: &mut Ui) {
         self.item(ui, Action::NewTerminal);
         // Not the action, which would paste into a terminal that is still active.
-        if self.chosen(ui, Action::Paste.label(), Action::Paste) {
+        if self.chosen(ui, Action::Paste) {
             self.paste_objects();
         }
         self.item(ui, Action::FitAll);
@@ -93,10 +88,10 @@ impl App {
             // Its menu keeps the keyboard.
             self.active = Some(id.to_owned());
             // Also when it is too small to be typed in, where the actions are for the canvas.
-            if self.chosen(ui, Action::Copy.label(), Action::Copy) {
+            if self.chosen(ui, Action::Copy) {
                 self.copy_text(id);
             }
-            if self.chosen(ui, Action::Paste.label(), Action::Paste) {
+            if self.chosen(ui, Action::Paste) {
                 self.paste_into(id.to_owned());
             }
             if Entry::new("Select all").show(ui).clicked()
@@ -157,12 +152,12 @@ impl App {
             self.begin_edit(id);
         }
         self.item(ui, Action::Copy);
-        self.item_as(ui, "Duplicate", Action::Duplicate);
+        self.item(ui, Action::Duplicate);
         self.item(ui, Action::Group);
         ui.separator();
         self.height_and_alignment(ui, id);
         ui.separator();
-        self.item_as(ui, "Delete", Action::CloseTerminal);
+        self.item(ui, Action::CloseTerminal);
     }
 
     fn height_and_alignment(&mut self, ui: &mut Ui, id: &str) {

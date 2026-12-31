@@ -452,9 +452,8 @@ impl App {
     }
 
     fn run(&mut self, action: Action) {
-        use Action::{Arrange, CloseTerminal, Duplicate, Group, Redo, Undo};
-        if matches!(action, Arrange | CloseTerminal | Duplicate | Group | Redo | Undo) {
-            // What was typed in an object is a step of its own, before this one.
+        if matches!(action, Action::Redo | Action::Undo) {
+            // What was typed in an object is the newest step.
             self.end_edit();
         }
         match action {

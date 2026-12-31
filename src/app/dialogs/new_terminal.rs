@@ -68,12 +68,7 @@ impl App {
     fn open_new_of(&mut self, kind: Kind, group: Option<String>) {
         let w = self.doc.current();
         // The folder of the terminal in use is the most likely one.
-        let near = self
-            .active
-            .as_ref()
-            .or(self.selection.first())
-            .and_then(|i| w.session(i))
-            .and_then(|s| s.cwd.clone());
+        let near = self.chosen_terminal().and_then(|id| w.session(&id)?.cwd.clone());
         let dir = group
             .as_ref()
             .and_then(|g| w.group(g)?.dir.clone().or_else(|| w.members(g).find_map(|s| s.cwd.clone())))
@@ -405,8 +400,7 @@ impl App {
             near = near.filter(|p| g.rect.contains(*p)).or(Some(g.rect.center()));
         }
         if let Some(near) = near {
-            let taken: Vec<_> = w.items().map(|i| i.rect()).collect();
-            s.rect = geo::free_slot(self.default_size(), near, &taken);
+            s.rect = w.free_slot(self.default_size(), near);
         }
         Ok(s)
     }

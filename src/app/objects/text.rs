@@ -17,13 +17,29 @@ impl Face for Text {
         }
         let inner = r.shrink(space::S * zoom);
         let font = theme::ui_font(size::zoomed(size::BODY, zoom));
-        let words = p.layout(self.as_str().to_owned(), font, theme::TEXT, inner.width());
+        let words = beginning(self.as_str(), inner.height() / font.size, inner.width() / font.size);
+        let words = p.layout(words.to_owned(), font, theme::TEXT, inner.width());
         p.with_clip_rect(inner.intersect(p.clip_rect())).galley(inner.min, words, theme::TEXT);
     }
 
     fn editor(&self) -> Option<Box<dyn Editor>> {
         Some(Box::new(Draft { text: self.as_str().to_owned(), kept: self.clone() }))
     }
+}
+
+/// At least what shows in a frame, whose height and width are given in sizes of the font: the rest of a
+/// long text would be laid out for nothing, again at each step of a zoom.
+fn beginning(text: &str, rows: f32, width: f32) -> &str {
+    /// More than fit side by side, even of the narrowest letters.
+    const LETTERS: f32 = 8.0;
+    let rows = rows.ceil().max(1.0) as usize;
+    let most = rows * (width * LETTERS).ceil().max(1.0) as usize;
+    let mut lines = 0;
+    let end = text.char_indices().enumerate().find_map(|(n, (at, c))| {
+        lines += usize::from(c == '\n');
+        if n == most { Some(at) } else { (lines == rows).then(|| at + c.len_utf8()) }
+    });
+    &text[..end.unwrap_or(text.len())]
 }
 
 struct Draft {
@@ -44,5 +60,19 @@ impl Editor for Draft {
         };
         self.kept = text.clone();
         Ok(Some(Content::Text { text }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_what_may_show_is_laid_out() {
+        assert_eq!(beginning("a\nb\nc\nd", 2.0, 10.0), "a\nb\n");
+        assert_eq!(beginning("a\nb", 9.0, 10.0), "a\nb");
+        let long = "é".repeat(5000);
+        let cut = beginning(&long, 3.0, 10.0);
+        assert!(cut.chars().count() >= 3 * 40 && cut.len() < 1000, "{} characters", cut.chars().count());
     }
 }

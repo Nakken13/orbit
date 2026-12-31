@@ -543,13 +543,11 @@ mod owner {
     use orbit::objects::Content;
 
     use super::*;
-    use crate::canvas::objects::{double_click_on, inside, note};
+    use crate::canvas::objects::{double_click_on, note, says};
 
-    fn says(ui: &Ui, id: &str) -> String {
-        match &ui.app.doc.current().object(id).unwrap().content {
-            Content::Text { text } => text.as_str().to_owned(),
-            Content::Unknown(_) => unreachable!(),
-        }
+    fn button(pos: eframe::egui::Pos2, pressed: bool) -> Event {
+        let (button, modifiers) = (PointerButton::Primary, Modifiers::NONE);
+        Event::PointerButton { pos, button, pressed, modifiers }
     }
 
     /// A terminal that shows every byte, and an object that was moved: that is the step to undo.
@@ -558,7 +556,7 @@ mod owner {
         let t = ui.add("t", &["raw"], 100.0);
         ui.wait(&t, "raw ready");
         let n = note(&mut ui, "", 700.0, 200.0);
-        let from = inside(&ui, &n, 0.5, 0.5);
+        let from = ui.at(&n, 0.5, 0.5);
         ui.drag(from, from + eframe::egui::vec2(0.0, 100.0), PointerButton::Primary);
         assert_eq!(moved(&ui, &n), 100.0);
         (ui, t, n)
@@ -627,7 +625,7 @@ mod owner {
                 }
                 assert!(!ui.app.dialog_open(), "no question about the lines");
                 assert_eq!(ui.app.doc.current().objects.len(), 3, "one more for each press of the key");
-                std::thread::sleep(Duration::from_millis(100));
+                wait_for_nothing(&mut ui);
                 assert_eq!(ui.screen(&t), idle);
             }
         }
@@ -647,12 +645,12 @@ mod owner {
         let (mut ui, t, n) = both();
         let idle = ui.screen(&t);
         ui.app.activate(Some(&t));
-        let edge = inside(&ui, &n, 1.0, 0.5);
+        let edge = ui.at(&n, 1.0, 0.5);
         ui.drag(edge, edge + eframe::egui::vec2(40.0, 0.0), PointerButton::Primary);
         assert_eq!(ui.app.selected(), [n.as_str()]);
         ui.key(Key::C, CTRL);
         assert!(ui.app.test_clipboard.as_ref().unwrap().contains("orbit_objects"));
-        std::thread::sleep(Duration::from_millis(100));
+        wait_for_nothing(&mut ui);
         assert_eq!(ui.screen(&t), idle, "Ctrl+C would end its program");
     }
 
@@ -663,13 +661,13 @@ mod owner {
             let idle = ui.screen(&t);
             ui.app.activate(Some(&t));
             ui.modifiers = m;
-            ui.click(inside(&ui, &n, 0.5, 0.5));
+            ui.click(ui.at(&n, 0.5, 0.5));
             assert_eq!(ui.app.selected().len(), 2);
             ui.click(ui.header(&t));
             assert_eq!(ui.app.selected(), [n.as_str()]);
             ui.key(Key::C, CTRL);
             assert!(ui.app.test_clipboard.as_ref().unwrap().contains("orbit_objects"));
-            std::thread::sleep(Duration::from_millis(100));
+            wait_for_nothing(&mut ui);
             assert_eq!(ui.screen(&t), idle);
         }
     }
@@ -692,12 +690,14 @@ mod owner {
         let (mut ui, t, n) = both();
         double_click_on(&mut ui, &n);
         let pos = ui.at(&t, 0.5, 0.6);
-        let button = |pressed| {
-            let (button, modifiers) = (PointerButton::Primary, Modifiers::NONE);
-            Event::PointerButton { pos, button, pressed, modifiers }
-        };
         let text = |t: &str| Event::Text(t.into());
-        ui.frame(vec![text("before"), Event::PointerMoved(pos), button(true), button(false), text("k")]);
+        ui.frame(vec![
+            text("before"),
+            Event::PointerMoved(pos),
+            button(pos, true),
+            button(pos, false),
+            text("k"),
+        ]);
         ui.settle();
         assert_eq!((ui.app.edited(), says(&ui, &n)), (None, "before".to_owned()));
         ui.wait(&t, "<6b>");
@@ -773,13 +773,9 @@ mod owner {
         let (mut ui, t, n) = both();
         double_click_on(&mut ui, &n);
         let pos = ui.at(&t, 0.5, 0.6);
-        let button = |pressed| {
-            let (button, modifiers) = (PointerButton::Primary, Modifiers::NONE);
-            Event::PointerButton { pos, button, pressed, modifiers }
-        };
         let mut input = ui.input(vec![Event::Text("before".into())]);
         ui.app.raw_input_hook(&ui.ctx, &mut input);
-        for e in [Event::PointerMoved(pos), button(true), button(false), Event::Text("k".into())] {
+        for e in [Event::PointerMoved(pos), button(pos, true), button(pos, false), Event::Text("k".into())] {
             input.events.push(e);
             ui.app.raw_input_hook(&ui.ctx, &mut input);
         }

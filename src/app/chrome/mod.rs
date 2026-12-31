@@ -49,11 +49,17 @@ impl App {
     }
 
     fn tip(&self, a: Action) -> String {
-        self.tip_as(a.label(), a)
+        let label = self.label(a);
+        self.settings.shortcut(a).map_or_else(|| label.to_owned(), |s| format!("{label} ({s})"))
     }
 
-    /// For an action that has another name in this place.
-    fn tip_as(&self, label: &str, a: Action) -> String {
-        self.settings.shortcut(a).map_or_else(|| label.to_owned(), |s| format!("{label} ({s})"))
+    /// Name of an action, which depends on what is selected.
+    pub(super) fn label(&self, a: Action) -> &'static str {
+        let objects = || self.selection.iter().any(|id| self.doc.current().object(id).is_some());
+        match a {
+            Action::CloseTerminal if objects() => "Delete",
+            Action::Duplicate if objects() => "Duplicate",
+            a => a.label(),
+        }
     }
 }

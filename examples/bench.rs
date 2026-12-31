@@ -2,8 +2,9 @@
 //!
 //! Scenarios: idle, active (steady output), flood (one terminal), floods (all), hidden (all flood,
 //! off-screen), overview, camera (continuous zoom and pan), latency, drag (200 of 1000 objects), churn,
-//! minimized, claude (fake Claude Code sessions in every state). `bench set` runs the standard ones, `bench compare` applies
-//! the budgets. Figures cover the Orbit process unless their name starts with `child`.
+//! minimized, claude (fake Claude Code sessions in every state). `bench set` runs the standard ones,
+//! `bench compare` applies the budgets. Figures cover the Orbit process unless their name starts with
+//! `child`.
 
 #[path = "bench/cli.rs"]
 mod cli;

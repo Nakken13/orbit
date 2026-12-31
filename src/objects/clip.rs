@@ -27,11 +27,14 @@ struct Copied {
     content: Content,
 }
 
-/// What this build cannot read is no longer than a text may be. A text over the limit is such a content.
-fn fits(content: &Content) -> bool {
-    match content {
-        Content::Text { .. } => true,
-        Content::Unknown(raw) => raw.json().len() <= MAX_TEXT,
+impl Clip {
+    /// What this build cannot read is no longer than a text may be. A text over the limit is such a content.
+    fn fits(&self) -> bool {
+        let fits = |o: &Copied| match &o.content {
+            Content::Text { .. } => true,
+            Content::Unknown(raw) => raw.json().len() <= MAX_TEXT,
+        };
+        self.objects.len() <= MAX_COPIED && self.objects.iter().all(fits)
     }
 }
 
@@ -47,7 +50,7 @@ pub enum Refusal {
 pub fn encode<'a>(objects: impl Iterator<Item = &'a Object>) -> Option<String> {
     let copy = |o: &Object| Copied { rect: o.rect, content: o.content.clone() };
     let clip = Clip { orbit_objects: VERSION, objects: objects.map(copy).collect() };
-    if clip.objects.len() > MAX_COPIED || !clip.objects.iter().all(|o| fits(&o.content)) {
+    if !clip.fits() {
         return None;
     }
     serde_json::to_string(&clip).ok().filter(|t| t.len() <= MAX_BYTES)
@@ -70,7 +73,7 @@ pub fn decode(text: &str) -> Result<Vec<Object>, Refusal> {
         return Err(Refusal::Newer);
     }
     let clip: Clip = serde_json::from_str(text).map_err(|_| Refusal::Foreign)?;
-    if clip.objects.len() > MAX_COPIED || !clip.objects.iter().all(|o| fits(&o.content)) {
+    if !clip.fits() {
         return Err(Refusal::TooLarge);
     }
     if clip.objects.is_empty() || clip.objects.iter().any(|o| !o.rect.is_valid()) {

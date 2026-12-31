@@ -62,7 +62,7 @@ impl App {
                 items.push(Item {
                     icon: Icon::ChevronRight,
                     color: theme::SECONDARY,
-                    label: a.label().into(),
+                    label: self.label(*a).into(),
                     detail: self.settings.shortcut(*a).map(|s| s.to_string()).unwrap_or_default(),
                     go: Go::Action(*a),
                 });

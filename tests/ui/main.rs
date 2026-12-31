@@ -365,7 +365,7 @@ impl Ui {
     }
 
     fn rect(&self, id: &str) -> Rect {
-        self.app.doc.current().session(id).unwrap().rect
+        self.app.doc.current().item(id).unwrap().rect()
     }
 
     /// Screen position inside a session, as fractions of its frame.

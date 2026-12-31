@@ -2,7 +2,7 @@
 
 use super::App;
 use super::dialogs::Dialog;
-use crate::geometry::{bounds, free_slot};
+use crate::geometry::bounds;
 use crate::model::Item;
 use crate::objects::clip::{self, Refusal};
 
@@ -87,15 +87,12 @@ impl App {
             }
         };
         let Some(area) = bounds(objects.iter().map(|o| o.rect)) else { return };
-        let taken: Vec<_> = self.doc.current().items().map(|i| i.rect()).collect();
         let middle = self.heading().visible(self.view.w, self.view.h).center();
-        let to = free_slot((area.w, area.h), middle, &taken);
+        let to = self.doc.current().free_slot((area.w, area.h), middle);
         for o in &mut objects {
             o.rect = o.rect.translated(to.x - area.x, to.y - area.y);
         }
-        self.selection = objects.iter().map(|o| o.id.clone()).collect();
-        self.selected_group = None;
-        self.active = None;
+        self.select_copies(objects.iter().map(|o| o.id.clone()).collect());
         self.add_objects(objects);
         self.reveal_area(to);
     }

@@ -3,7 +3,7 @@
 mod layout;
 mod terminal;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
@@ -129,11 +129,7 @@ impl App {
 
     /// Menu of a session or an object. An object takes the keyboard from the terminal in use.
     pub(in crate::app) fn menu_of(&mut self, id: String) -> Menu {
-        if self.doc.current().object(&id).is_none() {
-            return Menu::Session(id);
-        }
-        self.active = None;
-        Menu::Object(id)
+        if self.hold_object(&id) { Menu::Object(id) } else { Menu::Session(id) }
     }
 
     pub(super) fn gestures(&mut self, ui: &Ui, response: &egui::Response) {
@@ -232,9 +228,7 @@ impl App {
                 self.begin_move(at, Held::Group(id, rect), frames);
             }
             Hit::Edge(id, edge) => {
-                if self.doc.current().object(&id).is_some() {
-                    self.active = None;
-                }
+                self.hold_object(&id);
                 if !self.selection.contains(&id) {
                     self.select_only(&id);
                 }
@@ -289,9 +283,9 @@ impl App {
                     let w = self.doc.current();
                     let caught =
                         w.items().filter(|i| i.rect().intersects(&area) && !w.is_collapsed(i.group()));
-                    let mut chosen = keep.clone();
-                    chosen.extend(caught.map(|i| i.id().to_owned()).filter(|id| !keep.contains(id)));
-                    self.selection = chosen;
+                    let kept: HashSet<&str> = keep.iter().map(String::as_str).collect();
+                    let new = caught.map(|i| i.id()).filter(|id| !kept.contains(id)).map(str::to_owned);
+                    self.selection = keep.iter().cloned().chain(new).collect();
                 }
                 Gesture::Marquee { from, keep }
             }

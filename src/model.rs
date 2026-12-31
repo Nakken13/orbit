@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::geometry::{Camera, Point, Rect, bounds};
+use crate::geometry::{Camera, Point, Rect, bounds, free_slot};
 use crate::objects::Object;
 use crate::persist::{Saved, Step};
 use crate::platform::{is_uuid, uuid_v4};
@@ -306,6 +306,11 @@ impl Workspace {
         self.items().filter(wanted).max_by_key(Item::order)
     }
 
+    /// Free place for something new near a point.
+    pub fn free_slot(&self, size: (f64, f64), near: Point) -> Rect {
+        free_slot(size, near, &self.items().map(|i| i.rect()).collect::<Vec<_>>())
+    }
+
     /// Sessions and objects, back to front.
     pub fn stack(&self) -> Vec<Item<'_>> {
         let mut items: Vec<_> = self.items().collect();
@@ -325,12 +330,14 @@ impl Workspace {
         top
     }
 
-    pub fn raise(&mut self, id: &str) {
-        if self.stack().last().is_some_and(|i| i.id() == id) {
-            return;
+    /// Whether it was not at the top already.
+    pub fn raise(&mut self, id: &str) -> bool {
+        if self.stack().last().is_none_or(|i| i.id() == id) {
+            return false;
         }
         let top = self.place_sessions();
         self.place(id, top.saturating_add(1));
+        true
     }
     pub fn lower(&mut self, id: &str) {
         if self.stack().first().is_some_and(|i| i.id() == id) {
