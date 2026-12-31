@@ -9,6 +9,7 @@ use orbit::app::status::Kind as Status;
 use orbit::app::{App, Start};
 use orbit::geometry::Rect as World;
 use orbit::model::{Kind, Session};
+use orbit::settings::Action;
 
 use super::super::tool;
 use super::*;
@@ -190,6 +191,37 @@ fn a_quiet_terminal_is_read_once() {
     assert_eq!(made(&ui), before);
 }
 
+/// Sizes that are seen for one frame are not worth an excerpt, and the text would jump with each of them.
+#[test]
+fn an_excerpt_is_not_made_again_while_the_camera_moves() {
+    let mut ui = Ui::new();
+    let text: Vec<String> = (1..=16).map(|n| "x".repeat(n)).collect();
+    let id = agent(&mut ui, &text.join("\r\n"));
+    assert_eq!(lines(&ui, &id), (9..=16).collect::<Vec<_>>());
+    let before = made(&ui);
+    // Two steps of a zoom that still show a preview, then the camera rests.
+    let zoom = |ui: &mut Ui, zoom: f64| {
+        ui.app.trigger(Action::ZoomIn);
+        ui.until_drawn("the zoom", |ui| ui.app.doc.current().camera.zoom >= zoom);
+    };
+    ui.app.settings.reduced_motion = false;
+    zoom(&mut ui, 0.49);
+    assert_eq!(made(&ui), before, "the camera moves");
+    ui.until("the camera to rest", |a| !a.camera_flying());
+    ui.frame(vec![]);
+    assert_eq!(made(&ui), before + 1);
+    assert_eq!(lines(&ui, &id), (6..=16).collect::<Vec<_>>(), "a larger card has more lines");
+    let before = made(&ui);
+    ui.app.focus_session(&id);
+    let mut frames = 0;
+    ui.until_drawn("the terminal", |ui| {
+        assert_eq!(made(ui), before);
+        frames += 1;
+        !compact(ui, &id)
+    });
+    assert!(frames > 2, "the flight was seen");
+}
+
 #[test]
 fn a_hidden_terminal_costs_nothing() {
     let mut ui = Ui::new();
@@ -360,21 +392,29 @@ mod action {
         assert!(frame(&ui, &id).contains(ui.texts("Resume")[0]));
     }
 
+    /// Double click on Answer without a pause. Nothing if the computer was too slow for a double click.
+    fn double_click(reduced: bool) -> Option<(Ui, String, eframe::egui::Pos2, Camera)> {
+        let mut ui = Ui::new();
+        let id = add(&mut ui, Kind::Claude, ASKS);
+        state(&mut ui, &id, Status::Permission);
+        ui.wait(&id, "Allow this?");
+        preview(&mut ui, &id);
+        hover(&mut ui, &id);
+        let (at, from) = (ui.texts("Answer")[0], ui.app.doc.current().camera);
+        ui.app.settings.reduced_motion = reduced;
+        ui.button(at, PointerButton::Primary, true);
+        let start = Instant::now();
+        for pressed in [false, true, false] {
+            ui.button(at, PointerButton::Primary, pressed);
+        }
+        (start.elapsed() < Duration::from_millis(350)).then_some((ui, id, at, from))
+    }
+
     #[test]
     fn a_double_click_on_answer_sends_nothing_and_does_not_stop_half_way() {
         for reduced in [true, false] {
-            let mut ui = Ui::new();
-            let id = add(&mut ui, Kind::Claude, ASKS);
-            state(&mut ui, &id, Status::Permission);
-            ui.wait(&id, "Allow this?");
-            preview(&mut ui, &id);
-            hover(&mut ui, &id);
-            let at = ui.texts("Answer")[0];
-            ui.app.settings.reduced_motion = reduced;
-            ui.click(at);
-            ui.frame(vec![]);
-            ui.button(at, PointerButton::Primary, true);
-            ui.button(at, PointerButton::Primary, false);
+            let done = (0..10).find_map(|_| double_click(reduced));
+            let (mut ui, id, at, from) = done.expect("two clicks within 400 ms");
             ui.until_drawn("the terminal", |ui| {
                 !ui.app.camera_flying() && level(ui, &id) == Detail::Interactive
             });
@@ -385,6 +425,10 @@ mod action {
             assert!(ui.app.terminal(&id).unwrap().mode().intersects(TermMode::MOUSE_MODE));
             ui.click(at);
             ui.wait(&id, "PRESSED");
+            ui.app.settings.reduced_motion = true;
+            ui.app.trigger(Action::Back);
+            ui.until_drawn("the view of before", |ui| level(ui, &id) == Detail::Preview);
+            assert_eq!(ui.app.doc.current().camera, from, "and no view from the middle of the flight");
         }
     }
 }

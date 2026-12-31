@@ -8,6 +8,7 @@ mod preview;
 mod rename;
 
 use std::collections::HashSet;
+use std::time::Duration;
 
 use eframe::egui::{CornerRadius, Painter, Pos2, Rect, Sense, Shape, StrokeKind, Ui, pos2, vec2};
 
@@ -31,6 +32,9 @@ pub(super) use rename::Rename;
 const CORNER: f32 = 14.0;
 const OUTSIDE: f32 = 5.0;
 const WITHIN: f32 = 4.0;
+/// Time and distance between the two presses of a double click, as on the rest of the canvas, in `input`.
+const DOUBLE_CLICK: Duration = Duration::from_millis(400);
+const SAME_PLACE: f32 = 5.0;
 /// Under this zoom two cards side by side leave less than 12 points between them.
 const NEAR: f32 = 0.5;
 
@@ -168,7 +172,7 @@ impl App {
         if level == Detail::Preview && hovered {
             self.paint_action(ui, s, r, status);
         }
-        self.hold_second_press(ui, s);
+        self.go_where_pressed(ui, s);
         if level != Detail::Interactive
             && let Some(l) = self.live.get_mut(&s.id)
         {

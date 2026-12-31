@@ -40,10 +40,11 @@ The level of a card (interactive, preview, overview) comes from the height of it
 pixels and from its size on screen (`src/geometry/detail.rs`), with a margin to leave a level. It is held
 while the camera or a gesture moves, then changes once.
 
-A preview is an excerpt of the grid: the last rows that say something, in a size that does not follow the
-zoom. One cache holds the geometry of all excerpts (`src/app/canvas/card/preview.rs`), at most 16 MB. The one
-drawn the longest ago leaves first, and those on screen share the room, so none is made again at each frame.
-An excerpt is made again only after output, at most four times per second, and never for a hidden terminal.
+A preview is an excerpt of the grid: the last rows that say something, at least 11 points high. One cache
+holds the geometry of all excerpts (`src/app/canvas/card/preview.rs`), at most 16 MB. The one drawn the
+longest ago leaves first, and those on screen share the room, so none is made again at each frame. An
+excerpt is made again after output, at most four times per second, and never for a hidden terminal. While
+the camera moves it keeps its size, then is made once for the new one.
 
 Input: `raw_input_hook` sends keys either to the UI or to the single active terminal, never both. What has
 the keyboard (`Owner`) decides which shortcuts may act; the rule is in `docs/orbit-2/PRODUCT_SPEC.md` § Keyboard.

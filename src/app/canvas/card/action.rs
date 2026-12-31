@@ -1,9 +1,10 @@
 //! What a card offers: buttons of a terminal that does not run, and the one action of a preview.
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-use eframe::egui::{Align, Pos2, Rect, Ui, Vec2, pos2, vec2};
+use eframe::egui::{Align, Area, Id, Order, Pos2, Rect, Sense, Ui, Vec2, pos2, vec2};
 
+use super::{DOUBLE_CLICK, SAME_PLACE};
 use crate::app::canvas::input::Gesture;
 use crate::app::controls::{Button, DIALOG_BUTTON};
 use crate::app::status::{Kind, Status};
@@ -13,14 +14,13 @@ use crate::model::Session;
 use crate::settings::Action;
 use crate::theme::space;
 
-/// Time and distance between the two presses of a double click, as on the canvas.
-const DOUBLE: (Duration, f32) = (Duration::from_millis(400), 5.0);
-
 /// Press of an action that brings the user to a terminal. It may be the first of a double click.
 pub struct Pressed {
     id: String,
     at: Pos2,
     when: Instant,
+    /// Frames since then. The camera leaves in the second one.
+    frames: u32,
 }
 
 /// The one thing to do about a preview.
@@ -56,7 +56,8 @@ impl App {
         let resp = self.frame_button(ui, place, &s.id, label);
         button.paint(ui, &resp);
         if resp.clicked() {
-            self.act(s, label, resp.interact_pointer_pos());
+            // Pressed with the keyboard, it has no place of its own.
+            self.act(s, label, resp.interact_pointer_pos().unwrap_or(place.center()));
         }
         if label == "Answer" {
             resp.on_hover_text("Goes to the terminal, where you answer. Orbit sends nothing.");
@@ -93,19 +94,17 @@ impl App {
             let resp = self.frame_button(ui, r, &s.id, label);
             button.paint(ui, &resp);
             if resp.clicked() {
-                self.act(s, label, resp.interact_pointer_pos());
+                self.act(s, label, r.center());
             }
         }
     }
 
-    fn act(&mut self, s: &Session, label: &str, at: Option<Pos2>) {
+    fn act(&mut self, s: &Session, label: &str, at: Pos2) {
         self.give_keyboard(&s.id);
         match label {
             "Focus" | "Answer" => {
-                self.canvas.pressed = at.map(|at| Pressed { id: s.id.clone(), at, when: Instant::now() });
                 self.select_only(&s.id);
-                // Not now: the cards after this one would be drawn by another camera.
-                self.actions.push(Action::FocusTerminal);
+                self.canvas.pressed = Some(Pressed { id: s.id.clone(), at, when: Instant::now(), frames: 0 });
             }
             "Resume conversation" | "Resume" => self.start(&s.id, Start::Resume),
             "Settings" => self.actions.push(Action::Settings),
@@ -120,24 +119,32 @@ impl App {
         self.ctx.request_repaint();
     }
 
-    /// The second press of a double click on an action stops the flight that the first one began, and could
-    /// press something in the program that is by then under the pointer. The flight goes on instead.
-    pub(super) fn hold_second_press(&mut self, ui: &Ui, s: &Session) {
-        let Some(first) = self.canvas.pressed.as_ref().filter(|f| f.id == s.id) else { return };
-        let left = DOUBLE.0.saturating_sub(first.when.elapsed());
-        if left.is_zero() {
-            self.canvas.pressed = None;
-            return;
-        }
-        let near = Rect::from_center_size(first.at, Vec2::splat(2.0 * DOUBLE.1));
-        self.canvas.buttons.push(near);
-        // Without a frame at the end, the area would stay closed to a later click.
-        ui.ctx().request_repaint_after(left);
-        let at = ui.input(|i| i.pointer.primary_pressed().then(|| i.pointer.interact_pos()).flatten());
-        if at.is_some_and(|at| near.contains(at)) {
+    /// Leaves for the terminal. The second press of a double click would stop the flight, or press something in
+    /// the program that is by then under the pointer, so an area above the canvas takes it. egui lets no area
+    /// be pressed in its first frame: until then the canvas ignores the place, and the camera waits.
+    pub(super) fn go_where_pressed(&mut self, ui: &Ui, s: &Session) {
+        let Some(first) = self.canvas.pressed.as_mut().filter(|f| f.id == s.id) else { return };
+        first.frames += 1;
+        if first.frames == 2 {
+            // Not now: the cards after this one would be drawn by another camera.
             self.actions.push(Action::FocusTerminal);
             self.ctx.request_repaint();
         }
+        let left = DOUBLE_CLICK.saturating_sub(first.when.elapsed());
+        if left.is_zero() && first.frames > 1 {
+            self.canvas.pressed = None;
+            return;
+        }
+        let near = Rect::from_center_size(first.at, Vec2::splat(2.0 * SAME_PLACE));
+        self.canvas.buttons.push(near);
+        Area::new(Id::unique("second press"))
+            .fixed_pos(near.min)
+            .order(Order::Middle)
+            .constrain(false)
+            .fade_in(false)
+            .show(ui.ctx(), |ui| ui.allocate_response(near.size(), Sense::CLICK));
+        // Without a frame at the end, the place would stay closed to a later click.
+        ui.ctx().request_repaint_after(left);
     }
 }
 

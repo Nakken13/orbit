@@ -37,7 +37,7 @@ pub(super) fn origin(r: Rect, ppp: f32) -> Pos2 {
 }
 
 impl App {
-    /// The last useful rows of a terminal, in a legible size that does not follow the zoom.
+    /// The last useful rows of a terminal, in the size of a caption or in its own when that is larger.
     pub(super) fn paint_excerpt(&mut self, p: &Painter, s: &Session, r: Rect) {
         // Only the border of the card reaches into the window.
         if !p.clip_rect().is_positive() {
@@ -52,10 +52,11 @@ impl App {
             .max(self.cell * self.doc.current().camera.zoom as f32);
         let cols = ((room.width() / cell.x).ceil() as usize).clamp(1, grid.cols.into());
         let rows = ((room.height() / cell.y) as usize).clamp(1, grid.rows.into());
+        let moving = self.camera_flying();
         let previews = &mut self.canvas.previews;
         let spec = Spec::new(cell, self.ratio, ppp, rows, cols, CursorLook::None);
         let glyphs = &mut self.glyphs;
-        let mesh = previews.get(live.run, origin(r, ppp), spec, shown, term, glyphs, &self.ctx);
+        let mesh = previews.get(live.run, origin(r, ppp), spec, moving, shown, term, glyphs, &self.ctx);
         p.add(Shape::Mesh(mesh));
     }
 
@@ -104,13 +105,15 @@ impl Previews {
         self.limit / shown.max(1) / SIGN
     }
 
-    /// Made again when the terminal has printed, but not more often than [`PACE`] allows.
+    /// Made again when the terminal has printed, but not more often than [`PACE`] allows. While the camera is
+    /// `moving` it keeps its size: others would be seen for one frame, and the text would jump at each.
     #[allow(clippy::too_many_arguments)]
     pub fn get(
         &mut self,
         run: u64,
         origin: Pos2,
-        spec: Spec,
+        mut spec: Spec,
+        moving: bool,
         shown: usize,
         term: &Terminal,
         glyphs: &mut Glyphs,
@@ -118,7 +121,11 @@ impl Previews {
     ) -> Arc<Mesh> {
         self.drawn += 1;
         let (generation, epoch) = (term.generation(), glyphs.epoch());
-        if let Some(k) = self.kept.get_mut(&run).filter(|k| (k.epoch, k.spec) == (epoch, spec)) {
+        let kept = self.kept.get_mut(&run).filter(|k| (k.epoch, k.spec.ppp) == (epoch, spec.ppp));
+        if moving && let Some(k) = &kept {
+            spec = k.spec;
+        }
+        if let Some(k) = kept.filter(|k| k.spec == spec) {
             let wait = PACE.saturating_sub(k.made.elapsed());
             let changed = k.generation != generation;
             if !changed || !wait.is_zero() {
