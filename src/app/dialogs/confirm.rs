@@ -7,8 +7,9 @@ use crate::app::controls::{Button, actions, safe};
 use crate::app::status::count;
 use crate::app::widgets::hint;
 use crate::app::{App, Live};
+use crate::claude::state::AgentState;
 use crate::icons;
-use crate::model::Session;
+use crate::model::{Kind, Session};
 use crate::theme::{self, icon};
 
 /// Terminals named in a question.
@@ -24,8 +25,8 @@ pub(in crate::app) fn contents(terminals: usize, objects: usize) -> String {
 struct Question<'a> {
     /// Names what would be lost.
     title: String,
-    /// Terminals that would be ended.
-    running: Vec<&'a Session>,
+    /// Terminals named one by one, each with what is lost.
+    listed: Vec<&'a Session>,
     consequence: String,
     /// Label of the button that does it.
     action: &'a str,
@@ -36,7 +37,7 @@ impl App {
     fn ask(&self, ctx: &Context, q: &Question<'_>) -> Option<bool> {
         let (answer, dismissed) = modal(ctx, 400.0, |ui| {
             title(ui, &q.title);
-            self.list_running(ui, &q.running);
+            self.list(ui, &q.listed);
             ui.label(&q.consequence);
             let mut answer = None;
             actions(ui, |ui| {
@@ -57,18 +58,51 @@ impl App {
         running.filter_map(|id| self.doc.locate(id)).map(|(_, s)| s).collect()
     }
 
-    fn list_running(&self, ui: &mut Ui, running: &[&Session]) {
-        for s in running.iter().take(NAMED) {
-            let st = self.status(s);
-            ui.horizontal(|ui| {
-                let (r, _) = ui.allocate_exact_size(Vec2::splat(icon::BAR), Sense::hover());
-                icons::draw(ui.painter(), st.kind.icon(), r, st.kind.color());
-                ui.label(RichText::new(&s.name).color(theme::TEXT));
-                ui.label(RichText::new(st.words()).color(theme::SECONDARY));
+    /// What the end of a session loses, or keeps. `None` when its program has ended and leaves nothing.
+    fn loss(&self, s: &Session) -> Option<&'static str> {
+        if s.kind.is_claude() {
+            // Without hooks it may have a long one, also once it has ended.
+            let known = self
+                .hub
+                .as_ref()
+                .is_some_and(|h| h.view(&s.id).is_none_or(|v| v.snapshot.state != AgentState::Unknown));
+            return Some(match &s.conversation {
+                Some(_) => "Its conversation can be resumed",
+                None if known => "It has no conversation to resume yet",
+                None => "Orbit does not know its conversation",
             });
         }
-        if running.len() > NAMED {
-            hint(ui, format!("and {} more", running.len() - NAMED));
+        let pty = self.terminal(&s.id).map(|t| t.pty()).filter(|p| p.is_running())?;
+        Some(match s.kind {
+            Kind::Custom { .. } => "Its program is running",
+            // The shell itself is one of them.
+            _ if pty.process_ids().len() > 1 => "A program started from it is running",
+            _ => "No program started from it is running",
+        })
+    }
+
+    fn list(&self, ui: &mut Ui, sessions: &[&Session]) {
+        for s in sessions.iter().take(NAMED) {
+            let st = self.status(s);
+            ui.horizontal_top(|ui| {
+                let (r, _) = ui.allocate_exact_size(Vec2::splat(icon::BAR), Sense::hover());
+                icons::draw(ui.painter(), st.kind.icon(), r, st.kind.color());
+                ui.vertical(|ui| {
+                    // Lines of text, not controls: the two of one terminal stay together.
+                    ui.spacing_mut().interact_size.y = 0.0;
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(&s.name).color(theme::TEXT));
+                        ui.label(RichText::new(st.words()).color(theme::SECONDARY));
+                    });
+                    if let Some(loss) = self.loss(s) {
+                        hint(ui, loss);
+                    }
+                });
+            });
+        }
+        if sessions.len() > NAMED {
+            hint(ui, format!("and {} more", sessions.len() - NAMED));
         }
     }
 
@@ -87,7 +121,7 @@ impl App {
             (format!("Close {who}?"), "Close", "")
         } else {
             let title = format!("Close {who} and delete {}?", count(objects.len(), "object"));
-            (title, "Close and delete", " Undo brings back the objects only.")
+            (title, "Close and delete", "Undo brings back the objects only.")
         };
         let running = self.running(ids);
         let ends = |who: &str, them: &str| {
@@ -101,11 +135,61 @@ impl App {
             (n, all) if n == all => ends("Their processes are", "them"),
             (n, _) => ends(&format!("{n} of them are"), "them"),
         };
-        let consequence = ends + "Claude conversations can be resumed later." + undo;
-        let q = Question { title, running, consequence, action };
+        let consequence = ends + undo;
+        let q = Question { title, listed: running, consequence: consequence.trim_end().into(), action };
         let Some(yes) = self.ask(ctx, &q) else { return Outcome::Keep };
         if yes {
-            self.delete(ids);
+            self.close_items(ids);
+        }
+        Outcome::Close
+    }
+
+    pub(super) fn close_ended_dialog(&mut self, ctx: &Context, ids: &mut Vec<String>) -> Outcome {
+        // One that was started again meanwhile is no longer concerned.
+        let ended = self.ended();
+        ids.retain(|id| ended.contains(id));
+        let title = match ids.as_slice() {
+            [] => return Outcome::Close,
+            [id] => format!("Close {}?", self.name_of(id)),
+            all => format!("Close {}?", count(all.len(), "ended terminal")),
+        };
+        let q = Question {
+            title,
+            listed: ids.iter().filter_map(|id| self.doc.current().session(id)).collect(),
+            consequence: "The output is lost. Files are not touched.".into(),
+            action: "Close",
+        };
+        let Some(yes) = self.ask(ctx, &q) else { return Outcome::Keep };
+        if yes {
+            self.close_items(ids);
+        }
+        Outcome::Close
+    }
+
+    pub(super) fn restart_dialog(&mut self, ctx: &Context, id: &str) -> Outcome {
+        let Some((_, s)) = self.doc.locate(id) else { return Outcome::Close };
+        let next = match (&s.kind, &s.conversation, &s.startup) {
+            (Kind::Claude, Some(_), _) => "Then a new process resumes the conversation.",
+            (Kind::Claude, None, _) => "Then a new process begins a new conversation.",
+            (Kind::Custom { .. }, ..) => "Then the same program starts again.",
+            (_, _, Some(_)) => "Then a new shell runs its first command again.",
+            _ => "Then a new shell starts.",
+        };
+        let running = self.running(&[id.to_owned()]);
+        let ends = if running.is_empty() {
+            "Its process has ended."
+        } else {
+            "Orbit asks its process to exit, and ends it after five seconds."
+        };
+        let q = Question {
+            title: format!("Restart {}?", s.name),
+            listed: running,
+            consequence: format!("{ends} {next}"),
+            action: "Restart",
+        };
+        let Some(yes) = self.ask(ctx, &q) else { return Outcome::Keep };
+        if yes {
+            self.restart(id);
         }
         Outcome::Close
     }
@@ -117,7 +201,7 @@ impl App {
             "{n} {processes} started by this terminal will be ended immediately. Unsaved work in {them} is lost."
         );
         let title = format!("End all processes of {}?", self.name_of(id));
-        let q = Question { title, running: vec![], consequence, action: "End processes" };
+        let q = Question { title, listed: vec![], consequence, action: "End processes" };
         let Some(yes) = self.ask(ctx, &q) else { return Outcome::Keep };
         if yes && let Some(t) = self.terminal(id) {
             t.pty().kill_tree();
@@ -131,7 +215,7 @@ impl App {
         let consequence = "Running terminals will be closed. Your layout is saved and Claude conversations can be resumed next time.";
         let q = Question {
             title: "Quit Orbit?".into(),
-            running: self.running(&ids),
+            listed: self.running(&ids),
             consequence: consequence.into(),
             action: "Quit",
         };
@@ -154,7 +238,7 @@ impl App {
             if running.is_empty() { "" } else { " Running programs are ended." }
         );
         let title = format!("Delete workspace {}?", w.name);
-        let q = Question { title, running, consequence, action: "Delete" };
+        let q = Question { title, listed: running, consequence, action: "Delete" };
         let Some(yes) = self.ask(ctx, &q) else { return Outcome::Keep };
         if yes && self.doc.workspaces.len() > 1 {
             for id in &ids {
@@ -174,7 +258,7 @@ impl App {
         let holds = contents(t.sessions.len(), t.objects.len());
         let q = Question {
             title: format!("Delete template {}?", t.name),
-            running: vec![],
+            listed: vec![],
             consequence: format!(
                 "Its layout of {holds} is removed from Orbit. Workspaces made from it stay."
             ),

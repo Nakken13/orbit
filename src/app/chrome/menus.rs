@@ -84,6 +84,19 @@ impl App {
         ui.separator();
         self.item(ui, Action::Undo);
         self.item(ui, Action::Redo);
+        ui.separator();
+        let last = self.last_closed();
+        let none = last.is_none().then_some("No terminal was closed since Orbit started");
+        if Entry::new("Reopen closed terminal").blocked(none).show(ui).clicked()
+            && let Some(id) = last
+        {
+            self.reopen(&[id]);
+        }
+        let ended = self.ended();
+        let none = ended.is_empty().then_some("No program has ended in this workspace");
+        if Entry::new("Close ended terminals").blocked(none).show(ui).clicked() {
+            self.dialog = Some(Dialog::CloseEnded(ended));
+        }
     }
 
     fn session_menu(&mut self, ui: &mut Ui, id: &str) {
@@ -113,6 +126,9 @@ impl App {
             self.dialog = Some(Dialog::rename_session(&s));
         }
         self.item(ui, Action::Duplicate);
+        if Entry::new("Duplicate with changes").show(ui).clicked() {
+            self.open_new_like(&s);
+        }
         if let Some(d) = s.cwd.clone() {
             if Entry::new("New terminal in this folder").show(ui).clicked() {
                 self.open_new_in(d.clone(), Kind::PowerShell, None);
@@ -146,8 +162,13 @@ impl App {
         if !running && Entry::new("Start new").show(ui).clicked() {
             self.start(id, Start::Fresh);
         }
-        if running && Entry::new("End all its processes").danger().show(ui).clicked() {
-            self.dialog = Some(Dialog::Kill(id.to_owned()));
+        if running {
+            if Entry::new("Restart").show(ui).clicked() {
+                self.dialog = Some(Dialog::Restart(id.to_owned()));
+            }
+            if Entry::new("End all its processes").danger().show(ui).clicked() {
+                self.dialog = Some(Dialog::Kill(id.to_owned()));
+            }
         }
         self.item(ui, Action::CloseTerminal);
     }

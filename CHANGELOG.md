@@ -19,6 +19,9 @@ What changes for the user, newest first. Nothing has been released yet: Orbit is
 - The menu of a group starts its stopped terminals. A template that was just opened offers to start its terminals and shows their commands.
 - When the settings of Claude Code turn hooks off, the session is Unknown and says why, instead of keeping a state that nothing updates.
 - F2 renames the selected terminal or group, on the canvas.
+- Restart in the menu of a running terminal. The new process starts only when the old one has ended, and Claude resumes its conversation.
+- Duplicate with changes opens New terminal with the configuration of a terminal filled in.
+- The menu of the canvas closes all terminals whose program has ended, after showing which, and reopens closed terminals until you quit Orbit, with a new process.
 - Settings can restore the default of one shortcut, and a conflict stays shown beside its action.
 - A damaged file with a good backup opens a question that offers to restore it. The last three saves are kept.
 
@@ -41,6 +44,7 @@ What changes for the user, newest first. Nothing has been released yet: Orbit is
 - What is added, pasted or duplicated inside the frame of a group joins the group.
 - An ended program shows its exit code, in red when it is not zero.
 - Questions before closing, ending or deleting name the terminal, workspace or template.
+- Questions about running terminals say what is lost: a command that is running, or a conversation and whether it can be resumed.
 - Notices move away from the line where you type.
 - Saved workspaces and templates use format 2. The first change keeps the original as `workspaces.v1.json`; Orbit 0.1.0 does not open the new format.
 - Orbit's hook bridge also sends the names of the model and of its effort level to Orbit, on the same computer.

@@ -3,8 +3,15 @@
 use orbit::model::Template;
 use orbit::settings::Action;
 
-use super::{SCENE, Scene, TEN, fit_then, four, grid, on_screen, one, ten, two_workspaces};
+use super::{Demo, Does, SCENE, Scene, TEN, fit_then, four, grid, on_screen, one, ten, two_workspaces};
 use crate::stage::{Spot, Step};
+
+const ENDED: [Demo; 4] = [
+    ("Checkout flow", "storefront", "feat/checkout", Does::Work),
+    ("Test run", "storefront", "main", Does::Exit),
+    ("Dev server", "storefront", "main", Does::Shell),
+    ("Build", "storefront", "main", Does::End),
+];
 
 pub const SCENES: &[Scene] = &[
     Scene {
@@ -40,6 +47,39 @@ pub const SCENES: &[Scene] = &[
         build: four,
         show: |_| close(4),
         shows: "Close 4 terminals?",
+        ..SCENE
+    },
+    Scene {
+        name: "confirm-restart",
+        build: four,
+        show: |_| {
+            let mut steps = on_screen(Step::Menu(Spot::Session(0, 0.3, 0.3)));
+            steps.push(Step::Click(Spot::Text("Restart")));
+            steps
+        },
+        shows: "Restart Checkout flow?",
+        ..SCENE
+    },
+    Scene {
+        name: "confirm-close-ended",
+        build: |s| grid(s, &ENDED, 2),
+        show: |_| {
+            let mut steps = on_screen(Step::Menu(Spot::World(-100.0, 570.0)));
+            steps.push(Step::Click(Spot::Text("Close ended terminals")));
+            steps
+        },
+        shows: "Close 2 ended terminals?",
+        ..SCENE
+    },
+    Scene {
+        name: "duplicate-with-changes",
+        build: four,
+        show: |_| {
+            let mut steps = on_screen(Step::Menu(Spot::Session(0, 0.3, 0.3)));
+            steps.push(Step::Click(Spot::Text("Duplicate with changes")));
+            steps
+        },
+        shows: "Conversation",
         ..SCENE
     },
     Scene {

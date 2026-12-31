@@ -74,6 +74,10 @@ acknowledgements and snoozes. The order of its rows is made when it opens, for a
 
 Closing: the console is closed, the program gets a grace period, then only its own process is ended.
 Quitting waits for terminals that are still closing.
+`App::start` never starts a session whose last program is still ending or being created: it waits, so restarting
+and reopening cannot give one conversation to two processes. What the user launched from it, such as an editor,
+goes on.
+The last 20 closed sessions stay in memory, never on disk, and are reopened through the launch queue.
 
 The inspector takes a strip at the right: `App::view` is what remains, so fit, focus and the marks of sessions
 out of view keep clear of it. It follows `Hub::feed` and measures the processes of one session every 2 s on a
@@ -114,7 +118,7 @@ Each frame lays out a few texts at most; a note whose text has to wait shows its
 
 Objects and sessions share one pile through `order`. A session without `order` was just added and lies on
 top. The undo history holds, for objects, only what each edit changed, including the whole object when it was
-created or deleted; an ended terminal never comes back.
+created or deleted; undo never brings a closed terminal back.
 
 The selection holds sessions and objects alike, and every layout edit applies to both. A new kind of object
 adds a variant to `Content` and implements `Face`; selection, moves, sizes, copies and undo come with it.
