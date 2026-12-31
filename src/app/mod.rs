@@ -42,6 +42,7 @@ use crate::terminal::{NEVER, Terminal, Waker};
 use crate::theme;
 use camera::{Flight, Trail, Way};
 use canvas::Step;
+use chrome::empty::Gestures;
 use chrome::notices::{Notice, Notices};
 use dialogs::Dialog;
 use restore::{Offer, Opening, Restored};
@@ -222,6 +223,7 @@ pub struct App {
     inspector: inspector::Inspector,
     choice: Option<dialogs::Choice>,
     notices: Notices,
+    gestures: Gestures,
     allow_close: bool,
     clipboard: Option<arboard::Clipboard>,
     /// Stands in for the system clipboard in tests, which must not touch the user's own.
@@ -268,7 +270,9 @@ impl App {
     pub fn with_dir(ctx: &Context, dir: PathBuf) -> Self {
         let mut opening = Opening::default();
         let settings: Settings = opening.load(&dir, Restored::Settings).unwrap_or_default();
-        let doc: Document = opening.load(&dir, Restored::Document).unwrap_or_default();
+        let saved: Option<Document> = opening.load(&dir, Restored::Document);
+        let first = saved.is_none() && opening.is_clean();
+        let doc = saved.unwrap_or_default();
         let reopen = restore::Reopen::new(opening.load_memory(&dir), &doc);
         let Opening { mut problems, offers, held, read_only } = opening;
         ctx.set_fonts(theme::fonts(settings.font_family.as_deref()));
@@ -334,6 +338,7 @@ impl App {
             inspector: inspector::Inspector::default(),
             choice: None,
             notices: Notices::default(),
+            gestures: if first { Gestures::First } else { Gestures::Hidden },
             allow_close: false,
             clipboard: None,
             test_clipboard: None,

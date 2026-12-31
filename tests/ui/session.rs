@@ -76,9 +76,10 @@ fn closing_while_a_frame_is_late_asks_too() {
 fn favorite_folders_survive_a_restart_and_fill_the_dialog() {
     let mut ui = Ui::new();
     let home = PathBuf::from(std::env::var_os("USERPROFILE").unwrap());
-    // Name, folder, star: the dialog starts in the user folder.
+    // Name, folder, star.
     ui.key(Key::N, CTRL_SHIFT);
     ui.key(Key::Tab, Modifiers::NONE);
+    ui.text(&home.display().to_string());
     ui.key(Key::Tab, Modifiers::NONE);
     ui.key(Key::Space, Modifiers::NONE);
     assert_eq!(ui.app.settings.favorites, std::slice::from_ref(&home));

@@ -1,4 +1,6 @@
-//! Notices, questions before something is lost, and what panels show instead of their content.
+//! Notices, questions before something is lost, what panels show instead of their content, and the first run.
+
+mod onboarding;
 
 use std::fs::File;
 use std::os::windows::fs::OpenOptionsExt;

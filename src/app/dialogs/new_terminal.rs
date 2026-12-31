@@ -51,6 +51,8 @@ pub struct New {
     more: bool,
     pub(super) missing: Vec<PathBuf>,
     error: Option<String>,
+    /// A copy of a session without a folder, which may stay without one.
+    bare: bool,
     /// It came by itself, and the user has not done anything in it yet.
     pub(super) unasked: bool,
 }
@@ -118,7 +120,8 @@ impl App {
             .and_then(|g| w.group(g)?.dir.clone().or_else(|| w.members(g).find_map(|s| s.cwd.clone())))
             .or(near)
             .or_else(|| w.sessions.last().and_then(|s| s.cwd.clone()))
-            .or_else(|| std::env::var_os("USERPROFILE").map(PathBuf::from));
+            .or_else(|| self.recent_folders().into_iter().next())
+            .or_else(|| self.settings.favorites.first().cloned());
         dir.unwrap_or_default()
     }
 
@@ -153,6 +156,7 @@ impl App {
             more: false,
             missing: Vec::new(),
             error: None,
+            bare: false,
             unasked: false,
         })));
         self.check_favorites();
@@ -166,6 +170,7 @@ impl App {
         self.open_new_in(s.cwd.clone().unwrap_or_default(), s.kind.clone(), s.group.clone());
         let Some(Dialog::New(n)) = &mut self.dialog else { return };
         n.name = name;
+        n.bare = s.cwd.is_none();
         n.near = Some(s.rect.center());
         n.size = Some((s.rect.w, s.rect.h));
         n.startup = s.startup.clone().unwrap_or_default();
@@ -298,7 +303,13 @@ impl App {
             });
             field(ui, "Folder", |ui| {
                 let buttons = 3.0 * (space::S + icon::HIT);
-                Field::new(&mut n.folder).path().width(ui.available_width() - buttons).show(ui);
+                // Claude reads and changes what is in its folder, so that one is never left to chance.
+                let hint = match n.choice {
+                    _ if n.bare => "None",
+                    Choice::Claude => "C:\\projects\\my-app",
+                    _ => "Your user folder",
+                };
+                Field::new(&mut n.folder).hint(hint).path().width(ui.available_width() - buttons).show(ui);
                 self.favorite_star(ui, n);
                 if icon_button(ui, Icon::Folder, "Browse").clicked() {
                     self.pick_folder();
@@ -447,6 +458,9 @@ impl App {
                 args: n.args.lines().filter(|l| !l.is_empty()).map(Into::into).collect(),
             },
         };
+        if cwd.is_none() && kind.is_claude() && !n.bare {
+            return Err("Choose a folder".into());
+        }
         let w = self.doc.current();
         let base = match n.name.trim() {
             "" => cwd
@@ -455,6 +469,8 @@ impl App {
                 .map_or_else(|| kind.label().to_owned(), |f| f.to_string_lossy().into_owned()),
             name => name.chars().filter(|c| !c.is_control()).take(80).collect(),
         };
+        let home = || std::env::var_os("USERPROFILE").filter(|_| !n.bare).map(PathBuf::from);
+        let cwd = cwd.or_else(home);
         let mut s = Session::new(w.unique_name(&base), kind, cwd, geo::Rect::default());
         let optional = |v: &str| Some(v.trim().to_owned()).filter(|v| !v.is_empty());
         if n.choice == Choice::Claude {

@@ -3,6 +3,7 @@
 use eframe::egui::{self, Align, Event, Key, Layout, Rangef, RichText, Sense, Ui, Vec2, vec2};
 
 use super::{Outcome, modal, title};
+use crate::app::chrome::empty::Gestures;
 use crate::app::controls::{
     Button, Entry, Field, actions, answer, dropdown, field, option, scroll, segmented, tabs,
 };
@@ -36,6 +37,7 @@ const BLOCKS: &[(Tab, Block)] = &[
     (Tab::Attention, App::attention_tab),
     (Tab::Shortcuts, App::shortcuts_tab),
     (Tab::Shortcuts, App::peek_block),
+    (Tab::Shortcuts, App::gestures_block),
     (Tab::Diagnostics, App::diagnostics_tab),
 ];
 
@@ -62,6 +64,8 @@ pub enum Choice {
 impl App {
     pub(super) fn settings_dialog(&mut self, ctx: &egui::Context, tab: &mut Tab) -> Outcome {
         let before = self.settings.clone();
+        // Only a click of this frame counts, also when they are on the canvas already.
+        let gestures = std::mem::replace(&mut self.gestures, Gestures::Hidden);
         let (done, dismissed) = modal(ctx, 560.0, |ui| {
             title(ui, "Settings");
             tabs(ui, tab, TABS, None);
@@ -88,7 +92,12 @@ impl App {
             }
             self.save_settings();
         }
-        if done || dismissed {
+        let asked = self.gestures == Gestures::Asked;
+        if !asked {
+            self.gestures = gestures;
+        }
+        // The settings would cover them.
+        if done || dismissed || asked {
             self.diagnostics = None;
             return Outcome::Close;
         }

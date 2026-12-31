@@ -1,7 +1,7 @@
 //! Floating interface around the canvas.
 
 mod attention;
-mod empty;
+pub(in crate::app) mod empty;
 mod identity;
 pub(super) mod marks;
 mod menus;
@@ -86,9 +86,7 @@ impl App {
         if self.queue_open {
             self.queue_panel(ctx, &queue);
         }
-        if self.doc.current().is_empty() && self.dialog.is_none() {
-            self.empty_state(ctx);
-        }
+        self.start_screen(ctx);
         self.notice_bar(ctx);
     }
 
