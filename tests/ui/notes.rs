@@ -289,7 +289,10 @@ fn letters(s: &Shape) -> Option<&Mesh> {
 /// The laid out text of every note, by what it begins with.
 fn laid_out(ui: &Ui, begins: &str) -> Vec<Arc<Galley>> {
     let galley = |(_, s): (_, &Shape)| match s {
-        Shape::Text(t) if t.galley.text().starts_with(begins) => Some(t.galley.clone()),
+        // "Note" alone is the word in the toolbar.
+        Shape::Text(t) if t.galley.text().starts_with(begins) && t.galley.text() != "Note" => {
+            Some(t.galley.clone())
+        }
         _ => None,
     };
     ui.flat().into_iter().filter_map(galley).collect()

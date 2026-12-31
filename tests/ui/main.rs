@@ -207,9 +207,15 @@ impl Ui {
         all
     }
 
+    /// The toolbar always shows the words of what it makes: one elsewhere, as in a menu, comes before it.
     fn click_text(&mut self, what: &str) {
         self.settle();
-        let at = self.texts(what);
+        let mut at = self.texts(what);
+        let toolbar = self.ctx.memory(|m| m.area_rect(Id::unique("toolbar")));
+        let outside = |p: &Pos2| !toolbar.is_some_and(|r| r.contains(*p));
+        if at.iter().any(outside) {
+            at.retain(outside);
+        }
         assert_eq!(at.len(), 1, "{what}");
         self.click(at[0]);
         self.settle();

@@ -407,7 +407,7 @@ fn an_open_panel_asks_for_no_frames_while_nothing_happens() {
     for (action, control) in [
         (Action::NewTerminal, "PowerShell"),
         (Action::Rename, "Save"),
-        (Action::Palette, "Fit all"),
+        (Action::Palette, "New terminal"),
         (Action::Compose, "PowerShell"),
         (Action::Settings, "Show the dot grid"),
     ] {
@@ -943,7 +943,7 @@ fn what_changes_is_drawn_without_waiting_for_the_pointer() {
         }
         check(&mut ui, action.label());
         if action == Action::Settings {
-            ui.wheel(ui.texts("Fit all")[0], -5.0, Modifiers::NONE);
+            ui.wheel(ui.texts("New note")[0], -5.0, Modifiers::NONE);
             check(&mut ui, "scrolled");
             ui.click(ui.texts("Terminal")[0]);
             check(&mut ui, "another page");

@@ -682,7 +682,8 @@ mod create {
                 ui.click(pos2(900.0, 850.0));
             }
             ui.settle();
-            assert!(ui.texts("Note").is_empty());
+            let near = |p: &Pos2| p.distance(FREE) < 200.0;
+            assert!(!ui.texts("Note").iter().any(near), "the toolbar has one too");
             assert!(ui.app.doc.current().objects.is_empty() && !ui.app.dialog_open());
         }
     }

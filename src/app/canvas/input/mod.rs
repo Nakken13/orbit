@@ -11,7 +11,7 @@ use eframe::egui::{
     self, CursorIcon, Event, Modifiers, MouseWheelUnit, PointerButton, Pos2, Rect, Ui, Vec2, vec2,
 };
 
-use super::{Create, Menu, world};
+use super::{Create, Menu, Tool, world};
 use crate::app::App;
 use crate::geometry::{self as geo, Detail};
 use crate::model::{self, Item};
@@ -181,9 +181,8 @@ impl App {
             }
         });
         let keyboard_in_terminal = self.keyboard_target(ui.ctx()).is_some();
-        if button == PointerButton::Middle
-            || (button == PointerButton::Primary && space && !keyboard_in_terminal)
-        {
+        let pans = self.canvas.tool == Tool::Pan || (space && !keyboard_in_terminal);
+        if button == PointerButton::Middle || (button == PointerButton::Primary && pans) {
             self.moves_by_hand(false);
             self.canvas.gesture = Gesture::Pan;
             return;
@@ -367,6 +366,7 @@ impl App {
         let hit = self.hit(p);
         let icon = match &hit {
             _ if self.canvas.buttons.iter().any(|r| r.contains(p)) => return,
+            _ if self.canvas.tool == Tool::Pan => CursorIcon::Grab,
             Hit::Edge(_, e) => edge_cursor(*e),
             Hit::Body(id) if self.detail_of(id) == Detail::Interactive && self.terminal(id).is_some() => {
                 let looking = self.canvas.peek.held();

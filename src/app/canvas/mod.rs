@@ -8,9 +8,7 @@ pub(crate) mod peek;
 use std::collections::HashSet;
 use std::time::Instant;
 
-use eframe::egui::{
-    self, CursorIcon, Event, Painter, PointerButton, Pos2, Rect, Response, Sense, Shape, Ui, Vec2, pos2, vec2,
-};
+use eframe::egui::{self, Painter, Pos2, Rect, Sense, Shape, Ui, Vec2, pos2, vec2};
 
 use super::App;
 use super::controls::{context_menu, menu_at};
@@ -83,17 +81,6 @@ fn world(p: Pos2) -> geo::Point {
     point(p.x.into(), p.y.into())
 }
 
-/// The middle button always moves the view. This gives the main one the same effect.
-fn pan_with_main_button(ui: &Ui) {
-    ui.input_mut(|i| {
-        for e in &mut i.events {
-            if let Event::PointerButton { button: button @ PointerButton::Primary, pressed: true, .. } = e {
-                *button = PointerButton::Middle;
-            }
-        }
-    });
-}
-
 impl App {
     pub(super) fn screen_rect(&self, r: geo::Rect) -> Rect {
         self.to_screen()(r)
@@ -117,14 +104,7 @@ impl App {
         let area = ui.max_rect();
         // Not focusable, so Tab goes from control to control and skips the canvas.
         let response = ui.interact(area, ui.scope_id().with("canvas"), Sense::CLICK | Sense::DRAG);
-        let pans = self.canvas.tool == Tool::Pan && response.contains_pointer();
-        if pans {
-            pan_with_main_button(ui);
-        }
         self.gestures(ui, &response);
-        if pans {
-            self.show_pan(ui, &response);
-        }
         self.paint(ui, area);
         if response.secondary_clicked()
             && let Some(p) = response.interact_pointer_pos()
@@ -138,14 +118,6 @@ impl App {
             if menu_at(&response, at, opens, |ui| self.create_menu(ui, place, opens)) {
                 self.canvas.create = Some(Create { at, opens: false });
             }
-        }
-    }
-
-    fn show_pan(&self, ui: &Ui, canvas: &Response) {
-        let on_button = |p: Pos2| self.canvas.buttons.iter().any(|r| r.contains(p));
-        let free = canvas.hover_pos().is_some_and(|p| !on_button(p));
-        if free && matches!(self.canvas.gesture, Gesture::None) {
-            ui.ctx().set_cursor_icon(CursorIcon::Grab);
         }
     }
 
