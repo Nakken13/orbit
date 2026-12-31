@@ -56,7 +56,8 @@ without `orbit-hook.exe`, Claude sessions run but report no state.
 - **Reopening** Orbit restores the layout. Nothing starts by itself, unless you enable starting every terminal
   in Settings. A bar under the workspace name offers the terminals that are not running, by project, with their
   last state and last use. Your choice is offered again the next time. The programs are always new ones: a Claude
-  session resumes its conversation when Orbit knows it, a shell opens with an empty history and runs its startup command.
+  session resumes its conversation when Orbit knows it, a shell opens with an empty history and runs its
+  startup command.
 - **Starting several**: a group, a template or a whole workspace starts two terminals at a time. A line
   under the workspace name counts them, names what failed and cancels what still waits.
 
