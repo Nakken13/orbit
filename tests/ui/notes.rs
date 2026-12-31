@@ -378,3 +378,17 @@ fn speed() {
     double_click_on(&mut ui, &longest);
     time(&mut ui, "typing in 65 000 characters", Box::new(|ui| ui.text("x")));
 }
+
+#[test]
+fn enter_edits_the_selected_note_and_escape_leaves_it() {
+    let mut ui = Ui::new();
+    let id = add(&mut ui, Note { accent: Some(2), ..plain("") }, at(600.0));
+    ui.app.select(vec![id.clone()]);
+    ui.frame(vec![]);
+    ui.key(Key::Enter, Modifiers::NONE);
+    assert_eq!((ui.app.edited(), says(&ui, &id)), (Some(id.as_str()), String::new()), "no line break");
+    ui.text("words");
+    ui.key(Key::Escape, Modifiers::NONE);
+    assert_eq!((ui.app.edited(), says(&ui, &id)), (None, "words".to_owned()));
+    assert_eq!(ui.app.selected(), [id], "ready for the next key");
+}
