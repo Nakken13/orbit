@@ -1,8 +1,9 @@
 //! Canvas objects on the screen. One file per kind of content.
 
 mod editing;
-mod text;
+mod note;
 mod unknown;
+mod zoomed;
 
 use eframe::egui::{Id, Painter, Rect, Ui};
 
@@ -36,7 +37,7 @@ pub(super) trait Editor {
 
 pub(super) fn face(content: &Content) -> &dyn Face {
     match content {
-        Content::Text { text } => text,
+        Content::Text(note) => note,
         Content::Unknown(raw) => raw,
     }
 }

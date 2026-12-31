@@ -31,7 +31,7 @@ impl Clip {
     /// What this build cannot read is no longer than a text may be. A text over the limit is such a content.
     fn fits(&self) -> bool {
         let fits = |o: &Copied| match &o.content {
-            Content::Text { .. } => true,
+            Content::Text(_) => true,
             Content::Unknown(raw) => raw.json().len() <= MAX_TEXT,
         };
         self.objects.len() <= MAX_COPIED && self.objects.iter().all(fits)
@@ -40,8 +40,9 @@ impl Clip {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refusal {
-    /// Not a text of Orbit, or a damaged one.
+    /// Not a text of Orbit.
     Foreign,
+    Damaged,
     Newer,
     TooLarge,
 }
@@ -68,16 +69,16 @@ pub fn decode(text: &str) -> Result<Vec<Object>, Refusal> {
     if text.len() > MAX_BYTES {
         return Err(Refusal::TooLarge);
     }
-    let head: Head = serde_json::from_str(text).map_err(|_| Refusal::Foreign)?;
+    let head: Head = serde_json::from_str(text).map_err(|_| Refusal::Damaged)?;
     if head.orbit_objects > VERSION {
         return Err(Refusal::Newer);
     }
-    let clip: Clip = serde_json::from_str(text).map_err(|_| Refusal::Foreign)?;
+    let clip: Clip = serde_json::from_str(text).map_err(|_| Refusal::Damaged)?;
     if !clip.fits() {
         return Err(Refusal::TooLarge);
     }
     if clip.objects.is_empty() || clip.objects.iter().any(|o| !o.rect.is_valid()) {
-        return Err(Refusal::Foreign);
+        return Err(Refusal::Damaged);
     }
     Ok(clip.objects.into_iter().map(|o| Object::new(o.content, o.rect)).collect())
 }
@@ -88,7 +89,7 @@ mod tests {
     use crate::objects::Text;
 
     fn note(text: &str) -> Object {
-        let content = Content::Text { text: Text::new(text).unwrap() };
+        let content = Content::Text(Text::new(text).unwrap().into());
         Object { group: Some("g".into()), ..Object::new(content, Rect::new(1.0, 2.0, 30.0, 40.0)) }
     }
 
@@ -106,8 +107,8 @@ mod tests {
     fn refusals_say_why() {
         let good = encode([&note("a")].into_iter()).unwrap();
         assert_eq!(decode("plain text"), Err(Refusal::Foreign));
-        assert_eq!(decode(&good[..good.len() - 1]), Err(Refusal::Foreign));
-        assert_eq!(decode("{\"orbit_objects\":1,\"objects\":[]}"), Err(Refusal::Foreign));
+        assert_eq!(decode(&good[..good.len() - 1]), Err(Refusal::Damaged));
+        assert_eq!(decode("{\"orbit_objects\":1,\"objects\":[]}"), Err(Refusal::Damaged));
         assert_eq!(decode("{\"orbit_objects\":7,\"things\":0}"), Err(Refusal::Newer));
         let one = note("a");
         assert!(encode(std::iter::repeat_n(&one, MAX_COPIED)).is_some());

@@ -97,7 +97,7 @@ impl Bench {
     fn add_objects(&mut self) {
         for i in 0..OBJECTS {
             let words = format!("Note {i}. The shared service checks postal codes, so this form does not.");
-            let content = Content::Text { text: Text::new(&words).unwrap() };
+            let content = Content::Text(Text::new(&words).unwrap().into());
             let r = Rect::new((i % 40) as f64 * 110.0, (i / 40) as f64 * 70.0, 100.0, 60.0);
             self.app.doc.current_mut().add_object(Object::new(content, r));
         }

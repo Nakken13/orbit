@@ -885,8 +885,9 @@ mod owner {
             ui.text("x");
             let all = ui.app.doc.workspaces.iter().flat_map(|w| &w.objects);
             for o in all {
-                let Content::Text { text } = &o.content else { unreachable!() };
-                assert!(["", "kept"].contains(&text.as_str()), "{what}: {}", text.as_str());
+                let Content::Text(note) = &o.content else { unreachable!() };
+                let text = note.text.as_str();
+                assert!(["", "kept"].contains(&text), "{what}: {text}");
             }
         }
     }

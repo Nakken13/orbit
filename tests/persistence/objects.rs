@@ -46,7 +46,7 @@ fn load(dir: &Dir) -> Document {
 }
 
 fn text(s: &str) -> Content {
-    Content::Text { text: Text::new(s).unwrap() }
+    Content::Text(Text::new(s).unwrap().into())
 }
 
 /// One saved object with this content, written as is.

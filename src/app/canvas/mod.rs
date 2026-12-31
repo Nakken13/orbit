@@ -33,6 +33,8 @@ pub struct State {
     pressed: Option<card::Pressed>,
     conflicts: Conflicts,
     pub menu: Menu,
+    /// Where the click was that opened it.
+    pub clicked: geo::Point,
     /// Where the edited object was drawn last; presses and the wheel there are for its text.
     editor: Option<Rect>,
     create: Option<Create>,
@@ -95,6 +97,7 @@ impl App {
         if response.secondary_clicked()
             && let Some(p) = response.interact_pointer_pos()
         {
+            self.canvas.clicked = self.doc.current().camera.to_world(world(p));
             self.open_menu_at(p);
         }
         context_menu(&response, |ui| self.context_menu(ui));

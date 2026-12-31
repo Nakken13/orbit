@@ -2,7 +2,7 @@
 
 use orbit::geometry::{Camera, Rect, point};
 use orbit::model::Group;
-use orbit::objects::{Content, Object, Text};
+use orbit::objects::{Content, Note, Object, Text, TextSize};
 use orbit::settings::Action;
 
 use super::{SCENE, Scene, four, on_screen};
@@ -23,7 +23,7 @@ const NOTES: [&str; 3] = [
 const X: f64 = 1760.0;
 
 fn text(text: &str, rect: Rect) -> Object {
-    Object::new(Content::Text { text: Text::new(text).expect("short") }, rect)
+    Object::new(Content::Text(Text::new(text).expect("short").into()), rect)
 }
 
 fn board(s: &mut Stage) {
@@ -33,6 +33,9 @@ fn board(s: &mut Stage) {
     let g = Group::new("Decisions", Rect::new(X + 20.0, 320.0, 340.0, 420.0));
     for (i, note) in NOTES.iter().enumerate() {
         let mut o = text(note, Rect::new(X + 20.0, 320.0 + i as f64 * 140.0, 340.0, 120.0));
+        if let Content::Text(note) = &mut o.content {
+            note.accent = Some(2);
+        }
         o.group = Some(g.id.clone());
         w.add_object(o);
     }
@@ -47,6 +50,36 @@ fn board(s: &mut Stage) {
 fn near(s: &mut Stage) {
     s.app.doc.current_mut().camera = Camera { origin: point(X - 500.0, -120.0), zoom: 1.0 };
 }
+
+/// Every color and size, below plain texts of the three sizes.
+fn notes(s: &mut Stage) {
+    let w = s.app.doc.current_mut();
+    let mut add = |note: Note, x: usize, y: f64| {
+        let r = Rect::new(x as f64 * 260.0, y, 240.0, 160.0);
+        w.add_object(Object::new(Content::Text(note), r));
+    };
+    let plain = |t: &str| Note::from(Text::new(t).expect("short"));
+    for (i, (size, _)) in TextSize::ALL.into_iter().enumerate() {
+        add(Note { size, ..plain("Decisions\nWhat we agreed on, and why.") }, i, 0.0);
+    }
+    for i in 0..6 {
+        let words = plain(
+            ["Release plan\n\nMerge the checkout flow once its tests pass.", NOTES[0], NOTES[1]][i % 3],
+        );
+        let note = Note { size: TextSize::ALL[i / 3].0, accent: Some(i as u8), ..words };
+        add(note, i % 3, 180.0 + (i / 3) as f64 * 180.0);
+    }
+}
+
+fn notes_from(zoom: f64) -> Vec<Step> {
+    vec![Step::run(move |s| {
+        let camera = Camera { origin: point(-120.0 / zoom, -90.0 / zoom), zoom };
+        s.app.doc.current_mut().camera = camera;
+    })]
+}
+
+/// On the first colored note.
+const NOTE_AT: Spot = Spot::World(120.0, 300.0);
 
 const PLAN_AT: Spot = Spot::World(X + 190.0, 180.0);
 
@@ -94,6 +127,32 @@ pub const SCENES: &[Scene] = &[
         show: |_| vec![Step::run(near), Step::Still, Step::Twice(Spot::World(X - 60.0, 250.0))],
         shows: "Note",
         focused: true,
+        ..SCENE
+    },
+    Scene { name: "notes", build: notes, show: |_| notes_from(1.0), shows: "Release plan", ..SCENE },
+    Scene { name: "notes-line", build: notes, show: |_| notes_from(0.4), shows: "Release plan", ..SCENE },
+    Scene { name: "notes-far", build: notes, show: |_| notes_from(0.2), shows: "Release", ..SCENE },
+    Scene {
+        name: "note-edit",
+        build: notes,
+        show: |_| {
+            let mut steps = notes_from(1.0);
+            steps.extend([Step::Still, Step::Twice(NOTE_AT), Step::Rest(300)]);
+            steps
+        },
+        shows: "Release plan",
+        focused: true,
+        ..SCENE
+    },
+    Scene {
+        name: "note-color",
+        build: notes,
+        show: |_| {
+            let mut steps = notes_from(1.0);
+            steps.extend([Step::Still, Step::Menu(NOTE_AT), Step::Click(Spot::Text("Color"))]);
+            steps
+        },
+        shows: "No color",
         ..SCENE
     },
     Scene {

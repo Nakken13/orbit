@@ -6,10 +6,7 @@ use eframe::egui::{Id, InputState, Rect, Ui};
 use super::{Editor, face};
 use crate::app::App;
 use crate::geometry::Point;
-use crate::objects::{Content, Object, Text};
-
-/// World size of a new note.
-const NOTE: (f64, f64) = (240.0, 160.0);
+use crate::objects::Object;
 
 pub(in crate::app) struct Editing {
     pub(in crate::app) id: String,
@@ -31,13 +28,9 @@ impl App {
         self.doc.current().object(id).is_some_and(|o| face(&o.content).editor().is_some())
     }
 
-    /// An empty text at a free place near `at`, ready to be written.
-    pub(in crate::app) fn create_note(&mut self, at: Point) {
-        let Some(text) = Text::new("") else { return };
-        let note = Object::new(Content::Text { text }, self.doc.current().free_slot(NOTE, at));
-        let id = note.id.clone();
-        self.add_objects(vec![note]);
-        self.begin_edit(&id);
+    /// Where something new goes that was not asked for at a place.
+    pub(in crate::app) fn view_middle(&self) -> Point {
+        self.heading().visible(self.view.w, self.view.h).center()
     }
 
     /// Gives the keyboard to an object. Nothing happens when its kind has nothing to edit.

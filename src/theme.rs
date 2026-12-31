@@ -59,6 +59,9 @@ pub const TINT: f32 = 0.14;
 /// Strength of the accent inside a group.
 pub const GROUP_TINT: f32 = 0.05;
 pub const COLLAPSED_TINT: f32 = 0.10;
+/// Strength of the accent in the paper of a note, and in the block that stands for it from far away.
+pub const NOTE_TINT: f32 = 0.22;
+pub const NOTE_BLOCK: f32 = 0.45;
 
 pub fn alpha(color: Color32, a: f32) -> Color32 {
     color.gamma_multiply(a.clamp(0.0, 1.0))
@@ -406,6 +409,12 @@ mod tests {
                 readable(text, collapsed);
             }
         }
+        for strength in [NOTE_TINT, NOTE_BLOCK] {
+            for accent in ACCENTS {
+                readable(TEXT, RAISED.blend(alpha(accent, strength)));
+            }
+        }
+        readable(TEXT, HOVER);
     }
 
     #[test]

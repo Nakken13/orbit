@@ -6,6 +6,7 @@ use std::time::SystemTime;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 use serde_json::value::RawValue;
 
+use super::Note;
 use crate::geometry::Rect;
 use crate::platform::uuid_v4;
 
@@ -57,9 +58,7 @@ fn now() -> u64 {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(remote = "Self", tag = "kind", rename_all = "snake_case")]
 pub enum Content {
-    Text {
-        text: Text,
-    },
+    Text(Note),
     /// A kind of a later Orbit, or a form of a known kind that this one cannot read.
     #[serde(skip)]
     Unknown(Raw),

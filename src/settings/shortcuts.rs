@@ -46,6 +46,7 @@ macro_rules! actions {
 
 actions! {
     NewTerminal Everywhere "New terminal" "Ctrl+Shift+N",
+    NewNote Canvas "New note" "N",
     Palette Everywhere "Command palette" "Ctrl+Shift+K",
     NextAttention Everywhere "Next session needing attention" "Ctrl+Shift+J",
     Queue Everywhere "Attention queue" "Ctrl+Shift+U",
@@ -99,7 +100,6 @@ const RESERVED: &[(&str, Context, &str)] = &[
     ("Pan", Context::Canvas, "H"),
     ("New shell", Context::Canvas, "T"),
     ("New Claude session", Context::Canvas, "C"),
-    ("New note", Context::Canvas, "N"),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
