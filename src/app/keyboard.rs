@@ -23,7 +23,7 @@ pub(super) enum Taker {
 
 /// A word that an input method composes.
 pub(super) struct Word {
-    /// Who had the keyboard then. While the camera flies to a terminal, it is the interface.
+    /// Who had the keyboard then. A word typed ahead of the camera has no one yet, and is not kept here.
     begun: Taker,
     /// When the keyboard went to someone else.
     left: Option<Instant>,
@@ -175,7 +175,6 @@ impl App {
         let taker = self.taker(ctx);
         if let Some(w) = &mut self.word
             && w.left.is_none()
-            && w.begun != Taker::Interface
             && w.begun != taker
         {
             w.left = Some(Instant::now());
@@ -265,7 +264,8 @@ impl App {
             }
             match &e {
                 Event::Ime(ImeEvent::Preedit { text, .. }) if !text.is_empty() => {
-                    self.word = Some(Word { begun: taker.clone(), left: None });
+                    let taken = taker != Taker::Interface || ctx.text_edit_focused();
+                    self.word = taken.then(|| Word { begun: taker.clone(), left: None });
                 }
                 // winit empties the composition before it hands over a word, and also when there is none.
                 Event::Ime(ImeEvent::Preedit { .. })
@@ -282,8 +282,8 @@ impl App {
                             continue;
                         }
                         // egui has left the word in the text as it was.
-                        Some(Taker::Object(_)) => continue,
-                        _ => {}
+                        Some(_) => continue,
+                        None => {}
                     }
                 }
                 _ => {}

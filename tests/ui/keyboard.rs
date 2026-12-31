@@ -543,7 +543,7 @@ mod owner {
     use orbit::objects::Content;
 
     use super::*;
-    use crate::canvas::objects::{double_click_on, note, says};
+    use crate::canvas::objects::{double_click, double_click_on, note, says};
 
     fn button(pos: eframe::egui::Pos2, pressed: bool) -> Event {
         let (button, modifiers) = (PointerButton::Primary, Modifiers::NONE);
@@ -728,6 +728,25 @@ mod owner {
         ui.frame(composed("k"));
         ui.wait(&t, "<6b>");
         assert_eq!(says(&ui, &n), "k", "begun in the terminal");
+    }
+
+    #[test]
+    fn a_word_begun_in_a_text_field_stays_out_of_the_terminals() {
+        let mut ui = Ui::new();
+        let t = ui.add("server", &["raw"], 100.0);
+        ui.wait(&t, "raw ready");
+        let idle = ui.screen(&t);
+        let name = ui.texts("server")[0];
+        double_click(&mut ui, name);
+        ui.frame(vec![]);
+        assert!(ui.ctx.text_edit_focused(), "the name is changed in place");
+        ui.frame(vec![composing("k")]);
+        ui.click(ui.at(&t, 0.5, 0.6));
+        ui.frame(composed("k"));
+        wait_for_nothing(&mut ui);
+        assert_eq!(ui.screen(&t), idle);
+        ui.text("a");
+        ui.wait(&t, "<61>");
     }
 
     #[test]

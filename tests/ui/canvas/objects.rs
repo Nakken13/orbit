@@ -431,7 +431,7 @@ pub fn says(ui: &Ui, id: &str) -> String {
     }
 }
 
-fn double_click(ui: &mut Ui, at: Pos2) {
+pub fn double_click(ui: &mut Ui, at: Pos2) {
     ui.click(at);
     ui.button(at, PointerButton::Primary, true);
     ui.button(at, PointerButton::Primary, false);
