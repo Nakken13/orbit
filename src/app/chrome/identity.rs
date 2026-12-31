@@ -20,7 +20,8 @@ impl App {
             _ if compact(ctx) => 120.0,
             _ => 140.0,
         };
-        strip(ctx, "identity", Align2::LEFT_TOP, vec2(bar::EDGE, bar::EDGE), |ui| {
+        let opacity = self.opacity(ctx, "identity");
+        strip(ctx, "identity", Align2::LEFT_TOP, vec2(bar::EDGE, bar::EDGE), opacity, |ui| {
             let name = self.doc.current().name.clone();
             let tip = format!("{name}. Switch workspace");
             let button = Button::labeled(Icon::Orbit, theme::TEXT, &name, &tip);

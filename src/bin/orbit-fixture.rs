@@ -6,7 +6,8 @@
 //! `--settings`, so the whole attention pipeline is exercised without any model. Three variables:
 //!
 //! - `ORBIT_FIXTURE_SCENE`: shows one still screen and sends its hooks once.
-//! - `ORBIT_FIXTURE_SCRIPT`: plays a story instead. Name of a script in [`built_in`], or a file.
+//! - `ORBIT_FIXTURE_SCRIPT`: plays a story instead. Name of a script in [`built_in`], or a file. Without
+//!   it, a file `orbit-fixture.jsonl` in the folder where the program starts is played.
 //! - `ORBIT_FIXTURE_HOME`: folder that remembers conversations. With it, `--resume` refuses an
 //!   unknown identifier and lists the known ones when it has none, and `--session-id` refuses a used
 //!   one. As in the real program, a conversation exists from its first prompt. Without it, every
@@ -31,6 +32,7 @@
 //! | `{"label": "yes"}` | A place to go to. A resumed conversation starts at `resumed` when it exists |
 //! | `{"goto": "yes"}` | Goes to a label |
 //! | `{"exit": 1}` | Ends the program with this code, without any hook |
+//! | `{"report": "name"}` | Writes `name-<session id>.json` in the folder it started in, with its `args` and the `input` it gets, and goes on reading |
 //!
 //! `orbit-hook` gives up after 0.7 s, so a stalled computer loses events. The script then prints that the
 //! event "may be lost": a test that sees it should play again instead of trusting the states.
@@ -195,10 +197,15 @@ fn fail(code: i32, message: &str) -> ! {
     std::process::exit(code)
 }
 
+/// Script of every session that starts in its folder.
+const FOLDER_SCRIPT: &str = "orbit-fixture.jsonl";
+
 /// Stands in for the Claude CLI. See the top of this file.
 fn fake_claude(args: &[String]) {
+    let here = || Some(FOLDER_SCRIPT.to_owned()).filter(|f| std::path::Path::new(f).is_file());
     let script = std::env::var("ORBIT_FIXTURE_SCRIPT")
         .ok()
+        .or_else(here)
         .map(|name| Script::load(&name).unwrap_or_else(|e| fail(2, &format!("script {name}: {e}"))));
     if script.is_some() {
         raw_input();
@@ -383,6 +390,7 @@ enum Step {
     Key(HashMap<String, String>),
     Goto(String),
     Exit(i32),
+    Report(String),
 }
 
 struct Script {
@@ -440,6 +448,7 @@ impl Script {
             match step {
                 Step::Label(_) => {}
                 Step::Print(text) => print(text),
+                Step::Report(name) => report(name, &session.id),
                 Step::Wait(time) => std::thread::sleep(*time),
                 Step::Hook { event, fields, hold: None } => {
                     let time = session.hook(event, fields);
@@ -474,6 +483,24 @@ impl Script {
     }
 }
 
+/// Never comes back. The file is there before anything is read, and complete whenever it is.
+fn report(name: &str, id: &str) {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut input = Vec::new();
+    loop {
+        let text = json!({ "args": args, "input": String::from_utf8_lossy(&input) }).to_string();
+        let (new, file) = (format!("{id}.new"), format!("{name}-{id}.json"));
+        if std::fs::write(&new, text).and_then(|()| std::fs::rename(&new, file)).is_err() {
+            fail(2, "the report could not be written");
+        }
+        let mut chunk = [0u8; 8192];
+        match std::io::stdin().lock().read(&mut chunk) {
+            Ok(n @ 1..) => input.extend(&chunk[..n]),
+            _ => fail(1, "input closed"),
+        }
+    }
+}
+
 fn report_lost(event: &str, time: Duration) {
     print(&format!("\r\nhook {event} took {} ms: its event may be lost\r\n", time.as_millis()));
 }
@@ -495,6 +522,7 @@ fn parse_line(line: &str) -> Result<Step, String> {
         "wait" => Step::Wait(Duration::from_millis(value.as_u64().ok_or("expected milliseconds")?)),
         "send" => Step::Send(text(value)?),
         "goto" => Step::Goto(text(value)?),
+        "report" => Step::Report(text(value)?),
         "key" => {
             let targets: HashMap<String, String> =
                 serde_json::from_value(value).map_err(|e| e.to_string())?;

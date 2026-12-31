@@ -1,6 +1,7 @@
 //! What each capture shows. One file per family; a new family adds its file to `all`.
 
 mod canvas;
+mod composer;
 mod controls;
 mod dialogs;
 mod inspector;
@@ -10,6 +11,7 @@ mod messages;
 mod mission;
 mod objects;
 pub mod programs;
+mod shell;
 mod start;
 
 use std::fs::File;
@@ -61,9 +63,11 @@ pub fn all() -> impl Iterator<Item = &'static Scene> {
     let families = [
         start::SCENES,
         canvas::SCENES,
+        shell::SCENES,
         objects::SCENES,
         inspector::SCENES,
         launch::SCENES,
+        composer::SCENES,
         mission::SCENES,
         menus::SCENES,
         dialogs::SCENES,

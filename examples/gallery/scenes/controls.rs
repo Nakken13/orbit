@@ -79,6 +79,19 @@ pub const SCENES: &[Scene] = &[
     },
     Scene { name: "settings-shortcuts", build: one, show: |_| page("Shortcuts"), shows: "Fit all", ..SCENE },
     Scene {
+        name: "settings-peek",
+        build: one,
+        show: |_| {
+            let mut steps = page("Shortcuts");
+            steps.extend([Step::Point(Spot::Text("New terminal")), Step::Wheel(-200.0), Step::Rest(800)]);
+            steps
+        },
+        // The list keeps its place for the next capture, which looks for its first row.
+        undo: || vec![Step::Wheel(200.0), Step::Rest(800)],
+        shows: "Look while holding",
+        ..SCENE
+    },
+    Scene {
         name: "dropdown",
         build: one,
         show: |_| {

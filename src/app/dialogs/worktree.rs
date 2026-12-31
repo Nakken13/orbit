@@ -14,6 +14,8 @@ use crate::theme::{self, size, space};
 
 pub struct Trees {
     pub(super) dir: PathBuf,
+    /// The entry of the composer that gets the chosen folder.
+    pub(in crate::app) entry: Option<u64>,
     pub(super) kind: Kind,
     pub(super) list: Option<Result<Vec<Worktree>, String>>,
     branch: String,
@@ -34,6 +36,7 @@ impl App {
         });
         self.dialog = Some(Dialog::Worktrees(Box::new(Trees {
             dir: dir.to_owned(),
+            entry: None,
             kind,
             list: None,
             branch: String::new(),
@@ -142,9 +145,13 @@ impl App {
             cancel
         });
         if let Some(d) = open {
-            self.open_new_in(d, t.kind.clone(), None);
+            self.worktree_chosen(t.entry, d, t.kind.clone());
             return Outcome::Close;
         }
-        if cancel || dismissed { Outcome::Close } else { Outcome::Keep }
+        if cancel || dismissed {
+            self.worktrees_closed(t.entry);
+            return Outcome::Close;
+        }
+        Outcome::Keep
     }
 }

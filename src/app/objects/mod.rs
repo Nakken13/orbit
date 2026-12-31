@@ -7,7 +7,11 @@ mod zoomed;
 
 use eframe::egui::{Id, Painter, Rect, Ui};
 
+use super::App;
+use crate::geometry::Point;
+use crate::icons::Icon;
 use crate::objects::Content;
+use crate::settings::Action;
 pub(super) use editing::Editing;
 
 /// What a kind of object does on the canvas. The frame, the selection, moves and undo are the same
@@ -34,6 +38,21 @@ pub(super) trait Editor {
     /// the content when it has changed, or why a change was refused.
     fn show(&mut self, ui: &mut Ui, id: Id, r: Rect, zoom: f32) -> Result<Option<Content>, &'static str>;
 }
+
+/// Something that the user can make on the canvas beside terminals. A kind adds its line to `OFFERS`, and
+/// the toolbar and the menu of a double click show it.
+pub(super) struct Offer {
+    pub label: &'static str,
+    /// Its place in the toolbar itself. The others are in the menu at the end of it.
+    pub bar: Option<(Icon, Action)>,
+    pub make: fn(&mut App, Point),
+}
+
+pub(super) const OFFERS: &[Offer] = &[
+    Offer { label: "Note", bar: Some((Icon::Note, Action::NewNote)), make: App::create_note },
+    Offer { label: "Text", bar: None, make: App::create_text },
+    Offer { label: "Empty group", bar: None, make: App::create_group },
+];
 
 pub(super) fn face(content: &Content) -> &dyn Face {
     match content {

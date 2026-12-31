@@ -1,5 +1,8 @@
 //! The bars around the canvas: their places, attention counts and queue, minimap, marks at the edges.
 
+mod compact;
+mod toolbar;
+
 use std::time::{Duration, Instant};
 
 use eframe::egui::epaint::Shape;
@@ -26,7 +29,7 @@ impl Ui {
         self.area(Order::Middle, Id::unique(name)).unwrap_or_else(|| panic!("no {name}"))
     }
 
-    fn mark(&self, i: usize) -> Option<egui::Rect> {
+    pub(super) fn mark(&self, i: usize) -> Option<egui::Rect> {
         self.area(Order::Middle, Id::unique(("offscreen", i)))
     }
 
@@ -41,7 +44,7 @@ impl Ui {
     }
 
     /// Claude sessions side by side, each in the state that its scene leads to.
-    fn scenes(&mut self, scenes: &[(&str, Status)]) -> Vec<String> {
+    pub(super) fn scenes(&mut self, scenes: &[(&str, Status)]) -> Vec<String> {
         let mut ids = Vec::new();
         for (i, (scene, _)) in scenes.iter().enumerate() {
             let rect = Rect::new(i as f64 * 900.0, 0.0, 816.0, 558.0);
@@ -59,7 +62,7 @@ impl Ui {
     }
 
     /// Places filled with this color.
-    fn filled(&self, color: egui::Color32) -> Vec<egui::Rect> {
+    pub(super) fn filled(&self, color: egui::Color32) -> Vec<egui::Rect> {
         let place = |(_, s): (egui::Rect, &Shape)| match s {
             Shape::Rect(r) if r.fill == color => Some(r.rect),
             _ => None,
@@ -192,7 +195,7 @@ fn each_bar_has_its_place() {
     for part in ["100%", "CPU", "RAM", "GPU"] {
         assert!(corner.contains(ui.texts(part)[0]), "{part}");
     }
-    assert!(ui.bar("toolbar").contains(ui.texts("New terminal")[0]));
+    assert!(ui.bar("toolbar").contains(ui.texts("Terminal")[0]));
     assert!(
         ["navigation", "load"].iter().all(|b| ui.area(Order::Middle, Id::unique(b)).is_none()),
         "one place for each job"
@@ -226,7 +229,7 @@ fn a_new_terminal_is_one_click_away_with_and_without_a_selection() {
     let mut ui = Ui::new();
     let id = ui.add("one", &["idle"], 100.0);
     ui.app.select(vec![]);
-    ui.click_text("New terminal");
+    ui.click_text("Terminal");
     assert!(ui.app.dialog_open());
     ui.key(Key::Escape, Modifiers::NONE);
     ui.app.select(vec![id]);
@@ -273,8 +276,11 @@ fn bars_never_overlap() {
         for selected in [vec![], ids[..1].to_vec(), ids.clone()] {
             let n = selected.len();
             ui.app.select(selected);
-            ui.settle();
-            ui.assert_bars_apart(&format!("at {size:?}, {n} selected"));
+            for tool in [Action::Pan, Action::Select] {
+                ui.app.trigger(tool);
+                ui.settle();
+                ui.assert_bars_apart(&format!("at {size:?}, {n} selected, {tool:?}"));
+            }
         }
         let bar = ui.bar("attention");
         let shown = ui.texts(&count.to_string()).into_iter().filter(|p| bar.contains(*p)).count();
@@ -449,7 +455,9 @@ fn a_filter_dims_notes_groups_and_the_minimap_too() {
     let working = theme::alpha(theme::WORKING, 0.45);
     assert_eq!(map(&ui, working), 1);
 
-    ui.click_text("1 waiting");
+    // The first one is in the bar. The group that holds the question says it too.
+    ui.click(ui.texts("1 waiting")[0]);
+    ui.settle();
     assert!(ui.veiled(ui.rect(&text)), "the note");
     assert!(!ui.veiled(groups[0].shown()), "the group that holds the question");
     assert!(ui.veiled(groups[1].shown()), "the other group");

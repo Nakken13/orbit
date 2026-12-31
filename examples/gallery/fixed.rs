@@ -44,9 +44,10 @@ pub fn apply(ctx: &Context) -> (Vec<Label>, bool) {
             let mut changed = false;
             texts(&mut clipped.shape, &mut |t| {
                 let text = t.galley.text();
-                if let Some(new) = fixed_fact(text).filter(|_| layer == inspector) {
+                let fact = fixed_fact(text).filter(|_| layer == inspector).map(str::to_owned);
+                if let Some(new) = fact.or_else(|| fixed_estimate(text)) {
                     let left = t.pos.x;
-                    replace(ctx, t, new.to_owned());
+                    replace(ctx, t, new);
                     t.pos.x = left;
                     changed = true;
                 }
@@ -100,6 +101,12 @@ fn replace(ctx: &Context, shape: &mut TextShape, text: String) -> bool {
     shape.pos.x += wider;
     shape.galley = galley;
     wider == 0.0
+}
+
+/// The memory that the composer expects, from that of the programs of the scene.
+fn fixed_estimate(text: &str) -> Option<String> {
+    let (_, from) = text.strip_prefix("Estimate: about ")?.split_once(" of memory")?;
+    Some(format!("Estimate: about 420 MB of memory{from}"))
 }
 
 /// Another value of the same form, for a process number, a size, a load or a conversation.

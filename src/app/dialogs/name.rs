@@ -22,6 +22,10 @@ impl Dialog {
     pub fn rename_group(g: &Group) -> Self {
         Self::name("Rename group", &g.name, Naming::Group(g.id.clone()))
     }
+    /// One that was just made.
+    pub fn name_group(g: &Group) -> Self {
+        Self::name("Name group", &g.name, Naming::Group(g.id.clone()))
+    }
 }
 
 impl App {

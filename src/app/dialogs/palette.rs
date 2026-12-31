@@ -5,6 +5,7 @@ use eframe::egui::{self, Align2, Context, FocusDirection, Id, Key, Rangef, vec2}
 use super::Outcome;
 use crate::app::App;
 use crate::app::controls::{Field, autofocus, refocus, row, scroll, was_enter};
+use crate::app::status::contents;
 use crate::app::widgets::{elided, hint, panel, text};
 use crate::icons::{self, Icon};
 use crate::settings::Action;
@@ -29,6 +30,7 @@ impl App {
             Session(String),
             Action(Action),
             Workspace(usize),
+            Group(usize, String),
             Template(usize),
         }
         struct Item {
@@ -75,6 +77,16 @@ impl App {
                     detail: "Workspace".into(),
                     go: Go::Workspace(i),
                 });
+            }
+            for (i, w) in self.doc.workspaces.iter().enumerate() {
+                let place = if i == self.doc.active { String::new() } else { format!(" · {}", w.name) };
+                items.extend(w.groups.iter().map(|g| Item {
+                    icon: Icon::Group,
+                    color: theme::SECONDARY,
+                    label: format!("Go to {}", g.name),
+                    detail: format!("Group · {}{place}", contents(w, g)),
+                    go: Go::Group(i, g.id.clone()),
+                }));
             }
             for (i, t) in self.doc.templates.iter().enumerate() {
                 items.push(Item {
@@ -193,6 +205,11 @@ impl App {
                 Go::Session(id) => self.focus_session(id),
                 Go::Action(a) => self.actions.push(*a),
                 Go::Workspace(i) => self.switch_workspace(*i),
+                Go::Group(i, id) => {
+                    self.switch_workspace(*i);
+                    self.select_group(id);
+                    self.fit_group(id);
+                }
                 Go::Template(i) => self.open_template(*i),
             }
             return Outcome::Close;

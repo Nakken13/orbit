@@ -407,7 +407,8 @@ fn an_open_panel_asks_for_no_frames_while_nothing_happens() {
     for (action, control) in [
         (Action::NewTerminal, "PowerShell"),
         (Action::Rename, "Save"),
-        (Action::Palette, "Fit all"),
+        (Action::Palette, "New terminal"),
+        (Action::Compose, "PowerShell"),
         (Action::Settings, "Show the dot grid"),
     ] {
         ui.show(action);
@@ -605,8 +606,9 @@ fn enter_creates_no_worktree_before_the_repository_is_trusted() {
 fn a_list_gets_its_height_back_when_it_has_more_rows_again() {
     let mut ui = Ui::new();
     ui.show(Action::Palette);
-    let rows = |ui: &Ui| ui.flat().iter().filter(|(_, s)| matches!(s, Shape::Text(_))).count();
-    let all = rows(&ui);
+    ui.settle();
+    let all = ui.page();
+    assert!(all.iter().any(|t| t.2 > 300), "{all:?}");
     ui.text("zzzz");
     ui.settle();
     assert_eq!(ui.texts("Nothing matches").len(), 1);
@@ -614,9 +616,7 @@ fn a_list_gets_its_height_back_when_it_has_more_rows_again() {
         ui.key(Key::Backspace, Modifiers::NONE);
     }
     ui.settle();
-    assert_eq!(rows(&ui), all);
-    let low = ui.texts("Fit all")[0];
-    assert!(low.y > 300.0, "{low:?}");
+    assert_eq!(ui.page(), all);
 }
 
 #[test]
@@ -925,18 +925,25 @@ fn what_changes_is_drawn_without_waiting_for_the_pointer() {
         ui.settle();
         assert_eq!((page, focus), (ui.page(), ui.focus().map(|f| f.1)), "{what}");
     };
-    for action in [Action::NewTerminal, Action::Settings, Action::Palette] {
+    for action in [Action::NewTerminal, Action::Settings, Action::Palette, Action::Compose] {
         ui.app.trigger(action);
         ui.frame(vec![]);
+        if action == Action::Compose {
+            // Threads look at the computer, and their answers would come during the comparison.
+            ui.wait_text("--session-id");
+            ui.key(Key::D, Modifiers::CTRL);
+            ui.wait_text("Also used by");
+        }
         check(&mut ui, action.label());
         match action {
             Action::NewTerminal => ui.click(ui.texts("More options")[0]),
             Action::Settings => ui.click(ui.texts("Shortcuts")[0]),
+            Action::Compose => ui.key(Key::D, Modifiers::CTRL),
             _ => ui.text("zoom"),
         }
         check(&mut ui, action.label());
         if action == Action::Settings {
-            ui.wheel(ui.texts("Fit all")[0], -5.0, Modifiers::NONE);
+            ui.wheel(ui.texts("New note")[0], -5.0, Modifiers::NONE);
             check(&mut ui, "scrolled");
             ui.click(ui.texts("Terminal")[0]);
             check(&mut ui, "another page");

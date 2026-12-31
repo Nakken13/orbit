@@ -46,6 +46,8 @@ struct Ui {
     next_frame: Duration,
     /// Whether the last frame asked to end the composition of the input method.
     interrupts_composition: bool,
+    /// What a screen reader was told about the control that got the keyboard last.
+    told: Option<egui::WidgetInfo>,
 }
 
 fn fixture() -> String {
@@ -105,6 +107,7 @@ impl Ui {
             size: vec2(1600.0, 1000.0),
             next_frame: Duration::ZERO,
             interrupts_composition: false,
+            told: None,
         };
         ui.frame(vec![]);
         ui
@@ -152,6 +155,11 @@ impl Ui {
         output.textures_delta.clear();
         self.interrupts_composition =
             output.platform_output.ime.is_some_and(|i| i.should_interrupt_composition);
+        for e in output.platform_output.events {
+            if let egui::output::OutputEvent::FocusGained(info) = e {
+                self.told = Some(info);
+            }
+        }
         for c in output.platform_output.commands {
             if let egui::OutputCommand::CopyText(text) = c {
                 self.app.test_clipboard = Some(text);
@@ -200,9 +208,15 @@ impl Ui {
         all
     }
 
+    /// The toolbar always shows the words of what it makes: one elsewhere, as in a menu, comes before it.
     fn click_text(&mut self, what: &str) {
         self.settle();
-        let at = self.texts(what);
+        let mut at = self.texts(what);
+        let toolbar = self.ctx.memory(|m| m.area_rect(Id::unique("toolbar")));
+        let outside = |p: &Pos2| !toolbar.is_some_and(|r| r.contains(*p));
+        if at.iter().any(outside) {
+            at.retain(outside);
+        }
         assert_eq!(at.len(), 1, "{what}");
         self.click(at[0]);
         self.settle();
@@ -253,14 +267,20 @@ impl Ui {
     }
 
     fn tab_to(&mut self, label: &str) {
+        self.tab_until(label, |ui| {
+            let at = ui.texts(label);
+            ui.focus().is_some_and(|(_, control, _)| at.iter().any(|p| control.contains(*p)))
+        });
+    }
+
+    fn tab_until(&mut self, what: &str, found: impl Fn(&Self) -> bool) {
         for _ in 0..60 {
             self.key(Key::Tab, Modifiers::NONE);
-            let at = self.texts(label);
-            if self.focus().is_some_and(|(_, control, _)| at.iter().any(|p| control.contains(*p))) {
+            if found(self) {
                 return;
             }
         }
-        panic!("Tab does not reach {label}");
+        panic!("Tab does not reach {what}");
     }
 
     fn show(&mut self, action: Action) {
@@ -344,13 +364,18 @@ impl Ui {
         self.button(p, PointerButton::Primary, false);
     }
 
-    fn drag(&mut self, from: Pos2, to: Pos2, button: PointerButton) {
+    /// Presses at `from` and goes to `to` without letting go.
+    fn pull(&mut self, from: Pos2, to: Pos2, button: PointerButton) {
         std::thread::sleep(Duration::from_millis(420));
         self.frame(vec![Event::PointerMoved(from)]);
         self.button(from, button, true);
         for i in 1..=6 {
             self.frame(vec![Event::PointerMoved(from + (to - from) * (i as f32 / 6.0))]);
         }
+    }
+
+    fn drag(&mut self, from: Pos2, to: Pos2, button: PointerButton) {
+        self.pull(from, to, button);
         self.button(to, button, false);
     }
 

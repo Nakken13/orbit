@@ -397,7 +397,8 @@ mod scripted {
             env.insert("ORBIT_FIXTURE_SCRIPT".into(), Some(script.into()));
             env.insert("ORBIT_FIXTURE_HOME".into(), Some(dir.display().to_string()));
             let settings = write_settings(dir, Path::new(HOOK), Version(2, 1, 357)).unwrap();
-            let launch = Launch { settings: Some(&settings), conversation, model: None, effort: None };
+            let launch =
+                Launch { settings: Some(&settings), conversation, model: None, effort: None, extra: &[] };
             let (h, token) = (hub.clone(), env[ENV_TOKEN].clone().unwrap());
             let command =
                 Command { program: FIXTURE.into(), args: arguments(&launch).unwrap(), cwd: None, env };

@@ -414,6 +414,9 @@ impl App {
             state.push(Fact::new("Reason", Ok(status.reason.clone())));
         }
         state.push(Fact::new("Source", Ok(source(&status).into())));
+        if let Some(role) = &s.role {
+            state.push(Fact::new("Role", Ok(role.clone())));
+        }
         let events = if claude { self.event_facts(&s.id, view.as_ref(), now) } else { vec![] };
         let ages = state.iter().chain(&events).filter_map(|f| f.age);
         if let Some(next) = ages.map(|age| next_age(age, now)).min() {
@@ -421,6 +424,7 @@ impl App {
         }
 
         self.section(ui, "", &state);
+        super::composer::texts(self, ui, s);
         if claude {
             self.section(ui, "Last events", &events);
         }

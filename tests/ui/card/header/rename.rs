@@ -193,21 +193,43 @@ fn a_second_name_ends_the_first_and_starts_from_its_own() {
 }
 
 #[test]
-fn a_second_press_that_moves_away_neither_renames_nor_moves() {
+fn a_second_press_that_moves_away_moves_the_card() {
     let mut ui = Ui::new();
     let id = terminal(&mut ui, "server");
     let (from, before) = (on_name(&ui, &id), ui.rect(&id));
     ui.click(from);
     ui.button(from, PointerButton::Primary, true);
+    // Still a double click.
+    ui.frame(vec![Event::PointerMoved(from + vec2(3.0, 2.0))]);
+    assert_eq!(ui.rect(&id), before);
     for i in 1..=6 {
         ui.frame(vec![Event::PointerMoved(from + vec2(20.0, 10.0) * i as f32)]);
-        assert_eq!(ui.rect(&id), before);
     }
     ui.button(from + vec2(120.0, 60.0), PointerButton::Primary, false);
     ui.frame(vec![]);
-    assert_eq!(ui.rect(&id), before);
+    let after = ui.rect(&id);
+    let near = |a: f64, b: f64| (a - b).abs() < 0.01;
+    assert!(near(after.x - before.x, 120.0) && near(after.y - before.y, 60.0), "{before:?} {after:?}");
     reached_only_by(&mut ui, &id, "typed", &[]);
     assert_eq!(name(&ui, &id), "server");
+    ui.app.trigger(orbit::settings::Action::Undo);
+    ui.frame(vec![]);
+    assert_eq!(ui.rect(&id), before);
+}
+
+/// The late frame holds the whole second drag: neither a name nor a move that never ends.
+#[test]
+fn a_second_press_released_far_away_in_one_frame_leaves_nothing_held() {
+    let mut ui = Ui::new();
+    let id = terminal(&mut ui, "server");
+    let (from, before) = (on_name(&ui, &id), ui.rect(&id));
+    ui.click(from);
+    let (button, modifiers) = (PointerButton::Primary, Modifiers::NONE);
+    let to = from + vec2(120.0, 60.0);
+    let event = |pos, pressed| Event::PointerButton { pos, button, pressed, modifiers };
+    ui.frame(vec![event(from, true), Event::PointerMoved(to), event(to, false)]);
+    ui.frame(vec![Event::PointerMoved(to + vec2(50.0, 50.0))]);
+    assert_eq!((ui.rect(&id), name(&ui, &id).as_str()), (before, "server"));
 }
 
 /// A late frame holds the release and what the pointer did after it.

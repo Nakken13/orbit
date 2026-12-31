@@ -1,5 +1,6 @@
 //! New terminal.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use eframe::egui::{Align, Context, Event, Key, Layout, Modifiers, Rangef, RichText, Ui, vec2};
@@ -10,10 +11,12 @@ use crate::app::controls::{
     menu, scroll, segmented,
 };
 use crate::app::widgets::{hint, note};
-use crate::app::{App, CliState, Live, Msg, Start};
+use crate::app::{App, CliState, Live, Msg, NO_CLAUDE, Start, composer};
+use crate::claude::hooks::EFFORTS;
 use crate::geometry as geo;
 use crate::icons::Icon;
 use crate::model::{Kind, Session};
+use crate::platform::shell::join_args;
 use crate::theme::{self, icon, space};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -52,7 +55,42 @@ pub struct New {
     pub(super) unasked: bool,
 }
 
-const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+impl New {
+    /// What the composer has no place for.
+    fn only_here(&self) -> Option<&'static str> {
+        if self.choice == Choice::Claude && self.begin == Begin::Pick {
+            Some("A conversation can only be chosen for one terminal")
+        } else if self.group.is_some() {
+            Some("Several terminals cannot be prepared inside a group")
+        } else {
+            None
+        }
+    }
+
+    /// For the composer.
+    fn entry(&self) -> Result<composer::Entry, String> {
+        let custom = self.choice == Choice::Custom;
+        Ok(composer::Entry {
+            kind: match self.choice {
+                Choice::Claude => composer::Type::Claude,
+                Choice::PowerShell => composer::Type::PowerShell,
+                Choice::Cmd => composer::Type::Cmd,
+                Choice::Custom => composer::Type::Other,
+            },
+            name: self.name.clone(),
+            folder: self.folder.clone(),
+            model: self.model.clone(),
+            effort: self.effort.unwrap_or_default().to_owned(),
+            // The field is also there, unseen, for the other types.
+            args: join_args(self.args.lines().filter(|l| custom && !l.is_empty())),
+            program: self.program.clone(),
+            startup: self.startup.clone(),
+            at: self.near,
+            env: environment(&self.env)?,
+            ..composer::Entry::default()
+        })
+    }
+}
 
 impl App {
     pub(in crate::app) fn open_new(&mut self, group: Option<String>) {
@@ -67,16 +105,21 @@ impl App {
     }
 
     fn open_new_of(&mut self, kind: Kind, group: Option<String>) {
+        let dir = self.likely_folder(group.as_deref());
+        self.open_new_in(dir, kind, group);
+    }
+
+    /// Where the next terminal most probably goes.
+    pub(in crate::app) fn likely_folder(&self, group: Option<&str>) -> PathBuf {
         let w = self.doc.current();
         // The folder of the terminal in use is the most likely one.
         let near = self.chosen_terminal().and_then(|id| w.session(&id)?.cwd.clone());
         let dir = group
-            .as_ref()
             .and_then(|g| w.group(g)?.dir.clone().or_else(|| w.members(g).find_map(|s| s.cwd.clone())))
             .or(near)
             .or_else(|| w.sessions.last().and_then(|s| s.cwd.clone()))
             .or_else(|| std::env::var_os("USERPROFILE").map(PathBuf::from));
-        self.open_new_in(dir.unwrap_or_default(), kind, group);
+        dir.unwrap_or_default()
     }
 
     pub(in crate::app) fn open_new_in(&mut self, dir: PathBuf, kind: Kind, group: Option<String>) {
@@ -209,7 +252,7 @@ impl App {
         }
     }
 
-    fn recent_folders(&self) -> Vec<PathBuf> {
+    pub(in crate::app) fn recent_folders(&self) -> Vec<PathBuf> {
         let mut dirs: Vec<PathBuf> = Vec::new();
         for s in self.doc.workspaces.iter().flat_map(|w| w.sessions.iter().rev()) {
             if let Some(d) = &s.cwd
@@ -236,7 +279,7 @@ impl App {
             // Pressed for the dialog that was here before. It would start a program.
             ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
         }
-        let mut create = false;
+        let (mut create, mut several) = (false, false);
         let (cancel, dismissed) = modal(ctx, 470.0, |ui| {
             title(ui, "New terminal");
             let kinds = [
@@ -283,10 +326,7 @@ impl App {
             }
             if n.choice == Choice::Claude {
                 if matches!(self.cli, CliState::Missing) {
-                    ui.label(
-                        RichText::new("Claude Code was not found. Set its location in Settings.")
-                            .color(theme::WAITING),
-                    );
+                    ui.label(RichText::new(NO_CLAUDE).color(theme::WAITING));
                 }
                 field(ui, "Conversation", |ui| {
                     let ways = [(Begin::New, "New"), (Begin::Pick, "Choose existing")];
@@ -332,9 +372,25 @@ impl App {
             actions(ui, |ui| {
                 create = answer(ui, "Open", None);
                 cancel = Button::new("Cancel").show(ui).clicked();
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    several = Button::quiet("Prepare several")
+                        .tip("Continues with these values")
+                        .blocked(n.only_here())
+                        .show(ui)
+                        .clicked();
+                });
             });
             cancel
         });
+        if several {
+            match n.entry() {
+                Ok(e) => {
+                    self.compose(Some(e));
+                    return Outcome::Close;
+                }
+                Err(e) => n.error = Some(e),
+            }
+        }
         if create {
             match self.build_session(n) {
                 Ok(s) => {
@@ -407,21 +463,24 @@ impl App {
         } else if n.choice != Choice::Custom {
             s.startup = optional(&n.startup);
         }
-        for l in n.env.lines().map(str::trim).filter(|l| !l.is_empty()) {
-            let (k, v) = l
-                .split_once('=')
-                .filter(|(k, _)| !k.trim().is_empty())
-                .ok_or("Write environment values as NAME=value")?;
-            s.env.insert(k.trim().to_owned(), v.to_owned());
-        }
+        s.env = environment(&n.env)?;
         let mut near = n.near;
         if let Some(g) = n.group.as_ref().and_then(|g| w.group(g)) {
             s.group = Some(g.id.clone());
-            near = near.filter(|p| g.rect.contains(*p)).or(Some(g.rect.center()));
+            near = near.filter(|p| g.rect.contains(*p)).or(Some(g.inside().center()));
         }
         if let Some(near) = near {
             s.rect = w.free_slot(n.size.unwrap_or_else(|| self.default_size()), near);
         }
         Ok(s)
     }
+}
+
+fn environment(text: &str) -> Result<BTreeMap<String, String>, String> {
+    let read = |l: &str| {
+        let (name, value) = l.split_once('=').filter(|(name, _)| !name.trim().is_empty())?;
+        Some((name.trim().to_owned(), value.to_owned()))
+    };
+    let lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
+    lines.map(|l| read(l).ok_or_else(|| "Write environment values as NAME=value".to_owned())).collect()
 }

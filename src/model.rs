@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::geometry::{Camera, Point, Rect, bounds, free_slot};
+use crate::geometry::{Camera, Point, Rect, bounds, free_slot, stretch};
 use crate::objects::Object;
 use crate::persist::{Saved, Step};
 use crate::platform::{is_uuid, uuid_v4};
@@ -26,6 +26,16 @@ pub enum Kind {
 }
 
 impl Kind {
+    /// Any of these programs will do. None for Claude Code, which has a search of its own.
+    pub fn programs(&self) -> Vec<&str> {
+        match self {
+            Self::Claude => vec![],
+            Self::PowerShell => vec!["pwsh", "powershell"],
+            Self::Cmd => vec!["cmd"],
+            Self::Custom { program, .. } => vec![program],
+        }
+    }
+
     pub fn label(&self) -> &str {
         match self {
             Self::Claude => "Claude Code",
@@ -54,6 +64,17 @@ pub struct Session {
     pub model: Option<String>,
     #[serde(default)]
     pub effort: Option<String>,
+    /// Options for Claude Code that have no field of their own. Another program has its own in `kind`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub args: Vec<String>,
+    /// What this session is for, in a few words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    /// Texts for the user to insert. Orbit never sends them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instructions: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<String>,
     /// Claude conversation reported by Claude itself, once it contains a turn.
     #[serde(default)]
     pub conversation: Option<String>,
@@ -78,6 +99,10 @@ impl Session {
             startup: None,
             model: None,
             effort: None,
+            args: Vec::new(),
+            role: None,
+            instructions: None,
+            prompt: None,
             conversation: None,
             rect,
             group: None,
@@ -109,12 +134,21 @@ pub struct Group {
     pub rect: Rect,
     #[serde(default)]
     pub collapsed: bool,
+    /// The user chose its size: it grows with its members, but no longer shrinks to them. It also stays
+    /// when it is empty.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sized: bool,
+    /// Without a background.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub clear: bool,
 }
 
 /// Space reserved above members for the group title.
 pub const GROUP_TITLE: f64 = 36.0;
 pub const GROUP_PAD: f64 = 20.0;
 pub const COLLAPSED: (f64, f64) = (280.0, 76.0);
+/// Smallest size that the user can give to a group. One around something small may be smaller.
+pub const GROUP_MIN: (f64, f64) = (200.0, 120.0);
 
 impl Group {
     pub fn new(name: impl Into<String>, members: Rect) -> Self {
@@ -125,11 +159,22 @@ impl Group {
             dir: None,
             rect: Self::frame(members),
             collapsed: false,
+            sized: false,
+            clear: false,
         }
+    }
+    /// A place that is reserved, without members.
+    pub fn empty(name: impl Into<String>, rect: Rect) -> Self {
+        Self { rect, sized: true, ..Self::new(name, rect) }
     }
     pub fn frame(members: Rect) -> Rect {
         let r = members.expanded(GROUP_PAD);
         Rect::new(r.x, r.y - GROUP_TITLE, r.w, r.h + GROUP_TITLE)
+    }
+    /// Room for members, without the title and the edges.
+    pub fn inside(&self) -> Rect {
+        let r = self.rect.expanded(-GROUP_PAD);
+        Rect::new(r.x, r.y + GROUP_TITLE, r.w, r.h - GROUP_TITLE)
     }
     /// Area currently occupied on the canvas.
     pub fn shown(&self) -> Rect {
@@ -186,6 +231,15 @@ impl<'a> Item<'a> {
     }
 }
 
+/// What changes when sessions and objects are left where they are now.
+#[derive(Debug, Default, PartialEq)]
+pub struct Landing {
+    /// Those that change group, with the new one.
+    pub changes: Vec<(String, Option<String>)>,
+    /// Groups that grow to hold them, with the new frame.
+    pub frames: Vec<(String, Rect)>,
+}
+
 /// Geometry and membership of sessions, so undo can never touch a process or its input. Objects
 /// are whole: nothing runs in them, so undo can bring them back.
 #[derive(Clone, Debug)]
@@ -198,6 +252,20 @@ pub struct Layout {
 struct Frames {
     sessions: Vec<(String, Rect, Option<String>)>,
     groups: Vec<Group>,
+}
+
+/// The first of `base`, `base 2`, … that is not `taken`.
+pub fn numbered(base: &str, taken: impl Fn(&str) -> bool) -> String {
+    if !taken(base) {
+        return base.to_owned();
+    }
+    (2..).map(|i| format!("{base} {i}")).find(|n| !taken(n)).unwrap_or_default()
+}
+
+/// `a`, larger where that is needed to hold `b`. Exactly `a` when it already does: no rounding.
+fn joined(a: Rect, b: Rect) -> Rect {
+    let holds = b.x >= a.x && b.y >= a.y && b.right() <= a.right() && b.bottom() <= a.bottom();
+    if holds { a } else { bounds([a, b]).unwrap_or(a) }
 }
 
 impl Workspace {
@@ -298,8 +366,9 @@ impl Workspace {
         sessions.chain(self.objects.iter_mut().map(|o| (o.id.as_str(), &mut o.rect, &mut o.group)))
     }
 
+    /// A group that lost its members is not content. One that was made as a place is.
     pub fn is_empty(&self) -> bool {
-        self.sessions.is_empty() && self.objects.is_empty()
+        self.sessions.is_empty() && self.objects.is_empty() && !self.groups.iter().any(|g| g.sized)
     }
     pub fn item(&self, id: &str) -> Option<Item<'_>> {
         self.items().find(|i| i.id() == id)
@@ -309,9 +378,16 @@ impl Workspace {
         self.items().filter(wanted).max_by_key(Item::order)
     }
 
-    /// Free place for something new near a point.
+    /// Where something new would cover a session, an object or a group.
+    pub fn taken(&self) -> Vec<Rect> {
+        self.items().map(|i| i.rect()).chain(self.groups.iter().map(Group::shown)).collect()
+    }
+
+    /// Free place for something new near a point, and in the group around that point. Other groups are
+    /// taken: they may be there to keep their place free.
     pub fn free_slot(&self, size: (f64, f64), near: Point) -> Rect {
-        free_slot(size, near, &self.items().map(|i| i.rect()).collect::<Vec<_>>())
+        let groups = self.groups.iter().filter(|g| !g.rect.contains(near)).map(Group::shown);
+        free_slot(size, near, &self.items().map(|i| i.rect()).chain(groups).collect::<Vec<_>>())
     }
 
     /// Sessions and objects, back to front.
@@ -373,30 +449,89 @@ impl Workspace {
         }
     }
 
+    /// Smallest frame around the members of a group.
+    fn wrap(&self, id: &str) -> Option<Rect> {
+        bounds(self.items().filter(|i| i.group() == Some(id)).map(|i| i.rect())).map(Group::frame)
+    }
+
+    /// Wraps a group around its members. One with a chosen size only grows.
     pub fn fit_group(&mut self, id: &str) {
-        if let Some(b) = bounds(self.items().filter(|i| i.group() == Some(id)).map(|i| i.rect()))
+        if let Some(wrap) = self.wrap(id)
             && let Some(g) = self.group_mut(id)
         {
-            g.rect = Group::frame(b);
+            g.rect = if g.sized { joined(g.rect, wrap) } else { wrap };
         }
     }
 
-    /// Assigns a session or an object to the expanded group under its centre, if any.
-    pub fn regroup(&mut self, id: &str) {
-        let Some(center) = self.item(id).map(|i| i.rect().center()) else { return };
-        let target = self.group_at(center).map(|g| g.id.clone());
-        if let Some((_, _, group)) = self.frames_mut().find(|(i, ..)| *i == id) {
-            *group = target;
+    /// Grows groups that do not hold these members whole.
+    pub fn grow_groups_of<'a>(&mut self, members: impl IntoIterator<Item = &'a str>) {
+        for id in members {
+            let Some((group, rect)) = self.item(id).and_then(|i| Some((i.group()?.to_owned(), i.rect())))
+            else {
+                continue;
+            };
+            if let Some(g) = self.group_mut(&group) {
+                g.rect = joined(g.rect, Group::frame(rect));
+            }
+        }
+    }
+
+    /// Moves one side or corner of a group, given as it was. It stops at the members.
+    pub fn resize_group(&mut self, was: &Group, edge: (i8, i8), by: (f64, f64)) {
+        let r = was.rect;
+        // From the side that stays to the end of the members.
+        let wrap = self.wrap(&was.id).map_or((0.0, 0.0), |w| {
+            let across = if edge.0 < 0 { r.right() - w.x } else { w.right() - r.x };
+            (across, if edge.1 < 0 { r.bottom() - w.y } else { w.bottom() - r.y })
+        });
+        let least = (GROUP_MIN.0.min(r.w).max(wrap.0), GROUP_MIN.1.min(r.h).max(wrap.1));
+        let new = stretch(r, edge, by, |w, h| (w.max(least.0), h.max(least.1)));
+        // Less is rounding. A group that was not resized still wraps its members.
+        let moved = [new.x - r.x, new.y - r.y, new.w - r.w, new.h - r.h].iter().any(|d| d.abs() > 0.01);
+        if let Some(g) = self.group_mut(&was.id) {
+            g.sized = was.sized || moved;
+            g.rect = if moved { new } else { r };
+        }
+    }
+
+    /// Each one belongs to the open group under its middle, which grows to hold it.
+    pub fn landing(&self, held: impl Fn(&str) -> bool) -> Landing {
+        let mut landing = Landing::default();
+        for i in self.items().filter(|i| held(i.id())) {
+            let to = self.group_at(i.rect().center());
+            if i.group() != to.map(|g| g.id.as_str()) {
+                landing.changes.push((i.id().to_owned(), to.map(|g| g.id.clone())));
+            }
+            let Some(g) = to else { continue };
+            let known = landing.frames.iter_mut().find(|(id, _)| *id == g.id);
+            let around = joined(known.as_ref().map_or(g.rect, |k| k.1), Group::frame(i.rect()));
+            match known {
+                Some(k) => k.1 = around,
+                None if around != g.rect => landing.frames.push((g.id.clone(), around)),
+                None => {}
+            }
+        }
+        landing
+    }
+
+    /// Leaves sessions and objects where they are now.
+    pub fn settle(&mut self, held: impl Fn(&str) -> bool) {
+        let Landing { changes, frames } = self.landing(held);
+        for (id, _, group) in self.frames_mut() {
+            if let Some((_, to)) = changes.iter().find(|(i, _)| i == id) {
+                group.clone_from(to);
+            }
+        }
+        for (id, rect) in frames {
+            if let Some(g) = self.group_mut(&id) {
+                g.rect = rect;
+            }
         }
     }
 
     /// Name not yet used in this workspace: `base`, `base 2`, …
     pub fn unique_name(&self, base: &str) -> String {
-        let taken: HashSet<&str> = self.sessions.iter().map(|s| s.name.as_str()).collect();
-        if !taken.contains(base) {
-            return base.to_owned();
-        }
-        (2..).map(|i| format!("{base} {i}")).find(|n| !taken.contains(n.as_str())).unwrap_or_default()
+        numbered(base, |n| self.sessions.iter().any(|s| s.name == n))
     }
 
     /// Restores invariants after loading or undoing.
@@ -633,6 +768,7 @@ impl History {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::geometry::point;
     use crate::objects::{Content, Text};
 
     fn workspace() -> Workspace {
@@ -660,10 +796,10 @@ mod tests {
     fn regroup_follows_position() {
         let mut w = workspace();
         let id = w.sessions[2].id.clone();
-        w.regroup(&id);
+        w.settle(|i| i == id);
         assert_eq!(w.sessions[2].group, None);
         w.sessions[2].rect.x = 50.0;
-        w.regroup(&id);
+        w.settle(|i| i == id);
         assert_eq!(w.sessions[2].group, Some(w.groups[0].id.clone()));
     }
 
@@ -689,6 +825,26 @@ mod tests {
         w.sessions[0].env.insert("API_KEY".into(), "hunter2".into());
         let d = Document { workspaces: vec![w], ..Document::default() };
         assert!(!serde_json::to_string(&d).unwrap().contains("hunter2"));
+    }
+
+    #[test]
+    fn what_the_composer_adds_to_a_session_is_saved_only_when_it_is_there() {
+        let old = r#"{"id":"0f8fad5b-d9cb-469f-a165-70867728950e","name":"api","kind":"claude","cwd":null,
+            "startup":null,"model":"opus","effort":null,"conversation":null,
+            "rect":{"x":0.0,"y":0.0,"w":700.0,"h":400.0},"group":null}"#;
+        let mut s: Session = serde_json::from_str(old).unwrap();
+        assert_eq!((s.model.as_deref(), s.args.len()), (Some("opus"), 0));
+        let same: serde_json::Value = serde_json::from_str(old).unwrap();
+        assert_eq!(serde_json::to_value(&s).unwrap(), same);
+
+        s.args = vec!["--verbose".into()];
+        s.role = Some("Reviewer".into());
+        s.instructions = Some("Read the plan first.\nThen wait.".into());
+        s.prompt = Some("Review the last commit".into());
+        let read: Session = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(read, s);
+        let copy = s.duplicate();
+        assert_eq!((copy.args, copy.role, copy.prompt), (s.args, s.role, s.prompt));
     }
 
     #[test]
@@ -878,7 +1034,7 @@ mod tests {
         let mut w = workspace();
         let a = note(&mut w, "a", 150.0);
         let g = w.groups[0].id.clone();
-        w.regroup(&a);
+        w.settle(|i| i == a);
         assert_eq!(w.object(&a).unwrap().group.as_ref(), Some(&g));
         w.move_group(&g, 1000.0, 0.0);
         assert_eq!(w.object(&a).unwrap().rect.x, 1150.0);
@@ -936,5 +1092,158 @@ mod tests {
         assert_ne!(a.groups[0].id, w.groups[0].id);
         assert_eq!(a.sessions[0].group.as_ref(), Some(&a.groups[0].id));
         assert!(a.sessions[0].conversation.is_none());
+    }
+
+    /// A group as version 1 wrote it, around one session.
+    fn first_group() -> Workspace {
+        serde_json::from_str(
+            r#"{"id":"w","name":"w","groups":[{"id":"g","name":"Old","accent":2,"dir":null,
+            "rect":{"x":-20.0,"y":-56.0,"w":130.0,"h":126.0},"collapsed":false}],"sessions":[{
+            "id":"3d1f0a52-8f0e-4d7a-9a57-0c6b2f0f7a11","name":"s","kind":"power_shell","cwd":null,
+            "rect":{"x":0.0,"y":0.0,"w":90.0,"h":50.0},"group":"g"}]}"#,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_group_of_version_1_keeps_its_frame_and_still_wraps_its_members() {
+        let mut w = first_group();
+        assert_eq!(w.groups[0].rect, Rect::new(-20.0, -56.0, 130.0, 126.0));
+        assert!(!w.groups[0].sized && !w.groups[0].clear);
+        w.groups[0].rect = Rect::new(-500.0, -500.0, 2000.0, 2000.0);
+        w.fit_group("g");
+        assert_eq!(w.groups[0].rect, Group::frame(w.sessions[0].rect));
+    }
+
+    #[test]
+    fn a_resized_group_never_becomes_smaller_than_its_content() {
+        let mut w = workspace();
+        let was = w.groups[0].clone();
+        let content = Group::frame(Rect::new(0.0, 0.0, 190.0, 50.0));
+        assert_eq!(was.rect, content);
+        w.resize_group(&was, (1, 1), (300.0, 200.0));
+        let large = Rect::new(content.x, content.y, content.w + 300.0, content.h + 200.0);
+        assert_eq!((w.groups[0].rect, w.groups[0].sized), (large, true));
+        // Every side stops where the content ends, and the opposite one stays.
+        let was = w.groups[0].clone();
+        w.resize_group(&was, (1, 1), (-5000.0, -5000.0));
+        assert_eq!(w.groups[0].rect, content);
+        w.resize_group(&was, (-1, -1), (5000.0, 5000.0));
+        assert_eq!(w.groups[0].rect, large);
+    }
+
+    #[test]
+    fn a_group_that_comes_back_to_its_size_is_as_before() {
+        let mut w = workspace();
+        let was = w.groups[0].clone();
+        w.resize_group(&was, (-1, 0), (-80.0, 0.0));
+        assert_eq!((w.groups[0].rect.x, w.groups[0].rect.right()), (was.rect.x - 80.0, was.rect.right()));
+        w.resize_group(&was, (-1, 0), (0.0, 0.0));
+        assert_eq!(w.groups[0], was);
+        // Against its content it does not move either, so it still wraps.
+        w.resize_group(&was, (-1, 0), (40.0, 0.0));
+        assert_eq!(w.groups[0], was);
+    }
+
+    #[test]
+    fn an_empty_group_has_a_least_size() {
+        let mut w = Workspace::new("w");
+        w.groups.push(Group::empty("Review", Rect::new(0.0, 0.0, 800.0, 600.0)));
+        let was = w.groups[0].clone();
+        w.resize_group(&was, (1, 1), (-5000.0, -5000.0));
+        assert_eq!(w.groups[0].rect, Rect::new(0.0, 0.0, GROUP_MIN.0, GROUP_MIN.1));
+        w.resize_group(&was, (-1, -1), (5000.0, 5000.0));
+        assert_eq!((w.groups[0].rect.right(), w.groups[0].rect.bottom()), (800.0, 600.0));
+        assert!(!w.is_empty(), "a place that was reserved is content");
+    }
+
+    #[test]
+    fn a_group_with_a_chosen_size_only_grows() {
+        let mut w = workspace();
+        let was = w.groups[0].clone();
+        w.resize_group(&was, (1, 1), (300.0, 200.0));
+        let large = w.groups[0].rect;
+        let g = was.id.as_str();
+        w.fit_group(g);
+        assert_eq!(w.groups[0].rect, large);
+        w.sessions[0].rect.x = -400.0;
+        w.fit_group(g);
+        assert_eq!((w.groups[0].rect.x, w.groups[0].rect.right()), (-400.0 - GROUP_PAD, large.right()));
+    }
+
+    #[test]
+    fn what_is_dropped_in_a_group_joins_it_and_fits_in() {
+        let mut w = workspace();
+        w.groups.push(Group::empty("Review", Rect::new(1000.0, 0.0, 400.0, 300.0)));
+        let (id, review) = (w.sessions[2].id.clone(), w.groups[1].id.clone());
+        w.sessions[2].rect = Rect::new(1330.0, 100.0, 90.0, 50.0);
+        let landing = w.landing(|i| i == id);
+        let grown = Rect::new(1000.0, 0.0, 420.0 + GROUP_PAD, 300.0);
+        assert_eq!(landing.changes, [(id.clone(), Some(review.clone()))]);
+        assert_eq!(landing.frames, [(review.clone(), grown)]);
+        assert_eq!((w.sessions[2].group.clone(), w.groups[1].rect.w), (None, 400.0), "only a look");
+        w.settle(|i| i == id);
+        assert_eq!((w.sessions[2].group.clone(), w.groups[1].rect), (Some(review), grown));
+        assert_eq!(w.landing(|i| i == id), Landing::default(), "nothing is left to change");
+        w.sessions[2].rect.x = 5000.0;
+        w.settle(|i| i == id);
+        assert_eq!((w.sessions[2].group.clone(), w.groups[1].rect), (None, grown));
+    }
+
+    #[test]
+    fn joining_and_leaving_are_undone_with_the_size_of_the_group() {
+        let (mut w, mut h) = (workspace(), History::default());
+        let (id, before) = (w.sessions[2].id.clone(), w.layout());
+        edit(&mut w, &mut h, |w| {
+            w.sessions[2].rect = Rect::new(150.0, 20.0, 90.0, 50.0);
+            w.settle(|i| i == id);
+        });
+        assert!(w.sessions[2].group.is_some() && w.groups[0].rect != before.frames.groups[0].rect);
+        h.undo(&mut w);
+        assert_eq!(w.layout().frames, before.frames);
+    }
+
+    #[test]
+    fn a_free_place_is_not_in_a_group_unless_that_is_where_it_was_wanted() {
+        let mut w = Workspace::new("w");
+        let review = Rect::new(0.0, 100.0, 800.0, 600.0);
+        w.groups.push(Group::empty("Review", review));
+        let size = (300.0, 200.0);
+        assert!(!w.free_slot(size, point(400.0, 50.0)).intersects(&review), "beside it");
+        assert_eq!(w.free_slot(size, point(400.0, 400.0)), Rect::new(250.0, 300.0, 300.0, 200.0));
+        w.groups[0].collapsed = true;
+        let middle = Rect::new(5.0, 125.0, 790.0, 550.0);
+        assert_eq!(
+            w.free_slot((790.0, 550.0), point(400.0, 400.0)),
+            middle,
+            "collapsed, it has the same room"
+        );
+        w.groups[0].collapsed = false;
+        // What does not fit any more in one group does not go to another one.
+        w.sessions.push(Session::new("s", Kind::Cmd, None, Rect::new(0.0, -500.0, 800.0, 500.0)));
+        w.groups.push(Group::empty("Full", Rect::new(-20.0, -556.0, 840.0, 576.0)));
+        assert!(!w.free_slot((790.0, 500.0), point(400.0, -250.0)).intersects(&review));
+    }
+
+    #[test]
+    fn rounding_is_not_a_size_that_the_user_chose() {
+        let mut w = workspace();
+        let mut was = w.groups[0].clone();
+        was.rect.w -= 1e-9;
+        w.resize_group(&was, (1, 0), (-50.0, 0.0));
+        assert!(!w.groups[0].sized);
+    }
+
+    #[test]
+    fn the_size_and_the_background_are_saved_and_kept_in_a_template() {
+        let mut w = workspace();
+        w.groups.push(Group { clear: true, ..Group::empty("Review", Rect::new(0.0, 900.0, 400.0, 300.0)) });
+        let saved = serde_json::to_string(&w).unwrap();
+        assert_eq!(serde_json::from_str::<Workspace>(&saved).unwrap(), w);
+        assert_eq!(saved.matches("sized").count(), 1, "nothing is written for the other one");
+        let new = Template::capture("t", &w).instantiate();
+        let review = &new.groups[1];
+        assert!(review.sized && review.clear && review.rect == w.groups[1].rect);
+        assert!(!new.groups[0].sized && !new.groups[0].clear);
     }
 }

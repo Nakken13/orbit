@@ -241,6 +241,25 @@ impl Window {
                 tasks.push(Task::Input(Event::PointerGone));
                 self.next(tasks);
             }
+            Step::Drag(spot, x, y) => {
+                let Some(from) = self.aim(spot) else { return wait(step, format!("{spot:?}")) };
+                let button = |pressed| Event::PointerButton {
+                    pos: from,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                };
+                let moved = |part: f32| Event::PointerMoved(from + vec2(x, y) * part);
+                self.next(
+                    [rest(420)]
+                        .into_iter()
+                        .chain([moved(0.0), button(true), moved(0.5), moved(1.0)].map(Task::Input)),
+                );
+            }
+            Step::Release => {
+                let (button, modifiers) = (PointerButton::Primary, Modifiers::NONE);
+                self.events.push(Event::PointerButton { pos: Pos2::ZERO, button, pressed: false, modifiers });
+            }
             Step::Type(text) => self.events.push(Event::Text(text.into())),
             Step::Press(key) => {
                 let modifiers = Modifiers::NONE;
@@ -249,6 +268,14 @@ impl Window {
                 self.events.push(press(true));
                 self.next([Task::Input(press(false))]);
             }
+            Step::Hold(modifiers) => self.events.push(Event::ModifiersChanged(modifiers)),
+            Step::Wheel(lines) => self.events.push(Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Line,
+                delta: vec2(0.0, lines),
+                modifiers: Modifiers::NONE,
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
+            }),
             Step::CloseWindow => self.close = true,
         }
         ctx.request_repaint();

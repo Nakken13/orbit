@@ -1,8 +1,19 @@
 //! Starting several sessions: what the window does for [`crate::launch`].
 
+mod board;
+mod dialog;
+mod draft;
+mod entry;
+mod facts;
+mod form;
 mod panel;
+mod place;
+mod texts;
 
 use std::time::{Duration, Instant};
+
+pub(super) use entry::{Entry, Type};
+pub(super) use texts::section as texts;
 
 use super::status::Kind;
 use super::{App, CliState, Live, Msg, Start};
@@ -20,6 +31,8 @@ pub(super) struct Launch {
     pub(super) shown: bool,
     /// Since when nothing is under way and nobody looks.
     over: Option<Instant>,
+    /// Entries that are being prepared.
+    draft: Option<Box<draft::Draft>>,
 }
 
 impl Launch {

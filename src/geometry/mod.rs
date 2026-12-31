@@ -8,7 +8,9 @@ mod snap;
 
 use serde::{Deserialize, Serialize};
 
-pub use arrange::{Arrange, GAP, arrange, free_slot};
+pub use arrange::{
+    Arrange, Axis, Block, GAP, Shape, arrange, arrange_blocks, free_slot, same_size, space_evenly,
+};
 pub use detail::{Card, Detail, Readable, detail};
 pub use neighbour::{Direction, neighbour, reading_order};
 pub use snap::{Guide, snap};
@@ -56,6 +58,10 @@ impl Rect {
     pub fn expanded(&self, by: f64) -> Self {
         Self::new(self.x - by, self.y - by, self.w + 2.0 * by, self.h + 2.0 * by)
     }
+    /// With both axes exchanged, so that what works for rows works for columns.
+    pub fn turned(&self) -> Self {
+        Self::new(self.y, self.x, self.h, self.w)
+    }
     pub fn is_valid(&self) -> bool {
         [self.x, self.y, self.w, self.h].iter().all(|v| v.is_finite() && v.abs() < 1e9)
             && self.w > 0.0
@@ -68,6 +74,29 @@ pub fn bounds(rects: impl IntoIterator<Item = Rect>) -> Option<Rect> {
         Rect::new(x, y, a.right().max(b.right()) - x, a.bottom().max(b.bottom()) - y)
     })
 }
+/// `rect` with one side or corner moved, in a size that fits. The opposite side stays.
+pub fn stretch(rect: Rect, edge: (i8, i8), by: (f64, f64), fit: impl Fn(f64, f64) -> (f64, f64)) -> Rect {
+    if by == (0.0, 0.0) {
+        // Also when it comes back: a size that does not fit whole cells stays as it was.
+        return rect;
+    }
+    let (w, h) = fit(rect.w + by.0 * f64::from(edge.0), rect.h + by.1 * f64::from(edge.1));
+    let mut r = rect;
+    if edge.0 != 0 {
+        r.w = w;
+    }
+    if edge.1 != 0 {
+        r.h = h;
+    }
+    if edge.0 < 0 {
+        r.x = rect.right() - w;
+    }
+    if edge.1 < 0 {
+        r.y = rect.bottom() - h;
+    }
+    r
+}
+
 pub const MIN_ZOOM: f64 = 0.05;
 pub const MAX_ZOOM: f64 = 3.0;
 /// Maps world to screen: `screen = (world - origin) * zoom`, relative to the canvas corner.

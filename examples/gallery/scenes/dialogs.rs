@@ -3,7 +3,9 @@
 use orbit::model::Template;
 use orbit::settings::Action;
 
-use super::{Demo, Does, SCENE, Scene, TEN, fit_then, four, grid, on_screen, one, ten, two_workspaces};
+use super::{
+    Demo, Does, SCENE, Scene, TEN, fit_then, four, grid, grouped, on_screen, one, ten, two_workspaces,
+};
 use crate::stage::{Spot, Step};
 
 const ENDED: [Demo; 4] = [
@@ -37,6 +39,17 @@ pub const SCENES: &[Scene] = &[
         build: ten,
         show: |_| fit_then(Action::Palette),
         shows: "Search sessions and commands",
+        ..SCENE
+    },
+    Scene {
+        name: "palette-groups",
+        build: grouped,
+        show: |_| {
+            let mut steps = fit_then(Action::Palette);
+            steps.push(Step::Type("go to"));
+            steps
+        },
+        shows: "Go to Services",
         ..SCENE
     },
     Scene { name: "find", build: four, show: |_| find("tokenizer"), shows: "tokenizer", ..SCENE },

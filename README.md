@@ -33,9 +33,20 @@ without `orbit-hook.exe`, Claude sessions run but report no state.
 - **Without a mouse**: `Ctrl+Shift` with Home, End, Page Up or Page Down goes to the terminal or note on
   the left, on the right, above or below, also from a terminal in use. Your typing goes with you when the terminal
   can be read. On the canvas, arrows select, `Shift` adds and Enter types in a terminal or edits a note.
+- **Look elsewhere**: hold `Ctrl+Shift` with the pointer on a terminal, on its block in the minimap, on its row
+  in the queue or on a mark at the window edge. A panel shows it, and the wheel scrolls the panel. Your view and
+  your typing stay where they are. Settings can change the key or turn this off.
 - **Arrange**: drag a header to move, or hold `Ctrl` and drag anywhere on a terminal. Drag an
-  edge to resize. Select several terminals to group, align or arrange them. Zooming never resizes
-  a program; only resizing its frame does.
+  edge to resize. Select several terminals to group, align or arrange them. The menus of the canvas, of a
+  selection and of a group arrange by window shape, project or state. Those of a selection and of a group also
+  give equal gaps or one size. The result is shown while the pointer is on an entry; a click applies it, and
+  undo takes it back in one step.
+  Zooming never resizes a program; only resizing its frame does, by hand or with Same size.
+- **Groups**: drop a terminal or a note in a group to add it, drag it out to take it away; a sign says which
+  before you let go. Drag an edge of a group to resize it, as far as what it holds; what the frame only passes
+  over does not join. A double click on an empty place also makes an empty group, to keep room for something.
+  Its menu turns the background off or collapses the group: its terminals go on, and the box shows their
+  number and the most urgent state. The command palette goes to any group.
 - **Notes**: press `N`, double-click an empty place, or paste a text on the canvas. Double-click a note to
   write in it, Escape leaves. Its menu has six colors and three text sizes; a text without color lies on
   the canvas itself. Notes are selected, moved, copied and deleted like terminals. Copies leave terminals
@@ -51,7 +62,8 @@ without `orbit-hook.exe`, Claude sessions run but report no state.
 - **Inspector**: `Ctrl+Shift+O`, the header or the menu of a terminal shows its state and who reported it, last
   events, folder, branch, conversation, model and processes. Click a value to copy it.
 - **Corner panel**: minimap, zoom, and CPU, memory and GPU use of the computer, at the bottom right. Hide the
-  minimap or the load in Settings.
+  minimap or the load in Settings. In a small window, or over the terminal in use, it becomes one row, and Map opens
+  the minimap above it.
 - **Closing** a running terminal asks first and says what is lost, then lets the program exit before ending
   it. Reopen brings the terminal back until you quit Orbit, with a new process.
 - **Restarting**, from the menu of a terminal, waits for the old process to end. Claude resumes its
@@ -61,6 +73,9 @@ without `orbit-hook.exe`, Claude sessions run but report no state.
   last state and last use. Your choice is offered again the next time. The programs are always new ones: a Claude
   session resumes its conversation when Orbit knows it, a shell opens with an empty history and runs its
   startup command.
+- **Preparing several**: `Ctrl+Shift+S` lists terminals to launch together, each with its folder, model,
+  arguments, place and exact command. Orbit sends nothing: instructions and prompts stay beside the session,
+  in the inspector, and in clear in the saved workspace.
 - **Starting several**: a group, a template or a whole workspace starts two terminals at a time. A line
   under the workspace name counts them, names what failed and cancels what still waits.
 
@@ -69,7 +84,9 @@ without `orbit-hook.exe`, Claude sessions run but report no state.
 | Action | Default |
 |---|---|
 | New terminal | Ctrl+Shift+N |
-| New note | N, on the canvas only |
+| Prepare several terminals | Ctrl+Shift+S |
+| New shell / Claude session / note | T / C / N, on the canvas only |
+| Select / pan | V / H, on the canvas only. Escape leaves pan |
 | Command palette | Ctrl+Shift+K |
 | Next session needing attention / queue | Ctrl+Shift+J / Ctrl+Shift+U |
 | Mission Control | Ctrl+Shift+E |

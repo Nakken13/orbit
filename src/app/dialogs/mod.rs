@@ -29,7 +29,11 @@ pub use settings::{Choice, Tab};
 
 pub enum Dialog {
     New(Box<New>),
-    Name { title: &'static str, value: String, target: Naming },
+    Name {
+        title: &'static str,
+        value: String,
+        target: Naming,
+    },
     Close(Vec<String>),
     CloseEnded(Vec<String>),
     Restart(String),
@@ -37,13 +41,18 @@ pub enum Dialog {
     Quit,
     DeleteWorkspace,
     DeleteTemplate(usize),
-    Paste { id: String, text: String },
+    Paste {
+        id: String,
+        text: String,
+    },
     Palette(Palette),
     Mission(Box<Mission>),
     Settings(Tab),
     Worktrees(Box<Trees>),
     GroupFolder(String),
     Restore,
+    /// Its entries are in `App::launch`, where they stay when it closes.
+    Compose,
 }
 
 impl Dialog {
@@ -106,6 +115,7 @@ impl App {
             Dialog::Settings(tab) => self.settings_dialog(ctx, tab),
             Dialog::Worktrees(t) => self.worktree_dialog(ctx, t),
             Dialog::Restore => self.restore_dialog(ctx),
+            Dialog::Compose => self.composer_dialog(ctx),
             Dialog::GroupFolder(_) => {
                 let (_, close) =
                     modal(ctx, 300.0, |ui| hint(ui, "Choose a folder in the window that opened"));
@@ -127,6 +137,7 @@ impl App {
 
     pub(super) fn dialog_message(&mut self, m: Msg) {
         match (m, &mut self.dialog) {
+            (Msg::Folders(key, dirs), _) => self.compose_folders(key, dirs),
             (Msg::Folder(Some(p)), Some(Dialog::New(n))) => n.folder = p.display().to_string(),
             (Msg::MissingFavorites(m), Some(Dialog::New(n))) => n.missing = m,
             (Msg::Folder(dir), Some(Dialog::GroupFolder(id))) => {
@@ -140,8 +151,8 @@ impl App {
             (Msg::Worktrees(r), Some(Dialog::Worktrees(t))) => t.list = Some(r),
             (Msg::WorktreeCreated(r), Some(Dialog::Worktrees(t))) => match r {
                 Ok(dir) => {
-                    let kind = t.kind.clone();
-                    self.open_new_in(dir, kind, None);
+                    let (entry, kind) = (t.entry, t.kind.clone());
+                    self.worktree_chosen(entry, dir, kind);
                     if let Some(Dialog::New(n)) = &mut self.dialog {
                         n.unasked = true;
                     }

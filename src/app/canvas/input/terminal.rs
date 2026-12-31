@@ -95,6 +95,10 @@ impl App {
             return;
         }
         self.canvas.reported = Some((col, row));
+        if matches!(e, MouseEvent::Move) && self.canvas.peek.held() {
+            // The user is looking around. The release does not tell where the pointer went either.
+            return;
+        }
         if let Some(b) = self.terminal(id).and_then(|t| encode_mouse(e, col, row, m, t.mode()))
             && let Some(t) = self.terminal(id)
         {

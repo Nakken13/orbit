@@ -5,6 +5,9 @@
 
 use std::collections::{HashSet, VecDeque};
 
+/// Reason of the state after Claude Code did not accept the chosen model.
+pub const MODEL_REFUSED: &str = "Model not available";
+
 use super::activity::{Activity, ActivityKind};
 use super::bridge::HookEvent;
 use super::feed::{Event, EventKind};
@@ -881,7 +884,7 @@ fn error_text(error: &str) -> &'static str {
         "account_on_hold" => "Account on hold",
         "billing_error" => "Billing problem",
         "invalid_request" => "Request rejected",
-        "model_not_found" => "Model not available",
+        "model_not_found" => MODEL_REFUSED,
         "server_error" => "Claude service error",
         "max_output_tokens" => "Output limit reached",
         "cloud_credential_error" => "Cloud credentials failed",

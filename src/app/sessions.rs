@@ -15,7 +15,7 @@ use crate::claude::hooks::{self, Conversation};
 use crate::claude::policy::Locations;
 use crate::claude::state::AgentState;
 use crate::geometry::{self as geo, Detail, free_slot};
-use crate::model::{self, Kind, Session};
+use crate::model::{Kind, Session};
 use crate::platform::shell::resolve;
 use crate::pty;
 use crate::terminal::{GridSize, Terminal, Waker};
@@ -62,10 +62,7 @@ impl App {
         let camera = self.doc.current().camera;
         let center = camera.visible(self.view.w, self.view.h).center();
         if !s.rect.is_valid() {
-            let w = self.doc.current();
-            let taken: Vec<_> =
-                w.items().map(|i| i.rect()).chain(w.groups.iter().map(model::Group::shown)).collect();
-            s.rect = free_slot(self.default_size(), center, &taken);
+            s.rect = free_slot(self.default_size(), center, &self.doc.current().taken());
         }
         let id = s.id.clone();
         self.doc.current_mut().sessions.push(s);
@@ -176,6 +173,7 @@ impl App {
                     conversation: &conversation,
                     model: s.model.as_deref(),
                     effort: s.effort.as_deref(),
+                    extra: &s.args,
                 })?;
                 (cli.launch.clone(), args)
             }
@@ -497,7 +495,7 @@ impl App {
 }
 
 /// The hook bridge ships next to the application.
-fn bridge_path() -> Option<PathBuf> {
+pub(super) fn bridge_path() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let dir = exe.parent()?;
     [dir.join("orbit-hook.exe"), dir.parent()?.join("orbit-hook.exe")].into_iter().find(|p| p.is_file())

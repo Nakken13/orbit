@@ -1,8 +1,11 @@
 //! The infinite canvas: shared state, coordinates and the order of drawing.
 
+mod arranging;
 mod card;
 mod frames;
+mod groups;
 mod input;
+pub(crate) mod peek;
 
 use std::collections::HashSet;
 use std::time::Instant;
@@ -11,7 +14,7 @@ use eframe::egui::{self, Painter, Pos2, Rect, Sense, Shape, Ui, Vec2, pos2, vec2
 
 use super::App;
 use super::controls::{context_menu, menu_at};
-use crate::geometry::{self as geo, point};
+use crate::geometry::{self as geo, Camera, point};
 use crate::git::conflicts::Conflicts;
 use crate::model::{Item, Session};
 use crate::objects::Object;
@@ -20,8 +23,18 @@ use crate::theme::{self, radius};
 use input::Gesture;
 pub(super) use input::Step;
 
+/// What the main button of the pointer does on the canvas.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Tool {
+    #[default]
+    Select,
+    /// Moves the view, wherever it is pressed.
+    Pan,
+}
+
 #[derive(Default)]
 pub struct State {
+    pub tool: Tool,
     gesture: Gesture,
     clicks: Option<(Instant, Pos2, u8)>,
     /// Areas of buttons drawn inside frames last pass; presses there are not canvas gestures.
@@ -38,6 +51,8 @@ pub struct State {
     /// Where the edited object was drawn last; presses and the wheel there are for its text.
     editor: Option<Rect>,
     create: Option<Create>,
+    peek: peek::Peek,
+    pub(super) arranging: arranging::Arranging,
 }
 
 /// The menu of a double click on empty space.
@@ -71,12 +86,12 @@ fn world(p: Pos2) -> geo::Point {
 
 impl App {
     pub(super) fn screen_rect(&self, r: geo::Rect) -> Rect {
-        self.to_screen()(r)
+        self.to_screen(self.doc.current().camera)(r)
     }
 
     /// Places many frames on whole pixels of the screen.
-    fn to_screen(&self) -> impl Fn(geo::Rect) -> Rect + use<> {
-        let (camera, ppp) = (self.doc.current().camera, self.ctx.pixels_per_point());
+    fn to_screen(&self, camera: Camera) -> impl Fn(geo::Rect) -> Rect + use<> {
+        let ppp = self.ctx.pixels_per_point();
         move |r| {
             let snap = |v: f32| (v * ppp).round() / ppp;
             let r = to_egui(camera.rect_to_screen(r));
@@ -118,17 +133,7 @@ impl App {
         self.canvas.buttons.clear();
         self.canvas.editor = None;
         let now = self.now_ms();
-        let groups: Vec<_> = self.doc.current().groups.clone();
-        for g in &groups {
-            self.paint_group(&p, area, g, now);
-            // Collapsed, it stands for its sessions.
-            let r = self.screen_rect(g.shown());
-            let out = |s: &Session| self.filtered_out(&self.status(s));
-            let seen = g.collapsed && self.filter.is_some() && r.intersects(area);
-            if seen && self.doc.current().members(&g.id).all(out) {
-                p.rect_filled(r, radius::zoomed(radius::DIALOG, self.zoom()), theme::VEIL);
-            }
-        }
+        self.paint_groups(&p, area, self.in_place().map(|g| (g, self.screen_rect(g.shown()))));
         self.find_conflicts();
         let mut shown = Vec::new();
         let pointed = self.pointed_object(ui);
@@ -154,6 +159,7 @@ impl App {
                 }
             }
         }
+        self.paint_groups(&p, area, self.enlarged());
         self.end_hidden_rename();
         self.go_where_pressed(ui, &shown);
         if self.canvas.editor.is_none() {
@@ -171,11 +177,12 @@ impl App {
         }
         self.canvas.previews.retain(|run| self.live.values().any(|l| l.run == run));
         self.paint_gesture(&p, area);
+        self.paint_arranging(ui, &p, area);
     }
 
     /// Back to front. Objects out of view are left out; sessions there still have a status to follow.
     fn visible(&self, area: Rect) -> Vec<Shown> {
-        let (w, screen) = (self.doc.current(), self.to_screen());
+        let (w, screen) = (self.doc.current(), self.to_screen(self.doc.current().camera));
         let items = w.stack().into_iter().filter(|i| !w.is_collapsed(i.group()));
         let selected: HashSet<&String> = self.selection.iter().collect();
         let copy = |i: Item<'_>| match i {

@@ -1,7 +1,7 @@
 //! The Orbit window: state, lifecycle and the frame loop.
 
 mod camera;
-mod canvas;
+pub(crate) mod canvas;
 pub(crate) mod chrome;
 mod clipboard;
 mod composer;
@@ -30,7 +30,7 @@ use eframe::egui::{self, Context, Vec2, ViewportCommand};
 
 use crate::claude::hooks::Cli;
 use crate::claude::server::Hub;
-use crate::geometry::{self as geo, Camera, Detail, Direction};
+use crate::geometry::{self as geo, Detail, Direction};
 use crate::git::GitCache;
 use crate::model::{Document, History};
 use crate::persist::{self, Saved, Writer};
@@ -91,6 +91,8 @@ enum Msg {
     /// Result of the search with this number; only the latest one counts.
     Cli(u64, Option<Cli>),
     Folder(Option<PathBuf>),
+    /// For this entry of the composer, or for a new entry each.
+    Folders(Option<u64>, Vec<PathBuf>),
     /// Favorites whose folder is not reachable right now.
     MissingFavorites(Vec<PathBuf>),
     Worktrees(Result<Vec<crate::git::Worktree>, String>),
@@ -98,6 +100,8 @@ enum Msg {
     /// The file, the copy to keep when that is what failed, and why.
     SaveFailed(&'static str, Option<PathBuf>, String),
 }
+
+const NO_CLAUDE: &str = "Claude Code was not found. Set its location in Settings.";
 
 enum CliState {
     Searching,
@@ -192,8 +196,7 @@ pub struct App {
     /// Views to go back and forward to, per workspace.
     trails: HashMap<String, Trail>,
     way_back: Option<camera::WayBack>,
-    /// Scale of the minimap while the pointer holds it.
-    minimap_hold: Option<Camera>,
+    corner: chrome::minimap::Corner,
     active: Option<String>,
     selection: Vec<String>,
     selected_group: Option<String>,
@@ -309,7 +312,7 @@ impl App {
             camera_moved: Instant::now(),
             trails: HashMap::new(),
             way_back: None,
-            minimap_hold: None,
+            corner: chrome::minimap::Corner::default(),
             active: None,
             selection: Vec::new(),
             selected_group: None,
@@ -383,6 +386,12 @@ impl App {
         self.active = None;
     }
 
+    /// Of the canvas on the screen, for the gallery.
+    #[doc(hidden)]
+    pub fn view_height(&self) -> f64 {
+        self.view.h
+    }
+
     /// The session or object under a point of the window.
     #[doc(hidden)]
     pub fn under(&self, at: egui::Pos2) -> Option<String> {
@@ -397,6 +406,12 @@ impl App {
     #[doc(hidden)]
     pub fn selected(&self) -> &[String] {
         &self.selection
+    }
+
+    /// What the last arrangement moved out of view.
+    #[doc(hidden)]
+    pub fn marked(&self) -> &[String] {
+        &self.canvas.arranging.away
     }
 
     #[doc(hidden)]
@@ -485,6 +500,14 @@ impl App {
         }
         match action {
             Action::NewTerminal => self.open_new(None),
+            Action::Compose => self.compose(None),
+            Action::NewShell => self.new_shell(self.view_middle()),
+            Action::NewClaude => self.new_claude(self.view_middle()),
+            Action::Select => self.canvas.tool = canvas::Tool::Select,
+            Action::Pan => {
+                self.active = None;
+                self.canvas.tool = canvas::Tool::Pan;
+            }
             Action::NewNote => self.create_note(self.view_middle()),
             Action::Palette => self.dialog = Some(Dialog::palette(false)),
             Action::SearchSessions => self.dialog = Some(Dialog::palette(true)),
@@ -536,10 +559,7 @@ impl App {
             Action::Copy => self.copy(),
             Action::Paste => self.paste(),
             Action::Inspector => self.toggle_inspector(),
-            Action::Minimap => {
-                self.settings.show_minimap = !self.settings.show_minimap;
-                self.save_settings();
-            }
+            Action::Minimap => self.toggle_minimap(),
             Action::Settings => self.dialog = Some(Dialog::Settings(dialogs::Tab::General)),
             Action::Undo | Action::Redo => {
                 let w = self.doc.current_mut();
@@ -627,6 +647,7 @@ impl eframe::App for App {
         let mut new = input.events.split_off(self.routed.min(input.events.len()));
         self.keep_order(ctx, &input.events, &mut new);
         let seen = std::mem::replace(&mut input.events, new);
+        self.watch_peek(input);
         self.route_keyboard(ctx, input);
         input.events.splice(0..0, seen);
         self.routed = input.events.len();
@@ -685,7 +706,9 @@ impl eframe::App for App {
         self.step_camera();
         self.draw_canvas(ui);
         self.draw_chrome(&ctx);
+        self.end_arranging();
         self.draw_dialogs(&ctx);
+        self.draw_peek(&ctx);
         controls::ring_focused(&ctx);
         self.end_word(&ctx);
         if self.glyphs.atlas_changed(&ctx) {

@@ -120,7 +120,8 @@ impl App {
         let middle = window.center().x.min(right - half).max(left + half);
         let at = vec2(middle - window.center().x, bar::EDGE);
 
-        strip(ctx, "attention", Align2::CENTER_TOP, at, |ui| {
+        // Never faded: what needs the user is always seen.
+        strip(ctx, "attention", Align2::CENTER_TOP, at, 1.0, |ui| {
             for c in &alerts {
                 self.count_button(ui, c, words, queue);
             }
@@ -187,6 +188,9 @@ impl App {
             return;
         }
         let inside = ui.rect_contains_pointer(rect);
+        if inside {
+            self.peek_at(&a.id);
+        }
         let quiet = !a.status.alerting();
         let color = if quiet { theme::alpha(a.status.kind.color(), 0.6) } else { a.status.kind.color() };
         let p = ui.painter().clone();

@@ -192,7 +192,7 @@ fn the_camera_moves_only_as_far_as_the_target_needs() {
     let now = ui.app.doc.current().camera;
     assert_eq!((ui.app.selected(), now.zoom, now.origin.y), ([c.clone()].as_slice(), 1.0, start.origin.y));
     let right = now.rect_to_screen(ui.rect(&c)).right();
-    assert!((1500.0..1600.0).contains(&right), "just in view: {right}");
+    assert_eq!(right, 1380.0, "just in view, beside the corner panel");
 }
 
 #[test]

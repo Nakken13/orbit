@@ -92,17 +92,21 @@ fn nearest(rects: &[Rect], from: usize, to: Direction) -> Option<usize> {
 /// Rows from top to bottom, each from left to right. A row holds the frames that begin beside the upper
 /// half of its highest one. Frames in the same place keep their order.
 pub fn reading_order(rects: &[Rect]) -> Vec<usize> {
+    rows(rects).concat()
+}
+
+pub(super) fn rows(rects: &[Rect]) -> Vec<Vec<usize>> {
     let mut left: Vec<usize> = (0..rects.len()).collect();
     left.sort_by(|&a, &b| rects[a].y.total_cmp(&rects[b].y));
-    let mut order = Vec::with_capacity(rects.len());
+    let mut rows = Vec::new();
     while let Some(first) = left.first().map(|&i| rects[i]) {
         let beside = |i: &usize| rects[*i].y <= first.y + first.h.min(rects[*i].h) / 2.0;
         let (mut row, rest): (Vec<_>, Vec<_>) = left.into_iter().partition(beside);
         row.sort_by(|&a, &b| rects[a].x.total_cmp(&rects[b].x));
-        order.append(&mut row);
+        rows.push(row);
         left = rest;
     }
-    order
+    rows
 }
 
 #[cfg(test)]

@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+pub use crate::app::canvas::peek::PeekKey;
 use crate::model::Kind;
 use crate::persist::{Saved, Step};
 pub use shortcuts::{Action, Context, Owner, Shortcut};
@@ -55,6 +56,7 @@ pub struct Blocks {
     pub readable: crate::geometry::Readable,
     pub inspector: crate::app::inspector::Preferences,
     pub launch: crate::launch::Limits,
+    pub peek: crate::app::canvas::peek::Preferences,
 }
 
 impl Saved for Settings {

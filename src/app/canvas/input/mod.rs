@@ -11,13 +11,16 @@ use eframe::egui::{
     self, CursorIcon, Event, Modifiers, MouseWheelUnit, PointerButton, Pos2, Rect, Ui, Vec2, vec2,
 };
 
-use super::{Create, Menu, world};
+use super::{Create, Menu, Tool, world};
 use crate::app::App;
 use crate::geometry::{self as geo, Detail};
 use crate::model::{self, Item};
 use crate::terminal::input::{MouseEvent, encode_mouse};
 use layout::{CtrlClick, Held, Move};
 pub(in crate::app) use navigate::Step;
+
+/// How far the pointer goes on the screen before a press becomes a drag.
+const DEAD: f64 = 4.0;
 
 #[derive(Default)]
 pub(super) enum Gesture {
@@ -38,6 +41,13 @@ pub(super) enum Gesture {
         frames: HashMap<String, geo::Rect>,
         before: model::Layout,
     },
+    ResizeGroup {
+        /// The group as it was.
+        was: Box<model::Group>,
+        edge: (i8, i8),
+        start: geo::Point,
+        before: model::Layout,
+    },
     Text {
         id: String,
     },
@@ -55,6 +65,7 @@ pub(super) enum Hit {
     Edge(String, (i8, i8)),
     Object(String),
     GroupTitle(String),
+    GroupEdge(String, (i8, i8)),
 }
 
 /// Side or corner of a frame under a point near its border.
@@ -80,7 +91,10 @@ fn has_edges(i: &Item<'_>, r: Rect) -> bool {
 
 impl App {
     pub(super) fn hit(&self, p: Pos2) -> Hit {
-        let (w, screen) = (self.doc.current(), self.to_screen());
+        let (w, screen) = (self.doc.current(), self.to_screen(self.doc.current().camera));
+        if let Some((g, _)) = self.enlarged().into_iter().find(|(_, r)| r.contains(p)) {
+            return Hit::GroupTitle(g.id.clone());
+        }
         let top = w.highest(|i| {
             let r = screen(i.rect());
             (r.contains(p) || (r.expand(5.0).contains(p) && has_edges(i, r))) && !w.is_collapsed(i.group())
@@ -98,24 +112,29 @@ impl App {
                 Item::Session(_) => Hit::Body(id),
             };
         }
-        w.groups
-            .iter()
-            .rev()
-            .find(|g| self.group_title_rect(g).contains(p))
-            .map_or(Hit::Canvas, |g| Hit::GroupTitle(g.id.clone()))
+        let hit = self.in_place().rev().find_map(|g| {
+            let (r, title) = (screen(g.rect), self.group_title_rect(g).contains(p));
+            // From afar the title is above the frame, and reaches into the area of its edge.
+            let edge = !g.collapsed && r.size().min_elem() > 40.0 && !(title && p.y < r.top());
+            match edge_at(r, p).filter(|_| edge && r.expand(5.0).contains(p)) {
+                Some(edge) => Some(Hit::GroupEdge(g.id.clone(), edge)),
+                None => title.then(|| Hit::GroupTitle(g.id.clone())),
+            }
+        });
+        hit.unwrap_or(Hit::Canvas)
     }
 
     pub(in crate::app) fn item_under(&self, p: Pos2) -> Option<String> {
         match self.hit(p) {
             Hit::Header(id) | Hit::Body(id) | Hit::Edge(id, _) | Hit::Object(id) => Some(id),
-            Hit::GroupTitle(_) | Hit::Canvas => None,
+            Hit::GroupTitle(_) | Hit::GroupEdge(..) | Hit::Canvas => None,
         }
     }
 
     pub(super) fn open_menu_at(&mut self, p: Pos2) {
         self.canvas.menu = match self.hit(p) {
             Hit::Canvas => Menu::Canvas,
-            Hit::GroupTitle(g) => {
+            Hit::GroupTitle(g) | Hit::GroupEdge(g, _) => {
                 self.selection.clear();
                 self.selected_group = Some(g.clone());
                 Menu::Group(g)
@@ -181,9 +200,8 @@ impl App {
             }
         });
         let keyboard_in_terminal = self.keyboard_target(ui.ctx()).is_some();
-        if button == PointerButton::Middle
-            || (button == PointerButton::Primary && space && !keyboard_in_terminal)
-        {
+        let pans = self.canvas.tool == Tool::Pan || (space && !keyboard_in_terminal);
+        if button == PointerButton::Middle || (button == PointerButton::Primary && pans) {
             self.moves_by_hand(false);
             self.canvas.gesture = Gesture::Pan;
             return;
@@ -216,9 +234,7 @@ impl App {
                 self.canvas.gesture = Gesture::Marquee { from: at, keep: self.selection.clone() };
             }
             Hit::GroupTitle(id) => {
-                self.active = None;
-                self.selection.clear();
-                self.selected_group = Some(id.clone());
+                self.select_group(&id);
                 if clicks == 2 {
                     self.fit_group(&id);
                     return;
@@ -228,6 +244,12 @@ impl App {
                 let members = w.items().filter(|i| i.group() == Some(&id));
                 let frames = members.map(|i| (i.id().to_owned(), i.rect())).collect();
                 self.begin_move(at, Held::Group(id, rect), frames);
+            }
+            Hit::GroupEdge(id, edge) => {
+                self.select_group(&id);
+                let w = self.doc.current();
+                let Some(was) = w.group(&id).cloned().map(Box::new) else { return };
+                self.canvas.gesture = Gesture::ResizeGroup { was, edge, start: at, before: w.layout() };
             }
             Hit::Edge(id, edge) => {
                 self.hold_object(&id);
@@ -240,13 +262,16 @@ impl App {
             Hit::Header(id) | Hit::Object(id) if toggle => self.toggle_selected(id),
             Hit::Header(id) if clicks == 2 => self.focus_session(&id),
             Hit::Object(id) if clicks == 2 => self.begin_edit(&id),
-            Hit::Header(id) | Hit::Object(id) => {
-                self.grab(&id);
-                let frames = self.held_with(&id);
-                self.begin_move(at, Held::Item(id), frames);
-            }
+            Hit::Header(id) | Hit::Object(id) => self.drag_from(&id, p),
             Hit::Body(id) => self.press_body(&id, p, clicks, m),
         }
+    }
+
+    /// Starts to move a card or an object that was pressed at `from`.
+    pub(super) fn drag_from(&mut self, id: &str, from: Pos2) {
+        self.grab(id);
+        let start = self.doc.current().camera.to_world(world(from));
+        self.begin_move(start, Held::Item(id.to_owned()), self.held_with(id));
     }
 
     fn toggle_selected(&mut self, id: String) {
@@ -281,7 +306,7 @@ impl App {
             }
             Gesture::Marquee { from, keep } => {
                 let area = geo::Rect::from_corners(from, at);
-                if area.w * camera.zoom > 4.0 || area.h * camera.zoom > 4.0 {
+                if area.w * camera.zoom > DEAD || area.h * camera.zoom > DEAD {
                     let w = self.doc.current();
                     let caught = w.shown_items().filter(|i| i.rect().intersects(&area));
                     let kept: HashSet<&str> = keep.iter().map(String::as_str).collect();
@@ -295,6 +320,14 @@ impl App {
                 self.drag_resize(&frames, edge, (at.x - start.x, at.y - start.y));
                 ui.ctx().set_cursor_icon(edge_cursor(edge));
                 Gesture::Resize { id, edge, start, frames, before }
+            }
+            Gesture::ResizeGroup { was, edge, start, before } => {
+                let by = (at.x - start.x, at.y - start.y);
+                // A click that slips is not a size.
+                let by = if by.0.hypot(by.1) * camera.zoom < DEAD { (0.0, 0.0) } else { by };
+                self.doc.current_mut().resize_group(&was, edge, by);
+                ui.ctx().set_cursor_icon(edge_cursor(edge));
+                Gesture::ResizeGroup { was, edge, start, before }
             }
             Gesture::Text { id } => {
                 self.drag_text(ui, &id, p);
@@ -325,7 +358,7 @@ impl App {
                     Held::Item(id) if !mv.moved => self.select_only(id),
                     Held::Item(_) => {
                         let w = self.doc.current_mut();
-                        mv.frames.keys().for_each(|id| w.regroup(id));
+                        w.settle(|id| mv.frames.contains_key(id));
                     }
                     Held::Group(..) => {}
                 }
@@ -337,10 +370,13 @@ impl App {
             Gesture::Resize { id, frames, before, .. } if button == PointerButton::Primary => {
                 if self.doc.current().item(&id).map(|i| i.rect()) == frames.get(&id).copied() {
                     self.select_only(&id);
+                } else {
+                    self.doc.current_mut().grow_groups_of(frames.keys().map(String::as_str));
                 }
                 self.follow_frames(&frames, Duration::ZERO);
                 self.record(before);
             }
+            Gesture::ResizeGroup { before, .. } if button == PointerButton::Primary => self.record(before),
             Gesture::Report { id, button: b } => {
                 if let (Some((col, row, _)), Some(t)) = (self.cell_at(&id, p), self.terminal(&id))
                     && let Some(bytes) = encode_mouse(MouseEvent::Release(b), col, row, m, t.mode())
@@ -355,7 +391,9 @@ impl App {
                 }
             }
             Gesture::Pan if matches!(button, PointerButton::Middle | PointerButton::Primary) => {}
-            g @ (Gesture::Move(_) | Gesture::Resize { .. } | Gesture::Pan) => self.canvas.gesture = g,
+            g @ (Gesture::Move(_) | Gesture::Resize { .. } | Gesture::ResizeGroup { .. } | Gesture::Pan) => {
+                self.canvas.gesture = g
+            }
             _ => {}
         }
     }
@@ -367,9 +405,13 @@ impl App {
         let hit = self.hit(p);
         let icon = match &hit {
             _ if self.canvas.buttons.iter().any(|r| r.contains(p)) => return,
-            Hit::Edge(_, e) => edge_cursor(*e),
+            _ if self.canvas.tool == Tool::Pan => CursorIcon::Grab,
+            Hit::Edge(_, e) | Hit::GroupEdge(_, e) => edge_cursor(*e),
             Hit::Body(id) if self.detail_of(id) == Detail::Interactive && self.terminal(id).is_some() => {
-                if self.active.as_ref() == Some(id) && !m.shift && self.keyboard_target(ui.ctx()).is_some() {
+                let looking = self.canvas.peek.held();
+                if self.active.as_ref() == Some(id)
+                    && (looking || !m.shift && self.keyboard_target(ui.ctx()).is_some())
+                {
                     self.report_motion(&id.clone(), p, MouseEvent::Move, m);
                 }
                 let link =
@@ -388,12 +430,7 @@ impl App {
     }
 
     fn wheel(&mut self, p: Pos2, unit: MouseWheelUnit, delta: Vec2, m: Modifiers) {
-        // Notches: a wheel detent is one line event, or about 50 points on precise devices.
-        let notches = match unit {
-            MouseWheelUnit::Line => delta,
-            MouseWheelUnit::Point => delta / 50.0,
-            MouseWheelUnit::Page => delta * 5.0,
-        };
+        let notches = notches(unit, delta);
         if m.ctrl {
             let speed = 0.18 * self.settings.zoom_sensitivity;
             self.zoom_toward(p, f64::from((notches.y * speed).clamp(-1.5, 1.5)).exp());
@@ -416,6 +453,15 @@ impl App {
         self.doc.current_mut().camera.pan(d.x.into(), d.y.into());
         self.touch();
         self.ctx.request_repaint();
+    }
+}
+
+/// A wheel detent is one line event, or about 50 points on precise devices.
+pub(super) fn notches(unit: MouseWheelUnit, delta: Vec2) -> Vec2 {
+    match unit {
+        MouseWheelUnit::Line => delta,
+        MouseWheelUnit::Point => delta / 50.0,
+        MouseWheelUnit::Page => delta * 5.0,
     }
 }
 

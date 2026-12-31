@@ -5,8 +5,10 @@ use eframe::egui::Ui;
 use crate::app::canvas::Menu;
 use crate::app::controls::{Entry, accents, submenu};
 use crate::app::dialogs::Dialog;
-use crate::app::{App, CliState, Live, Start};
-use crate::geometry::{self as geo, Arrange};
+use crate::app::edit::arrange::Scope;
+use crate::app::objects::{OFFERS, Offer};
+use crate::app::{App, CliState, Live, NO_CLAUDE, Start};
+use crate::geometry as geo;
 use crate::model::Kind;
 use crate::settings::Action;
 
@@ -41,23 +43,50 @@ impl App {
             terminal.request_focus();
         }
         if terminal.clicked() {
-            let kind = Some(self.settings.default_kind.clone()).filter(|k| !k.is_claude());
-            self.open_new_at(at, kind.unwrap_or(Kind::PowerShell));
+            self.new_shell(at);
         }
         let missing = matches!(self.cli, CliState::Missing).then_some("Claude Code was not found");
         if Entry::new("Claude").blocked(missing).show(ui).clicked() {
+            self.new_claude(at);
+        }
+        self.offers(ui, at, |_| true);
+    }
+
+    fn offers(&mut self, ui: &mut Ui, at: geo::Point, which: fn(&Offer) -> bool) {
+        for offer in OFFERS.iter().filter(|o| which(o)) {
+            if Entry::new(offer.label).show(ui).clicked() {
+                (offer.make)(self, at);
+            }
+        }
+    }
+
+    pub(in crate::app) fn new_shell(&mut self, at: geo::Point) {
+        let kind = Some(self.settings.default_kind.clone()).filter(|k| !k.is_claude());
+        self.open_new_at(at, kind.unwrap_or(Kind::PowerShell));
+    }
+
+    pub(in crate::app) fn new_claude(&mut self, at: geo::Point) {
+        if matches!(self.cli, CliState::Missing) {
+            self.info(NO_CLAUDE);
+        } else {
             self.open_new_at(at, Kind::Claude);
         }
-        if Entry::new("Note").show(ui).clicked() {
-            self.create_note(at);
-        }
-        if Entry::new("Text").show(ui).clicked() {
-            self.create_text(at);
-        }
+    }
+
+    /// What can be made and has no place of its own in the toolbar.
+    pub(super) fn more_to_create(&mut self, ui: &mut Ui) {
+        ui.set_min_width(140.0);
+        self.offers(ui, self.view_middle(), |o| o.bar.is_none());
+    }
+
+    pub(super) fn arrange_menu(&mut self, ui: &mut Ui) {
+        ui.set_min_width(140.0);
+        self.arrange_entries(ui, &Scope::Items(self.selection.clone()));
     }
 
     fn canvas_menu(&mut self, ui: &mut Ui) {
         self.item(ui, Action::NewTerminal);
+        self.item(ui, Action::Compose);
         if self.chosen(ui, Action::NewNote) {
             self.create_note(self.canvas.clicked);
         }
@@ -67,20 +96,7 @@ impl App {
         }
         self.item(ui, Action::FitAll);
         self.item(ui, Action::FitSelection);
-        submenu(ui, "Arrange all", |ui| {
-            for (l, how) in [
-                ("Balanced", Arrange::Balanced),
-                ("Grid", Arrange::Grid),
-                ("Row", Arrange::Horizontal),
-                ("Column", Arrange::Vertical),
-            ] {
-                if Entry::new(l).show(ui).clicked() {
-                    self.selection.clear();
-                    self.selected_group = None;
-                    self.arrange(how);
-                }
-            }
-        });
+        submenu(ui, "Arrange all", |ui| self.arrange_entries(ui, &Scope::All));
         ui.separator();
         self.item(ui, Action::Undo);
         self.item(ui, Action::Redo);
@@ -104,7 +120,7 @@ impl App {
         let running = self.live.get(id).is_some_and(Live::running);
         if running {
             // Its menu keeps the keyboard.
-            self.active = Some(id.to_owned());
+            self.make_active(id);
             // Also when it is too small to be typed in, where the actions are for the canvas.
             if self.chosen(ui, Action::Copy) {
                 self.copy_text(id);
@@ -149,6 +165,7 @@ impl App {
             });
         }
         submenu(ui, "Layout", |ui| self.height_and_alignment(ui, id));
+        self.arrange_submenu(ui);
         self.item(ui, Action::Group);
         ui.separator();
         if s.kind.is_claude() && !running {
@@ -181,10 +198,17 @@ impl App {
         self.item(ui, Action::Copy);
         self.item(ui, Action::Duplicate);
         self.item(ui, Action::Group);
+        self.arrange_submenu(ui);
         ui.separator();
         self.height_and_alignment(ui, id);
         ui.separator();
         self.item(ui, Action::CloseTerminal);
+    }
+
+    fn arrange_submenu(&mut self, ui: &mut Ui) {
+        if self.selection.len() > 1 {
+            submenu(ui, "Arrange selection", |ui| self.arrange_menu(ui));
+        }
     }
 
     fn height_and_alignment(&mut self, ui: &mut Ui, id: &str) {
@@ -214,9 +238,16 @@ impl App {
     }
 
     fn group_menu(&mut self, ui: &mut Ui, id: &str) {
-        let Some(g) = self.doc.current().group(id).cloned() else { return };
+        let w = self.doc.current();
+        let Some(g) = w.group(id).cloned() else { return };
+        let held = w.items().filter(|i| i.group() == Some(id)).count();
+        let ids: Vec<String> = w.members(id).map(|s| s.id.clone()).collect();
         if Entry::new("Fit group").show(ui).clicked() {
             self.fit_group(id);
+        }
+        if !g.collapsed && held > 1 {
+            let scope = Scope::Group(id.to_owned());
+            submenu(ui, "Arrange members", |ui| self.arrange_entries(ui, &scope));
         }
         if Entry::new(if g.collapsed { "Expand" } else { "Collapse" }).show(ui).clicked() {
             self.toggle_group(id);
@@ -224,8 +255,7 @@ impl App {
         if Entry::new("New terminal in this group").show(ui).clicked() {
             self.open_new(Some(id.to_owned()));
         }
-        let members = self.doc.current().members(id).map(|s| s.id.clone());
-        let idle: Vec<_> = members.filter(|i| !self.has_program(i)).collect();
+        let idle: Vec<_> = ids.iter().filter(|i| !self.has_program(i)).cloned().collect();
         let none = idle.is_empty().then_some("None of its terminals is stopped");
         if Entry::new("Start its stopped terminals").blocked(none).show(ui).clicked() {
             self.start_several(idle);
@@ -233,6 +263,9 @@ impl App {
         ui.separator();
         if Entry::new("Rename").show(ui).clicked() {
             self.dialog = Some(Dialog::rename_group(&g));
+        }
+        if !g.collapsed && Entry::new("Background").chosen(!g.clear).show(ui).clicked() {
+            self.edit_layout(|w| w.group_mut(id).into_iter().for_each(|g| g.clear = !g.clear));
         }
         submenu(ui, "Accent", |ui| {
             if let Some(new) = accents(ui, g.accent, ["Accent", "No accent"])
@@ -250,11 +283,10 @@ impl App {
             self.duplicate_group(&g);
         }
         ui.separator();
-        if Entry::new("Ungroup").show(ui).clicked() {
+        if Entry::new(if held == 0 { "Remove group" } else { "Ungroup" }).show(ui).clicked() {
             self.ungroup(id);
         }
-        if Entry::new("Close its terminals").show(ui).clicked() {
-            let ids = self.doc.current().members(id).map(|s| s.id.clone()).collect();
+        if !ids.is_empty() && Entry::new("Close its terminals").show(ui).clicked() {
             self.request_close(ids);
         }
     }

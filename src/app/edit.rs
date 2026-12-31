@@ -1,16 +1,26 @@
 //! Edits of the layout, with undo.
 
-use std::collections::{HashMap, HashSet};
+pub(super) mod arrange;
 
+use std::collections::HashSet;
+
+use super::dialogs::Dialog;
 use super::{App, Start};
 use crate::geometry::{self as geo, Rect, bounds};
-use crate::model::{self, Group, Item, Session, Workspace};
+use crate::model::{self, Group, Item, Session};
 use crate::objects::Object;
 
 impl App {
     pub(super) fn select_only(&mut self, id: &str) {
         self.selection = vec![id.to_owned()];
         self.selected_group = None;
+    }
+
+    /// The canvas gets the keyboard.
+    pub(super) fn select_group(&mut self, id: &str) {
+        self.active = None;
+        self.selection.clear();
+        self.selected_group = Some(id.to_owned());
     }
 
     /// Selects copies that were just made. None of them gets the keyboard.
@@ -41,37 +51,6 @@ impl App {
         let w = self.doc.current();
         let selected = self.selection.iter().find(|id| w.session(id).is_some());
         self.active.as_ref().or(selected).cloned()
-    }
-
-    /// Places the selected group or items, or the whole workspace when fewer than two are selected.
-    pub(super) fn arrange(&mut self, how: geo::Arrange) {
-        let aspect = self.view.w / self.view.h.max(1.0);
-        let group = self.selected_group.clone().filter(|g| self.doc.current().group(g).is_some());
-        if group.is_none() && self.selection.len() < 2 {
-            self.edit_layout(|w| arrange_workspace(w, how, aspect));
-            self.fit_all();
-            return;
-        }
-        let selection: HashSet<String> = self.selection.iter().cloned().collect();
-        self.edit_layout(|w| {
-            let chosen = w.items().filter(|i| match &group {
-                Some(g) => i.group() == Some(g),
-                None => selection.contains(i.id()),
-            });
-            let (ids, rects): (Vec<_>, Vec<_>) = chosen.map(|i| (i.id().to_owned(), i.rect())).unzip();
-            // Reading order keeps the arrangement predictable.
-            let (ids, rects): (Vec<_>, Vec<_>) =
-                geo::reading_order(&rects).into_iter().map(|i| (ids[i].clone(), rects[i])).unzip();
-            let placed: HashMap<_, _> = ids.into_iter().zip(geo::arrange(&rects, how, aspect)).collect();
-            for (id, rect, _) in w.frames_mut() {
-                if let Some(r) = placed.get(id) {
-                    *rect = *r;
-                }
-            }
-            if let Some(g) = &group {
-                w.fit_group(g);
-            }
-        });
     }
 
     pub(super) fn align(&mut self, f: impl Fn(&mut Rect, &Rect)) {
@@ -116,12 +95,27 @@ impl App {
             created = Some(g.id.clone());
             w.groups.push(g);
             let used: HashSet<String> = w.items().filter_map(|i| i.group().map(Into::into)).collect();
-            w.groups.retain(|g| used.contains(&g.id));
+            w.groups.retain(|g| g.sized || used.contains(&g.id));
         });
         if created.is_some() {
             self.selection.clear();
             self.selected_group = created;
         }
+    }
+
+    /// Reserves a free place near a point, with room for one terminal, and asks for its name.
+    pub(super) fn create_group(&mut self, at: geo::Point) {
+        let (width, height) = self.default_size();
+        let r = Group::frame(Rect::new(0.0, 0.0, width, height));
+        let w = self.doc.current();
+        let rect = geo::free_slot((r.w, r.h), at, &w.taken());
+        let name = model::numbered("Group", |n| w.groups.iter().any(|g| g.name == n));
+        let g = Group::empty(name, rect);
+        let (id, dialog) = (g.id.clone(), Dialog::name_group(&g));
+        self.edit_layout(|w| w.groups.push(g));
+        self.select_group(&id);
+        self.reveal_area(rect);
+        self.dialog = Some(dialog);
     }
 
     pub(super) fn ungroup(&mut self, id: &str) {
@@ -222,9 +216,13 @@ impl App {
         self.edit_layout(|w| {
             let area = w.content().unwrap_or(g.rect);
             let dx = area.right() + 2.0 * geo::GAP - g.rect.x;
-            let mut copy = Group::new(format!("{} copy", g.name), g.rect);
-            copy.rect = g.rect.translated(dx, 0.0);
-            (copy.accent, copy.dir) = (g.accent, g.dir.clone());
+            let copy = Group {
+                id: crate::platform::uuid_v4(),
+                name: format!("{} copy", g.name),
+                rect: g.rect.translated(dx, 0.0),
+                collapsed: false,
+                ..g.clone()
+            };
             let members: Vec<_> = w.members(&g.id).map(crate::model::Session::duplicate).collect();
             for mut s in members {
                 s.rect = s.rect.translated(dx, 0.0);
@@ -243,24 +241,5 @@ impl App {
             w.groups.push(copy);
         });
         self.fit_all();
-    }
-}
-
-/// Groups move as blocks, everything else individually.
-fn arrange_workspace(w: &mut Workspace, how: geo::Arrange, aspect: f64) {
-    let groups: Vec<_> = w.groups.iter().map(|g| (g.id.clone(), g.shown())).collect();
-    let sessions = w.sessions.iter().map(Item::Session).chain(w.objects.iter().map(Item::Object));
-    let loose: Vec<_> =
-        sessions.filter(|i| i.group().is_none()).map(|i| (i.id().to_owned(), i.rect())).collect();
-    let rects: Vec<_> = groups.iter().chain(&loose).map(|x| x.1).collect();
-    let mut placed = geo::arrange(&rects, how, aspect).into_iter();
-    for ((id, old), new) in groups.iter().zip(&mut placed) {
-        w.move_group(id, new.x - old.x, new.y - old.y);
-    }
-    let placed: HashMap<_, _> = loose.into_iter().map(|(id, _)| id).zip(placed).collect();
-    for (id, rect, _) in w.frames_mut() {
-        if let Some(r) = placed.get(id) {
-            *rect = *r;
-        }
     }
 }

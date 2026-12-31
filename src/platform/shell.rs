@@ -51,10 +51,19 @@ fn launchable(file: PathBuf) -> Resolved {
         let comspec = std::env::var_os("ComSpec")
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from(r"C:\Windows\System32\cmd.exe"));
-        Resolved { program: comspec, prefix: vec!["/d".into(), "/c".into(), file.into_os_string()], is_batch }
+        // A line that begins with a quote loses its first and its last one when there are more than two.
+        // The sign only turns off the echo. `call` would read the arguments a second time.
+        let first = file.as_os_str().to_string_lossy().contains(' ').then(|| "@".into());
+        let prefix = ["/d".into(), "/c".into()].into_iter().chain(first).chain([file.into_os_string()]);
+        Resolved { program: comspec, prefix: prefix.collect(), is_batch }
     } else {
         Resolved { program: file, prefix: Vec::new(), is_batch }
     }
+}
+
+/// Whether cmd.exe, which reads the line of a `.cmd` or `.bat` file, leaves this argument as it is.
+pub fn is_safe_for_scripts(arg: &str) -> bool {
+    !arg.contains(|c: char| c.is_control() || "\"%&|<>^".contains(c))
 }
 
 /// Quotes one argument following the MSVCRT / `CommandLineToArgvW` rules.
@@ -85,6 +94,42 @@ pub fn quote_arg(arg: &str, out: &mut String) {
     }
     out.extend(std::iter::repeat_n('\\', backslashes * 2));
     out.push('"');
+}
+
+/// Arguments of a typed line, by the rules that [`quote_arg`] writes for.
+pub fn split_args(line: &str) -> Vec<String> {
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::UI::Shell::CommandLineToArgvW;
+    // The first word is read by other rules, those of the name of a program.
+    let line = wide(format!("x {}", line.replace(['\r', '\n'], " ")));
+    let mut count = 0;
+    // SAFETY: the line ends with a zero. The result holds `count` texts that also do, and is freed once.
+    unsafe {
+        let all = CommandLineToArgvW(line.as_ptr(), &mut count);
+        if all.is_null() {
+            return Vec::new();
+        }
+        let read = |i: usize| {
+            let text = *all.add(i);
+            let len = (0..).take_while(|n| *text.add(*n) != 0).count();
+            String::from_utf16_lossy(std::slice::from_raw_parts(text, len))
+        };
+        let args = (1..count as usize).map(read).collect();
+        LocalFree(all.cast());
+        args
+    }
+}
+
+/// The line that [`split_args`] reads as these arguments.
+pub fn join_args<'a>(args: impl IntoIterator<Item = &'a str>) -> String {
+    let mut line = String::new();
+    for a in args {
+        if !line.is_empty() {
+            line.push(' ');
+        }
+        quote_arg(a, &mut line);
+    }
+    line
 }
 
 fn shell_open(file: &std::ffi::OsStr) -> bool {
@@ -173,7 +218,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("tool.cmd"), "@echo off").unwrap();
         let r = resolve_in("tool", dir.as_os_str()).unwrap();
-        assert!(r.is_batch && r.prefix.len() == 3);
+        assert!(r.is_batch && r.prefix.last().unwrap().to_str().unwrap().ends_with("tool.cmd"));
         std::fs::write(dir.join("tool.exe"), "").unwrap();
         assert!(!resolve_in("tool", dir.as_os_str()).unwrap().is_batch);
         assert!(resolve_in("absent", dir.as_os_str()).is_none());
@@ -181,10 +226,42 @@ mod tests {
     }
 
     #[test]
+    fn a_script_in_a_folder_with_a_space_gets_its_arguments() {
+        use std::os::windows::process::CommandExt;
+        let dir = std::env::temp_dir().join(format!("orbit shim {}", super::super::uuid_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("tool.cmd"), "@echo [%*]").unwrap();
+        let r = resolve_in("tool", dir.as_os_str()).unwrap();
+        let prefix: Vec<_> = r.prefix.iter().map(|a| a.to_str().unwrap()).collect();
+        let run = |args: [&'static str; 2]| {
+            let line = join_args(prefix.iter().copied().chain(args));
+            let out = std::process::Command::new(&r.program).raw_arg(line).output().unwrap();
+            String::from_utf8_lossy(&out.stdout).trim().to_owned()
+        };
+        let all = [run(["--add-dir", r"C:\my docs"]), run(["/?", "a ^b"])];
+        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!(all, [r#"[--add-dir "C:\my docs"]"#, r#"[/? "a ^b"]"#]);
+    }
+
+    #[test]
     fn only_web_urls_open() {
         assert!(is_safe_url("https://example.com/a?b=c"));
         for bad in ["file:///c:/x.exe", "calc.exe", "https://a b", "javascript:1", "HTTP:"] {
             assert!(!is_safe_url(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_typed_line_and_its_arguments_are_the_same_thing() {
+        let split = |line: &str| split_args(line);
+        assert_eq!(split(""), [""; 0]);
+        assert_eq!(split("  "), [""; 0]);
+        assert_eq!(split(" run  dev "), ["run", "dev"]);
+        assert_eq!(split(r#"--add-dir "C:\my files" --ide"#), ["--add-dir", r"C:\my files", "--ide"]);
+        assert_eq!(split(r#"--tools "" x"#), ["--tools", "", "x"]);
+        assert_eq!(split("one\ntwo"), ["one", "two"]);
+        for args in [&["a b", r"C:\dir\", r"C:\my dir\", "say \"hi\"", ""][..], &["-c", "print('x')"]] {
+            assert_eq!(split(&join_args(args.iter().copied())), args);
         }
     }
 }

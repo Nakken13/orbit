@@ -15,18 +15,18 @@
 | `src/git.rs`, `src/git/` | Repository metadata and worktrees. `trust`: rules judged from files. `checked`: the check before every question to Git. `run`: Git with a limit on time and output. `untracked`: files Git does not know. `query`: changes, diff, log, branches. `watch`: one thread that keeps the answers on screen up to date. `conflicts`: which sessions share a tree, and whether both edit. The same file is never claimed: file names do not cross the hook pipe |
 | `src/launch.rs` | Launch queue: whose turn it is, limits, checks before a start. Knows neither window nor processes |
 | `src/recovery.rs` | What to reopen: last state and use of each session, the last choice, grouping by folder |
-| `src/geometry/` | World rectangles and camera (`mod`), level of `detail`, `arrange`, `snap`, the next frame in a direction or in reading order (`neighbour`) |
+| `src/geometry/` | World rectangles and camera (`mod`), level of `detail`, arrangements (`arrange`), snapping and equal gaps (`snap`), the next frame in a direction or in reading order (`neighbour`) |
 | `src/settings.rs` | Preferences |
 | `src/settings/shortcuts.rs` | Actions with their context and default shortcut, reserved defaults, conflicts |
 | `src/app/mod.rs` | Window state, lifecycle and the frame loop |
-| `src/app/{sessions,camera,edit,clipboard,restore}.rs` | Starting and ending sessions; camera movement; layout edits; copy and paste; damaged files and reopening |
+| `src/app/{sessions,camera,edit,clipboard,restore}.rs` | Starting and ending sessions; camera movement; layout edits, with arrangements in `edit/arrange`; copy and paste; damaged files and reopening |
 | `src/app/{keyboard,status,widgets}.rs` | Keyboard owner; session states shown to the user; painting helpers |
 | `src/app/inspector.rs` | Panel about the selected session. `SLOTS` takes the sections of other features |
-| `src/app/composer/` | Starting several sessions: follows the queue (`mod`), its line and list (`panel`) |
+| `src/app/composer/` | Starting several sessions: follows the queue (`mod`), its line and list (`panel`). Preparing them: entries and their problems (`entry`), places (`place`), folders, programs and memory looked up on threads (`facts`), the draft (`draft`), the dialog (`dialog`, `board`, `form`), what stays for the inspector (`texts`) |
 | `src/app/mission/` | Mission Control: keys and actions (`mod`), filters and a stable order (`list`), drawing (`panel`) |
 | `src/app/controls/` | Buttons, fields, choices, menus, lists and parts of forms with all their states, and the ring of the keyboard |
-| `src/app/objects/` | What a kind of object draws and edits (`Face`, `Editor`), one file per kind; the edited object (`editing`) |
-| `src/app/canvas/` | Order of drawing (`mod`), terminal frames (`card/`), pointer input and steps by keyboard (`input/`), frames of groups and objects (`frames`) |
+| `src/app/objects/` | What a kind of object draws and edits (`Face`, `Editor`), one file per kind; what the toolbar and the menus offer to make (`OFFERS`); the edited object (`editing`) |
+| `src/app/canvas/` | Order of drawing (`mod`), terminal frames (`card/`), pointer input and steps by keyboard (`input/`), frames of objects and what a gesture draws (`frames`), groups and what a drop would change (`groups`), the panel shown while Ctrl+Shift is held (`peek`), the result of an arrangement before it is applied (`arranging`) |
 | `src/app/chrome/` | Floating bars, one file each: `identity`, `attention`, `toolbar`, `minimap`, `monitor`, `marks`, `menus`, `notices`, `empty` |
 | `src/app/dialogs/` | Shared parts (`mod`) and one file per dialog |
 

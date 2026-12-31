@@ -46,6 +46,9 @@ macro_rules! actions {
 
 actions! {
     NewTerminal Everywhere "New terminal" "Ctrl+Shift+N",
+    Compose Everywhere "Prepare several terminals" "Ctrl+Shift+S",
+    NewShell Canvas "New shell" "T",
+    NewClaude Canvas "New Claude session" "C",
     NewNote Canvas "New note" "N",
     Palette Everywhere "Command palette" "Ctrl+Shift+K",
     NextAttention Everywhere "Next session needing attention" "Ctrl+Shift+J",
@@ -78,6 +81,8 @@ actions! {
     GoDown Everywhere "Go to neighbour below" "Ctrl+Shift+PageDown",
     GoNext Everywhere "Go to next in reading order" "Ctrl+Shift+Space",
     GoPrevious Everywhere "Go to previous in reading order" "Ctrl+Shift+Backspace",
+    Select Canvas "Select" "V",
+    Pan Canvas "Pan" "H",
     SelectLeft Canvas "Select to the left" "ArrowLeft",
     SelectRight Canvas "Select to the right" "ArrowRight",
     SelectUp Canvas "Select above" "ArrowUp",
@@ -96,10 +101,6 @@ const RESERVED: &[(&str, Context, &str)] = &[
     ("Prompt library", Context::Everywhere, "Ctrl+Shift+P"),
     ("Timeline", Context::Everywhere, "Ctrl+Shift+T"),
     ("Distraction-free", Context::Everywhere, "Ctrl+Shift+X"),
-    ("Select", Context::Canvas, "V"),
-    ("Pan", Context::Canvas, "H"),
-    ("New shell", Context::Canvas, "T"),
-    ("New Claude session", Context::Canvas, "C"),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

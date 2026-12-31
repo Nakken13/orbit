@@ -6,9 +6,14 @@ What changes for the user, newest first. Nothing has been released yet: Orbit is
 
 ### Added
 
+- Prepare several terminals, with Ctrl+Shift+S: a list with type, name, role, folder or worktree, model, effort, arguments and place of each one, its exact command, and what would stop it. A value can be copied to the others. Instructions and prompts stay beside the session in the inspector; nothing is sent.
 - Notes on the canvas. Double-click an empty place to add a note, a plain text, a terminal or Claude Code there, and double-click a note to write in it. N adds a note too, and a text pasted on the canvas becomes one.
 - Notes have six colors and three text sizes, for all selected ones at once. Zoomed out, a note shows its first line, then a block of its color with a title.
 - Notes are selected, moved, resized, duplicated, copied, pasted and deleted like terminals, also together with them, and undo takes one step back for the whole selection. Deleting asks first when a terminal in the selection is running; undo does not bring terminals back.
+- Arrange by project or by state, with equal gaps across or down, or in one size. The canvas shows the result while the pointer is on an entry of the menu, before anything moves. An arrow at the window edge shows where a terminal went that an arrangement moved out of view.
+- Resize a group by its edge, or make an empty one to reserve a place, with or without a background. While you drag something, a sign says which group it would join or leave. The command palette goes to any group.
+- A collapsed group stays readable when you zoom out, with its number of terminals and the most urgent state.
+- Equal gaps show their value while you move something, and it snaps to them.
 - Double-click the name in the header of a terminal to change it.
 - A bell in the header when a program rang while you were typing elsewhere.
 - An inspector, with Ctrl+Shift+O, from the header or from the menu of a terminal: state and who reported it, last events, folder, branch, conversation, model and processes. A click copies a value.
@@ -18,7 +23,9 @@ What changes for the user, newest first. Nothing has been released yet: Orbit is
 - Several terminals start two at a time, with their progress, the reason of each failure, cancel and retry. Settings change both limits.
 - The menu of a group starts its stopped terminals. A template that was just opened offers to start its terminals and shows their commands.
 - When the settings of Claude Code turn hooks off, the session is Unknown and says why, instead of keeping a state that nothing updates.
+- Hold Ctrl+Shift to look at the terminal under the pointer, also from the minimap, the queue and the marks at the window edge, without moving the view or the keyboard. The end of Settings, Shortcuts, has another key and can turn it off.
 - F2 renames the selected terminal or group, on the canvas.
+- With nothing selected, the bar at the bottom shows what can be made: a terminal, Claude, a note, and a plain text under More. It has the tools Select and Pan too. With Pan the left button moves the view from any place; Escape leaves it. On the canvas the keys are T, C, N, V and H.
 - Restart in the menu of a running terminal. The new process starts only when the old one has ended, and Claude resumes its conversation.
 - Duplicate with changes opens New terminal with the configuration of a terminal filled in.
 - The menu of the canvas closes all terminals whose program has ended, after showing which, and reopens closed terminals until you quit Orbit, with a new process.
@@ -28,7 +35,11 @@ What changes for the user, newest first. Nothing has been released yet: Orbit is
 
 ### Changed
 
+- Arrange all fits groups to the shape of the window. A group changes its columns only when everything can then be shown clearly larger.
+- An arrangement that would cover other terminals goes to the nearest free place.
+- A second press on the name of a terminal moves the card when the pointer leaves, instead of doing nothing.
 - The bars have two corners instead of three: previous and next view are beside the workspace name, and minimap, zoom and computer load are one panel at the bottom right. New terminal is at the bottom centre, also while something is selected.
+- The bar at the bottom shows the actions of what is selected, and the first one has a word: Focus, Edit, Fit, or Arrange with its list. It moves up when you type under it.
 - A click on an attention count highlights its sessions and dims the others, without moving the view or the keyboard. Escape or a second click ends it. A right-click visits the sessions in turn, as a click did before.
 - Escape also closes the attention queue when no terminal is in use.
 - Rate limited sessions have a count of their own, and the most urgent counts come first.
@@ -57,6 +68,7 @@ What changes for the user, newest first. Nothing has been released yet: Orbit is
 
 ### Fixed
 
+- A `.cmd` or `.bat` program in a folder with a space in its name starts when one of its arguments has a space as well.
 - A word still being composed with an input method could end up in the terminal that was clicked next.
 - Quitting while a terminal was opening left its program running.
 - Closing Orbit while it was minimized, or while it was slow to draw, ended every session without a question.
