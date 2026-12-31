@@ -4,6 +4,8 @@ use std::path::PathBuf;
 
 use eframe::egui::epaint::Shape;
 use eframe::egui::{self, Rect, pos2, vec2};
+use orbit::app::App;
+use orbit::app::status::Kind as Status;
 use orbit::geometry::{Camera, Detail, point};
 use orbit::theme;
 
@@ -68,6 +70,10 @@ fn level(ui: &Ui, id: &str) -> Detail {
         Some(_) if zoom < 0.86 && ui.flat().iter().any(|(_, s)| near(s)) => Detail::Interactive,
         Some(_) => Detail::Preview,
     }
+}
+
+fn status(a: &App, id: &str) -> Status {
+    a.status(a.doc.current().session(id).unwrap()).kind
 }
 
 /// Puts the first card at the same place of the window for every zoom. Its level still depends on

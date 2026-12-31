@@ -152,6 +152,7 @@ impl App {
             }
         }
         self.end_hidden_rename();
+        self.go_where_pressed(ui, &shown);
         if self.canvas.editor.is_none() {
             // Its object is gone, or hidden in a collapsed group.
             self.end_edit();

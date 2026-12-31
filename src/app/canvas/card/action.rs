@@ -2,14 +2,13 @@
 
 use std::time::Instant;
 
-use eframe::egui::{Align, Area, Id, Order, Pos2, Rect, Sense, Ui, Vec2, pos2, vec2};
+use eframe::egui::{Align, Area, Id, Order, Pos2, Rect, Response, Sense, Ui, Vec2, pos2, vec2};
 
 use super::{DOUBLE_CLICK, SAME_PLACE};
 use crate::app::canvas::input::Gesture;
 use crate::app::controls::{Button, DIALOG_BUTTON};
 use crate::app::status::{Kind, Status};
 use crate::app::{App, Start};
-use crate::geometry::Detail;
 use crate::model::Session;
 use crate::settings::Action;
 use crate::theme::space;
@@ -23,13 +22,17 @@ pub struct Pressed {
     frame: u64,
 }
 
+/// Whether a new start can go on with its conversation.
+pub(super) fn resumes(s: &Session) -> bool {
+    s.kind.is_claude() && s.conversation.is_some()
+}
+
 /// The one thing to do about a preview.
 pub(super) fn offer(s: &Session, status: &Status) -> Option<&'static str> {
-    let resumes = s.kind.is_claude() && s.conversation.is_some();
     match status.kind {
         Kind::Launching => None,
         Kind::Failed => Some("Try again"),
-        Kind::Stopped | Kind::Exited if resumes => Some("Resume"),
+        Kind::Stopped | Kind::Exited if resumes(s) => Some("Resume"),
         Kind::Stopped => Some("Start"),
         Kind::Exited => Some("Restart"),
         _ if status.asks() => Some("Answer"),
@@ -53,28 +56,41 @@ impl App {
         if !room.contains_rect(place) {
             return;
         }
-        let resp = self.frame_button(ui, place, &s.id, label);
-        button.paint(ui, &resp);
-        if resp.clicked() {
-            // Pressed with the keyboard, it has no place of its own.
-            self.act(s, label, resp.interact_pointer_pos().unwrap_or(place.center()));
-        }
+        let resp = self.text_button(ui, s, place, &button, label);
         if label == "Answer" {
             resp.on_hover_text("Goes to the terminal, where you answer. Orbit sends nothing.");
         }
     }
 
-    /// Row of text buttons inside a frame, centred on `at` or ending there.
+    /// Draws a button and does what it says when it is clicked.
+    fn text_button(
+        &mut self,
+        ui: &mut Ui,
+        s: &Session,
+        r: Rect,
+        button: &Button<'_>,
+        label: &str,
+    ) -> Response {
+        let resp = self.frame_button(ui, r, &s.id, label);
+        button.paint(ui, &resp);
+        if resp.clicked() {
+            // Pressed with the keyboard, it has no place of its own.
+            self.act(s, label, resp.interact_pointer_pos().unwrap_or(r.center()));
+        }
+        resp
+    }
+
+    /// Row of text buttons inside a frame, centred on `at` or ending there. The first can be the `main` one.
     pub(super) fn button_row(
         &mut self,
         ui: &mut Ui,
         s: &Session,
         at: Pos2,
         align: Align,
+        main: bool,
         labels: &[&'static str],
     ) {
         let high = DIALOG_BUTTON.y;
-        let main = self.detail_of(&s.id) == Detail::Interactive;
         let buttons: Vec<Button<'_>> = labels
             .iter()
             .enumerate()
@@ -91,11 +107,7 @@ impl App {
         for ((label, button), w) in labels.iter().zip(buttons).zip(widths) {
             let r = Rect::from_min_size(pos2(x, at.y - high / 2.0), vec2(w, high));
             x += w + space::S;
-            let resp = self.frame_button(ui, r, &s.id, label);
-            button.paint(ui, &resp);
-            if resp.clicked() {
-                self.act(s, label, r.center());
-            }
+            self.text_button(ui, s, r, &button, label);
         }
     }
 
@@ -115,7 +127,9 @@ impl App {
                 }
                 self.start(&s.id, if s.conversation.is_some() { Start::Resume } else { Start::Fresh });
             }
-            _ => self.start(&s.id, Start::Fresh),
+            "Start" | "Start new" | "Restart" => self.start(&s.id, Start::Fresh),
+            // Never a new session in place of a conversation because of a label that changed.
+            _ => debug_assert!(false, "no action for {label}"),
         }
         self.ctx.request_repaint();
     }
@@ -123,11 +137,12 @@ impl App {
     /// Leaves for the terminal. The second press of a double click would stop the flight, or press something in
     /// the program that is by then under the pointer, so an area above the canvas takes it. egui lets no area
     /// be pressed in its first frame: until then the canvas ignores the place, and the camera waits.
-    pub(super) fn go_where_pressed(&mut self, ui: &Ui, s: &Session) {
-        let Some(first) = self.canvas.pressed.as_ref().filter(|f| f.id == s.id) else { return };
+    pub(in crate::app::canvas) fn go_where_pressed(&mut self, ui: &Ui, shown: &[String]) {
+        self.canvas.pressed.take_if(|f| !shown.contains(&f.id));
+        let Some(first) = &self.canvas.pressed else { return };
         let since = self.frames - first.frame;
         if since == 1 {
-            // Not now: the cards after this one would be drawn by another camera.
+            // Not now: the rest of this frame would be drawn by another camera.
             self.actions.push(Action::FocusTerminal);
             self.ctx.request_repaint();
         }

@@ -40,11 +40,22 @@ fn preview(ui: &mut Ui, id: &str) {
 
 /// An agent that prints this, then waits.
 fn agent(ui: &mut Ui, text: &str) -> String {
+    let id = printing(ui, text);
+    preview(ui, &id);
+    id
+}
+
+/// The same, in the size of a new terminal.
+fn printing(ui: &mut Ui, text: &str) -> String {
     let print = serde_json::json!({ "print": text });
     let id = add(ui, Kind::Claude, &format!("{print}\n{{\"wait\":600000}}"));
     ui.wait(&id, text.rsplit("\r\n").next().unwrap().trim());
-    preview(ui, &id);
     id
+}
+
+/// Lines of 1 to 16 characters, so that their lengths tell which ones are drawn.
+fn stairs() -> String {
+    (1..=16).map(|n| "x".repeat(n)).collect::<Vec<_>>().join("\r\n")
 }
 
 /// What the terminal of a card draws, under its header.
@@ -195,8 +206,7 @@ fn a_quiet_terminal_is_read_once() {
 #[test]
 fn an_excerpt_is_not_made_again_while_the_camera_moves() {
     let mut ui = Ui::new();
-    let text: Vec<String> = (1..=16).map(|n| "x".repeat(n)).collect();
-    let id = agent(&mut ui, &text.join("\r\n"));
+    let id = agent(&mut ui, &stairs());
     assert_eq!(lines(&ui, &id), (9..=16).collect::<Vec<_>>());
     let before = made(&ui);
     // Two steps of a zoom that still show a preview, then the camera rests.
@@ -234,10 +244,7 @@ fn a_terminal_first_seen_during_a_flight_has_its_last_size() {
     let mut ui = Ui::new();
     look(&mut ui, ZOOM);
     let goal = ui.app.view_token();
-    let text: Vec<String> = (1..=16).map(|n| "x".repeat(n)).collect();
-    let print = serde_json::json!({ "print": text.join("\r\n") });
-    let id = add(&mut ui, Kind::Claude, &format!("{print}\n{{\"wait\":600000}}"));
-    ui.wait(&id, text.last().unwrap());
+    let id = printing(&mut ui, &stairs());
     // Just beside the terminal, which enters the view as soon as the camera moves away.
     ui.until("the camera to rest", |a| !a.camera_flying());
     ui.app.doc.current_mut().camera = Camera { origin: point(620.0, 0.0), zoom: 1.0 };
@@ -249,6 +256,22 @@ fn a_terminal_first_seen_during_a_flight_has_its_last_size() {
     ui.frame(vec![]);
     assert_eq!(lines(&ui, &id), (9..=16).collect::<Vec<_>>());
     assert_eq!(made(&ui), before + 1);
+}
+
+#[test]
+fn a_mark_tells_that_older_lines_are_shown() {
+    let mut ui = Ui::new();
+    let text: Vec<String> = (1..=60).map(|n| format!("line {n}")).collect();
+    let id = agent(&mut ui, &text.join("\r\n"));
+    let mark = |ui: &Ui| {
+        let own = |(_, s): &(Rect, &Shape)| matches!(s, Shape::Rect(r) if r.fill == theme::BORDER_HOVER && r.rect.width() == 3.0);
+        ui.flat().iter().any(own)
+    };
+    assert!(!mark(&ui));
+    ui.app.terminal(&id).unwrap().scroll(10);
+    ui.until_drawn("the mark", mark);
+    ui.app.terminal(&id).unwrap().scroll(-10);
+    ui.until_drawn("no mark", |ui| !mark(ui));
 }
 
 #[test]
@@ -345,11 +368,7 @@ mod action {
         ui.frame(vec![]);
     }
 
-    fn status(a: &App, id: &str) -> Status {
-        a.status(a.doc.current().session(id).unwrap()).kind
-    }
-
-    /// Text of the only button in the body, once the pointer is on the card.
+    /// Puts the pointer on the body of the card.
     fn hover(ui: &mut Ui, id: &str) {
         std::thread::sleep(Duration::from_millis(100));
         ui.frame(vec![Event::PointerMoved(ui.at(id, 0.3, 0.6))]);

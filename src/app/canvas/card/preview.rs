@@ -4,9 +4,11 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use eframe::egui::emath::GuiRounding;
 use eframe::egui::epaint::Vertex;
-use eframe::egui::{Context, Mesh, Painter, Pos2, Rect, Shape, Vec2, pos2, vec2};
+use eframe::egui::{Context, Mesh, Painter, Pos2, Rect, Shape, Vec2, vec2};
 
+use super::content::Scroll;
 use super::header::COMPACT;
 use crate::app::App;
 use crate::geometry::Detail;
@@ -24,24 +26,21 @@ const SIGN: usize = 2 * (4 * size_of::<Vertex>() + 6 * size_of::<u32>()) * 5 / 4
 
 /// Of a preview on this part of the screen: all that is under its header.
 pub(super) fn body(r: Rect) -> Rect {
-    Rect::from_min_max(
-        pos2(r.left(), r.top() + COMPACT.min(r.height())) + Vec2::splat(1.0),
-        r.max - Vec2::splat(1.0),
-    )
+    super::body(r, COMPACT.min(r.height()))
 }
 
 /// Where the first letter of an excerpt goes, on a whole pixel.
 pub(super) fn origin(r: Rect, ppp: f32) -> Pos2 {
-    let at = body(r).min + Vec2::splat(space::S);
-    pos2((at.x * ppp).round() / ppp, (at.y * ppp).round() / ppp)
+    (body(r).min + Vec2::splat(space::S)).round_to_pixels(ppp)
 }
 
 impl App {
-    /// The last useful rows of a terminal, in the size of a caption or in its own when that is larger.
-    pub(super) fn paint_excerpt(&mut self, p: &Painter, s: &Session, r: Rect) {
+    /// The last useful rows of a terminal, in the size of a caption or in its own when that is larger. Returns
+    /// its place in the history.
+    pub(super) fn paint_excerpt(&mut self, p: &Painter, s: &Session, r: Rect) -> Scroll {
         // Only the border of the card reaches into the window.
         if !p.clip_rect().is_positive() {
-            return;
+            return Scroll::default();
         }
         let shown = self.live.values().filter(|l| l.detail == Some(Detail::Preview)).count();
         let live = &self.live[&s.id];
@@ -58,8 +57,10 @@ impl App {
         let previews = &mut self.canvas.previews;
         let spec = Spec::new(cell, self.ratio, ppp, rows, cols, CursorLook::None);
         let glyphs = &mut self.glyphs;
-        let mesh = previews.get(live.run, origin(r, ppp), spec, moving, shown, term, glyphs, &self.ctx);
+        let (mesh, scroll) =
+            previews.get(live.run, origin(r, ppp), spec, moving, shown, term, glyphs, &self.ctx);
         p.add(Shape::Mesh(mesh));
+        scroll
     }
 
     /// Excerpts made so far, and bytes of those kept.
@@ -81,6 +82,8 @@ pub struct Previews {
 
 struct Kept {
     geometry: Geometry,
+    /// Kept too, so that a terminal is locked only when its excerpt is made.
+    scroll: Scroll,
     epoch: u64,
     spec: Spec,
     generation: u64,
@@ -110,7 +113,7 @@ impl Previews {
     /// Made again when the terminal has printed, but not more often than [`PACE`] allows. While the camera is
     /// `moving` it keeps its size: others would be seen for one frame, and the text would jump at each.
     #[allow(clippy::too_many_arguments)]
-    pub fn get(
+    fn get(
         &mut self,
         run: u64,
         origin: Pos2,
@@ -120,7 +123,7 @@ impl Previews {
         term: &Terminal,
         glyphs: &mut Glyphs,
         ctx: &Context,
-    ) -> Arc<Mesh> {
+    ) -> (Arc<Mesh>, Scroll) {
         self.drawn += 1;
         let (generation, epoch) = (term.generation(), glyphs.epoch());
         let kept = self.kept.get_mut(&run).filter(|k| (k.epoch, k.spec.ppp) == (epoch, spec.ppp));
@@ -135,20 +138,21 @@ impl Previews {
                     ctx.request_repaint_after(wait);
                 }
                 (k.drawn, k.left) = (self.drawn, None);
-                return k.geometry.at(origin, 1.0);
+                return (k.geometry.at(origin, 1.0), k.scroll);
             }
         }
         let share = self.share(shown);
-        let mesh = term.with(|t| {
+        let (mesh, scroll) = term.with(|t| {
             let lines = excerpt(t.grid(), spec.rows, spec.cols, share);
-            build(t, lines, &spec, glyphs, ctx)
+            (build(t, lines, &spec, glyphs, ctx), Scroll::of(t))
         });
         self.made += 1;
         let mut geometry = Geometry::new(mesh);
         let mesh = geometry.at(origin, 1.0);
         let made = Instant::now();
-        self.keep(run, Kept { geometry, epoch, spec, generation, made, drawn: self.drawn, left: None });
-        mesh
+        let drawn = self.drawn;
+        self.keep(run, Kept { geometry, scroll, epoch, spec, generation, made, drawn, left: None });
+        (mesh, scroll)
     }
 
     fn keep(&mut self, run: u64, new: Kept) {
@@ -202,7 +206,16 @@ mod tests {
         }
         let spec = Spec::new(vec2(6.0, 13.0), 0.586, 1.0, 1, cells, CursorLook::None);
         let made = Instant::now();
-        Kept { geometry: Geometry::new(mesh), epoch: 0, spec, generation: 0, made, drawn, left: None }
+        Kept {
+            geometry: Geometry::new(mesh),
+            scroll: Scroll::default(),
+            epoch: 0,
+            spec,
+            generation: 0,
+            made,
+            drawn,
+            left: None,
+        }
     }
 
     fn runs(p: &Previews) -> Vec<u64> {

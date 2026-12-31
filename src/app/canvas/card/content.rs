@@ -1,7 +1,7 @@
 //! Body of a terminal frame: the terminal, or what replaces it.
 
 use alacritty_terminal::grid::Dimensions;
-use eframe::egui::{self, Align, Painter, Rect, Shape, Ui, Vec2, pos2, vec2};
+use eframe::egui::{self, Align, Painter, Rect, Shape, Ui, pos2, vec2};
 
 use super::{action, preview};
 use crate::app::status::{Kind as StatusKind, Status};
@@ -9,6 +9,7 @@ use crate::app::widgets::{elided, line, text};
 use crate::app::{App, CliState};
 use crate::geometry::Detail;
 use crate::model::Session;
+use crate::terminal::Emulator;
 use crate::terminal::render::{CursorLook, Spec};
 use crate::theme::size::{self, Size};
 use crate::theme::{self, border, radius, space};
@@ -31,7 +32,7 @@ impl App {
         status: &Status,
         active: bool,
     ) {
-        let body = Rect::from_min_max(pos2(r.left() + 1.0, r.top() + header + 1.0), r.max - Vec2::splat(1.0));
+        let body = super::body(r, header);
         if self.terminal(&s.id).is_none() {
             self.paint_placeholder(ui, p, s, body, level, status);
             return;
@@ -39,20 +40,19 @@ impl App {
         let ended = status.kind == StatusKind::Exited && !self.live[&s.id].running();
         let keyboard = active && self.keyboard_target(ui.ctx()).is_some() && ui.input(|i| i.focused);
         let clip = p.with_clip_rect(body.intersect(area));
-        if level == Detail::Interactive {
+        let scroll = if level == Detail::Interactive {
             let cursor = match (ended, keyboard) {
                 (true, _) => CursorLook::None,
                 (_, true) => CursorLook::Solid,
                 _ => CursorLook::Hollow,
             };
             self.paint_terminal(&clip, s, r, cursor);
+            self.terminal(&s.id).expect("checked above").with(|t| Scroll::of(t))
         } else {
-            self.paint_excerpt(&clip, s, r);
-        }
-        let term = self.terminal(&s.id).expect("checked above");
-        let (offset, history) = term.with(|t| (t.grid().display_offset(), t.grid().history_size()));
-        if offset > 0 {
-            scroll_mark(&clip, body, offset, history, term.size().rows.into());
+            self.paint_excerpt(&clip, s, r)
+        };
+        if scroll.offset > 0 {
+            scroll_mark(&clip, body, scroll);
         }
         if keyboard {
             self.place_ime(ui, s, body);
@@ -127,9 +127,8 @@ impl App {
                 ("This terminal could not start", Some(status.reason.clone()), theme::SECONDARY, buttons)
             }
             _ => {
-                let resumes = s.kind.is_claude() && s.conversation.is_some();
                 let buttons: &[&str] =
-                    if resumes { &["Resume conversation", "Start new"] } else { &["Start"] };
+                    if action::resumes(s) { &["Resume conversation", "Start new"] } else { &["Start"] };
                 ("Not running", s.cwd.as_ref().map(|d| d.display().to_string()), theme::MUTED, buttons)
             }
         };
@@ -153,7 +152,7 @@ impl App {
         if let Some(reason) = reason {
             row(middle - 31.0, &reason, size::SMALL, color);
         }
-        self.button_row(ui, s, pos2(c.x, middle), Align::Center, buttons);
+        self.button_row(ui, s, pos2(c.x, middle), Align::Center, !preview, buttons);
     }
 
     fn paint_ended(&mut self, ui: &mut Ui, p: &Painter, s: &Session, body: Rect, status: &Status) {
@@ -171,14 +170,29 @@ impl App {
             status.color(),
             bar.width() * 0.4,
         );
-        let resume = s.kind.is_claude() && s.conversation.is_some();
-        let buttons: &[&str] = if resume { &["Resume conversation", "Start new"] } else { &["Restart"] };
-        self.button_row(ui, s, pos2(bar.right() - space::M, bar.center().y), Align::Max, buttons);
+        let buttons: &[&str] =
+            if action::resumes(s) { &["Resume conversation", "Start new"] } else { &["Restart"] };
+        self.button_row(ui, s, pos2(bar.right() - space::M, bar.center().y), Align::Max, true, buttons);
+    }
+}
+
+/// Which lines of a terminal are in view.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Scroll {
+    offset: usize,
+    history: usize,
+    rows: usize,
+}
+
+impl Scroll {
+    pub fn of(t: &Emulator) -> Self {
+        let g = t.grid();
+        Self { offset: g.display_offset(), history: g.history_size(), rows: g.screen_lines() }
     }
 }
 
 /// Position in the scrollback, shown only while looking at history.
-fn scroll_mark(p: &Painter, body: Rect, offset: usize, history: usize, rows: usize) {
+fn scroll_mark(p: &Painter, body: Rect, Scroll { offset, history, rows }: Scroll) {
     let total = (history + rows) as f32;
     let height = (body.height() * rows as f32 / total).max(18.0);
     let top = body.top() + (body.height() - height) * (1.0 - offset as f32 / history.max(1) as f32);

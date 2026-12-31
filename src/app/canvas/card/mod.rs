@@ -38,6 +38,11 @@ const SAME_PLACE: f32 = 5.0;
 /// Under this zoom two cards side by side leave less than 12 points between them.
 const NEAR: f32 = 0.5;
 
+/// What is under the header of a card, inside its border.
+fn body(r: Rect, header: f32) -> Rect {
+    Rect::from_min_max(pos2(r.left(), r.top() + header), r.max).shrink(1.0)
+}
+
 impl App {
     pub(super) fn detail_of(&self, id: &str) -> Detail {
         let drawn = self.detail_drawn(id);
@@ -172,7 +177,6 @@ impl App {
         if level == Detail::Preview && hovered {
             self.paint_action(ui, s, r, status);
         }
-        self.go_where_pressed(ui, s);
         if level != Detail::Interactive
             && let Some(l) = self.live.get_mut(&s.id)
         {

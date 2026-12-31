@@ -25,7 +25,7 @@ fn agent(ui: &mut Ui, name: &str, plays: (&str, &str), state: Status) -> String 
     if state != Status::Idle {
         ui.app.activate(None);
     }
-    ui.until("the state", |a| a.status(a.doc.current().session(&id).unwrap()).kind == state);
+    ui.until("the state", |a| status(a, &id) == state);
     ui.app.activate(None);
     look(ui, ZOOM);
     assert_eq!(level(ui, &id), Detail::Overview);

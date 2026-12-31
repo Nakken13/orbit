@@ -265,7 +265,7 @@ pub fn build(
     };
     let cols = spec.cols.min(grid.columns());
 
-    for (row, line) in lines.into_iter().filter(|&l| l < grid.screen_lines()).take(spec.rows).enumerate() {
+    for (row, line) in lines.into_iter().filter(|&l| l < grid.screen_lines()).enumerate() {
         let line = Line(line as i32 - offset);
         let cells = &grid[line];
         let (y0, y1) = (px(row as f32 * ch), px((row + 1) as f32 * ch));
