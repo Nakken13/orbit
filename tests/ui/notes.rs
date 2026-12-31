@@ -3,8 +3,9 @@
 use std::sync::Arc;
 
 use eframe::App as _;
-use eframe::egui::epaint::Shape;
-use eframe::egui::{Event, Galley, Key, Modifiers, Pos2, pos2};
+use eframe::egui::epaint::text::PlacedRow;
+use eframe::egui::epaint::{Shape, Vertex};
+use eframe::egui::{Event, Galley, Key, Modifiers, Pos2, Vec2, pos2};
 use orbit::geometry::{Camera, Rect, point};
 use orbit::model::Template;
 use orbit::objects::{Content, MAX_TEXT, Note, Object, Text, TextSize};
@@ -263,42 +264,79 @@ fn only_the_edited_note_is_laid_out_again() {
     assert_ne!(says(&ui, &id), "edited");
 }
 
+/// Corner of a letter: its place in the text at zoom 1, and in the image of all letters.
+type Corner = (Vec2, Pos2);
+
+fn at_rest(ui: &Ui, begins: &str) -> Vec<Vec<Corner>> {
+    let atlas = ui.ctx.fonts(|f| f.font_image_resolution()).map(|v| v as f32);
+    let corners = |g: Arc<Galley>| {
+        let row = |r: &PlacedRow| -> Vec<Corner> {
+            let place = |v: &Vertex| (r.pos + v.pos.to_vec2()).to_vec2();
+            let uv = |v: &Vertex| pos2(v.uv.x / atlas[0], v.uv.y / atlas[1]);
+            r.row.visuals.mesh.vertices.iter().map(|v| (place(v), uv(v))).collect()
+        };
+        g.rows.iter().flat_map(row).collect()
+    };
+    laid_out(ui, begins).into_iter().map(corners).collect()
+}
+
+/// The same of texts that are scaled, those of `ids` from back to front.
+fn in_a_zoom(ui: &Ui, ids: &[String]) -> Vec<Vec<Corner>> {
+    let zoom = ui.app.doc.current().camera.zoom as f32;
+    let letters = |s: &Shape| match s {
+        Shape::Mesh(m) if m.vertices.iter().any(|v| v.uv != m.vertices[0].uv) => Some(m.vertices.clone()),
+        _ => None,
+    };
+    let all: Vec<_> = ui.flat().into_iter().filter_map(|(_, s)| letters(s)).collect();
+    assert_eq!(all.len(), ids.len());
+    let place = |(id, all): (&String, Vec<Vertex>)| {
+        let origin = ui.at(id, 0.0, 0.0) + Vec2::splat(8.0 * zoom);
+        all.iter().map(|v| ((v.pos - origin) / zoom, v.uv)).collect()
+    };
+    ids.iter().zip(all).map(place).collect()
+}
+
+fn same(a: &[Vec<Corner>], b: &[Vec<Corner>]) -> bool {
+    // Frames lie on whole pixels.
+    let near = |(a, b): (&Corner, &Corner)| (a.0 - b.0).length() < 1.5 && a.1.distance(b.1) < 1e-5;
+    let text = |(a, b): (&Vec<Corner>, &Vec<Corner>)| a.len() == b.len() && a.iter().zip(b).all(near);
+    a.len() == b.len() && a.iter().zip(b).all(text)
+}
+
 #[test]
-fn text_is_scaled_during_a_zoom_and_laid_out_again_after_it() {
+fn a_zoom_scales_the_letters_and_lays_nothing_out() {
     let mut ui = Ui::new();
-    add(&mut ui, plain("Note\nmore"), at(300.0));
-    let font = |ui: &Ui| laid_out(ui, "Note")[0].job.sections[0].format.font_id.size;
-    let height = |ui: &Ui| laid_out(ui, "Note")[0].size().y;
+    let mut ids = Vec::new();
+    for i in 0..30 {
+        let r = Rect::new(i as f64 * 50.3, 300.7, 45.0 + i as f64 * 0.7, 80.3);
+        ids.push(add(&mut ui, plain(&format!("Note {i} has words to wrap in its frame")), r));
+    }
     ui.settle();
-    let (size, tall) = (font(&ui), height(&ui));
+    let before = at_rest(&ui, "Note");
+    assert_eq!(before.len(), 30);
+    for step in 1..=20 {
+        ui.app.doc.current_mut().camera.zoom = 1.0 - f64::from(step) * 0.013;
+        ui.frame(vec![]);
+        assert!(same(&in_a_zoom(&ui, &ids), &before), "step {step}");
+    }
+}
+
+#[test]
+fn text_is_laid_out_again_after_a_zoom() {
+    let mut ui = Ui::new();
+    let id = add(&mut ui, plain("Note\nmore"), at(300.0));
+    let font = |ui: &Ui| laid_out(ui, "Note")[0].job.sections[0].format.font_id.size;
+    ui.settle();
+    let size = font(&ui);
     ui.app.doc.current_mut().camera.zoom = 1.3;
     ui.frame(vec![]);
-    assert_eq!(font(&ui), size, "not laid out for a zoom that may last one frame");
-    assert!((height(&ui) / tall - 1.3).abs() < 0.01, "{} from {tall}", height(&ui));
+    in_a_zoom(&ui, &[id]);
     assert!(ui.next_frame < std::time::Duration::from_secs(1), "the sharp text comes by itself");
     ui.settle();
     assert!(font(&ui) > size);
     ui.app.doc.current_mut().camera.zoom = 0.55;
     ui.frame(vec![]);
     assert!(font(&ui) < size, "too far from the last one to be scaled");
-}
-
-#[test]
-fn a_zoom_in_small_steps_lays_nothing_out() {
-    let mut ui = Ui::new();
-    for i in 0..30 {
-        let r = Rect::new(i as f64 * 50.3, 300.7, 45.0 + i as f64 * 0.7, 80.3);
-        add(&mut ui, plain(&format!("Note {i} has words to wrap in its frame")), r);
-    }
-    ui.settle();
-    let width = |ui: &Ui| -> Vec<f32> { laid_out(ui, "Note").iter().map(|g| g.job.wrap.max_width).collect() };
-    let before = width(&ui);
-    assert_eq!(before.len(), 30);
-    for step in 1..=8 {
-        ui.app.doc.current_mut().camera.zoom = 1.0 - f64::from(step) * 0.013;
-        ui.frame(vec![]);
-        assert_eq!(width(&ui), before, "step {step}");
-    }
 }
 
 /// Run by hand, in release: `cargo test --release --test ui notes::speed -- --ignored --nocapture`.

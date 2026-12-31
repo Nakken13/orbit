@@ -3,9 +3,8 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use eframe::egui::emath::TSTransform;
-use eframe::egui::epaint::TextShape;
-use eframe::egui::{Color32, Context, Event, Id, Painter, Pos2, Rect, Ui, Vec2, pos2};
+use eframe::egui::epaint::Vertex;
+use eframe::egui::{Color32, Context, Event, Galley, Id, Mesh, Painter, Pos2, Rect, Ui, Vec2, pos2, vec2};
 
 use super::{Editor, Face};
 use crate::app::App;
@@ -77,13 +76,12 @@ impl Face for Note {
             let font = theme::ui_font(size::zoomed(points(self.size), laid_at));
             let words = beginning(self.text.as_str(), place.y / font.size, place.x / font.size);
             let words = p.layout(words.to_owned(), font, theme::TEXT, place.x);
-            let mut words = TextShape::new(Pos2::ZERO, words, theme::TEXT);
-            // Scaling copies the text, and shows its letters as they were drawn for another size.
-            if scale != 1.0 {
-                words.transform(TSTransform::from_scaling(scale));
+            let p = p.with_clip_rect(inner.intersect(p.clip_rect()));
+            if scale == 1.0 {
+                p.galley(inner.min, words, theme::TEXT);
+            } else {
+                p.add(scaled(p.ctx(), &words, inner.min, scale));
             }
-            words.pos = inner.min;
-            p.with_clip_rect(inner.intersect(p.clip_rect())).add(words);
             return;
         }
         let (inner, font) = (r.shrink(space::XS), theme::ui_font(size::CAPTION));
@@ -99,6 +97,26 @@ impl Face for Note {
     fn editor(&self) -> Option<Box<dyn Editor>> {
         Some(Box::new(Draft { text: self.text.as_str().to_owned(), kept: self.clone() }))
     }
+}
+
+/// The letters of a text as they were drawn for another size. egui can scale a text too, but copies all
+/// that it knows about each letter: three times slower for hundreds of notes.
+fn scaled(ctx: &Context, text: &Galley, at: Pos2, scale: f32) -> Mesh {
+    let [w, h] = ctx.fonts(|f| f.font_image_resolution());
+    let texel = vec2(1.0 / w as f32, 1.0 / h as f32);
+    let mut all = Mesh::default();
+    all.reserve_vertices(text.num_vertices);
+    all.reserve_triangles(text.num_indices / 3);
+    for row in &text.rows {
+        let (letters, first) = (&row.row.visuals.mesh, all.vertices.len() as u32);
+        all.indices.extend(letters.indices.iter().map(|i| first + i));
+        all.vertices.extend(letters.vertices.iter().map(|v| Vertex {
+            pos: at + (row.pos.to_vec2() + v.pos.to_vec2()) * scale,
+            uv: (v.uv.to_vec2() * texel).to_pos2(),
+            color: v.color,
+        }));
+    }
+    all
 }
 
 /// The zoom that all texts are laid out for, and the size there of the frame of `text`, now `size` large. The
