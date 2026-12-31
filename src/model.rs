@@ -398,9 +398,11 @@ impl Workspace {
         self.items().map(|i| i.rect()).chain(self.groups.iter().map(Group::shown)).collect()
     }
 
-    /// Free place for something new near a point.
+    /// Free place for something new near a point, and in the group around that point. Other groups are
+    /// taken: they may be there to keep their place free.
     pub fn free_slot(&self, size: (f64, f64), near: Point) -> Rect {
-        free_slot(size, near, &self.items().map(|i| i.rect()).collect::<Vec<_>>())
+        let groups = self.groups.iter().map(Group::shown).filter(|r| !r.contains(near));
+        free_slot(size, near, &self.items().map(|i| i.rect()).chain(groups).collect::<Vec<_>>())
     }
 
     /// Sessions and objects, back to front.
@@ -497,7 +499,9 @@ impl Workspace {
         let across = side((r.x, r.right()), edge.0, by.0, GROUP_MIN.0, wrap.map(|w| (w.x, w.right())));
         let down = side((r.y, r.bottom()), edge.1, by.1, GROUP_MIN.1, wrap.map(|w| (w.y, w.bottom())));
         // Also when it comes back: a group that was not resized still wraps its members.
-        let moved = by != (0.0, 0.0) && (across, down) != ((r.x, r.right()), (r.y, r.bottom()));
+        let sides = [across.0 - r.x, across.1 - r.right(), down.0 - r.y, down.1 - r.bottom()];
+        // Less is rounding.
+        let moved = by != (0.0, 0.0) && sides.iter().any(|d| d.abs() > 0.01);
         g.sized = was.sized || moved;
         g.rect =
             if moved { Rect::new(across.0, down.0, across.1 - across.0, down.1 - down.0) } else { was.rect };
@@ -777,6 +781,7 @@ impl History {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::geometry::point;
     use crate::objects::{Content, Text};
 
     fn workspace() -> Workspace {
@@ -1209,5 +1214,41 @@ mod tests {
         assert!(w.sessions[2].group.is_some() && w.groups[0].rect != before.frames.groups[0].rect);
         h.undo(&mut w);
         assert_eq!(w.layout().frames, before.frames);
+    }
+
+    #[test]
+    fn a_free_place_is_not_in_a_group_unless_that_is_where_it_was_wanted() {
+        let mut w = Workspace::new("w");
+        let review = Rect::new(0.0, 100.0, 800.0, 600.0);
+        w.groups.push(Group::empty("Review", review));
+        let size = (300.0, 200.0);
+        assert!(!w.free_slot(size, point(400.0, 50.0)).intersects(&review), "beside it");
+        assert_eq!(w.free_slot(size, point(400.0, 400.0)), Rect::new(250.0, 300.0, 300.0, 200.0));
+        // What does not fit any more in one group does not go to another one.
+        w.sessions.push(Session::new("s", Kind::Cmd, None, Rect::new(0.0, -500.0, 800.0, 500.0)));
+        w.groups.push(Group::empty("Full", Rect::new(-20.0, -556.0, 840.0, 576.0)));
+        assert!(!w.free_slot((790.0, 500.0), point(400.0, -250.0)).intersects(&review));
+    }
+
+    #[test]
+    fn rounding_is_not_a_size_that_the_user_chose() {
+        let mut w = workspace();
+        let mut was = w.groups[0].clone();
+        was.rect.w -= 1e-9;
+        w.resize_group(&was, (1, 0), (-50.0, 0.0));
+        assert!(!w.groups[0].sized);
+    }
+
+    #[test]
+    fn the_size_and_the_background_are_saved_and_kept_in_a_template() {
+        let mut w = workspace();
+        w.groups.push(Group { clear: true, ..Group::empty("Review", Rect::new(0.0, 900.0, 400.0, 300.0)) });
+        let saved = serde_json::to_string(&w).unwrap();
+        assert_eq!(serde_json::from_str::<Workspace>(&saved).unwrap(), w);
+        assert_eq!(saved.matches("sized").count(), 1, "nothing is written for the other one");
+        let new = Template::capture("t", &w).instantiate();
+        let review = &new.groups[1];
+        assert!(review.sized && review.clear && review.rect == w.groups[1].rect);
+        assert!(!new.groups[0].sized && !new.groups[0].clear);
     }
 }

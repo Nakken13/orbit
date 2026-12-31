@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{CursorIcon, Modifiers, Pos2, Ui};
 
-use super::Gesture;
+use super::{DEAD, Gesture};
 use crate::app::objects::face;
 use crate::app::{App, HEADER, MIN_SIZE, PAD};
 use crate::geometry::{self as geo, Guide, snap};
@@ -105,7 +105,7 @@ impl App {
         let zoom = self.doc.current().camera.zoom;
         let (mut dx, mut dy) = (at.x - mv.start.x, at.y - mv.start.y);
         // A small dead zone keeps clicks from nudging the layout.
-        if !mv.moved && dx.hypot(dy) * zoom < 4.0 {
+        if !mv.moved && dx.hypot(dy) * zoom < DEAD {
             return mv;
         }
         if let Some(c) = mv.click.take() {

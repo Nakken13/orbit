@@ -52,13 +52,16 @@ impl App {
         let toolbar = drawn(ctx, "toolbar").map(clear);
         // Nearby marks merge; the most urgent one names the mark.
         let mut marks: Vec<(Pos2, &Attention, usize)> = Vec::new();
+        let window = Rect::from_min_size(Pos2::ZERO, vec2(self.view.w as f32, self.view.h as f32));
+        let boxes = self.enlarged();
         for a in queue.iter().filter(|a| a.workspace == self.doc.active && a.status.strong()) {
             let Some(s) = w.session(&a.id) else { continue };
             let r = match s.group.as_deref().and_then(|g| w.group(g)).filter(|g| g.collapsed) {
                 Some(g) => g.shown(),
                 None => s.rect,
             };
-            if r.intersects(&view) {
+            let larger = boxes.iter().find(|(g, _)| s.group.as_ref() == Some(&g.id));
+            if larger.map_or_else(|| r.intersects(&view), |(_, on_screen)| on_screen.intersects(window)) {
                 continue;
             }
             let c = camera.to_screen(r.center());

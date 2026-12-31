@@ -19,6 +19,9 @@ use crate::terminal::input::{MouseEvent, encode_mouse};
 use layout::{CtrlClick, Held, Move};
 pub(in crate::app) use navigate::Step;
 
+/// How far the pointer goes on the screen before a press becomes a drag.
+const DEAD: f64 = 4.0;
+
 #[derive(Default)]
 pub(super) enum Gesture {
     #[default]
@@ -89,8 +92,7 @@ fn has_edges(i: &Item<'_>, r: Rect) -> bool {
 impl App {
     pub(super) fn hit(&self, p: Pos2) -> Hit {
         let (w, screen) = (self.doc.current(), self.to_screen(self.doc.current().camera));
-        let mut groups = w.groups.iter().rev();
-        if let Some(g) = groups.clone().find(|g| self.over_others(g) && self.group_rect(g).contains(p)) {
+        if let Some((g, _)) = self.enlarged().into_iter().find(|(_, r)| r.contains(p)) {
             return Hit::GroupTitle(g.id.clone());
         }
         let top = w.highest(|i| {
@@ -110,7 +112,7 @@ impl App {
                 Item::Session(_) => Hit::Body(id),
             };
         }
-        let hit = groups.find_map(|g| {
+        let hit = self.in_place().rev().find_map(|g| {
             let (r, title) = (screen(g.rect), self.group_title_rect(g).contains(p));
             // From afar the title is above the frame, and reaches into the area of its edge.
             let edge = !g.collapsed && r.size().min_elem() > 40.0 && !(title && p.y < r.top());
@@ -320,7 +322,10 @@ impl App {
                 Gesture::Resize { id, edge, start, frames, before }
             }
             Gesture::ResizeGroup { was, edge, start, before } => {
-                self.doc.current_mut().resize_group(&was, edge, (at.x - start.x, at.y - start.y));
+                let by = (at.x - start.x, at.y - start.y);
+                // A click that slips is not a size.
+                let by = if by.0.hypot(by.1) * camera.zoom < DEAD { (0.0, 0.0) } else { by };
+                self.doc.current_mut().resize_group(&was, edge, by);
                 ui.ctx().set_cursor_icon(edge_cursor(edge));
                 Gesture::ResizeGroup { was, edge, start, before }
             }

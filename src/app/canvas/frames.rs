@@ -24,19 +24,37 @@ const SIGN_HEIGHT: f32 = 30.0;
 const SIGN_WIDTH: f32 = 320.0;
 
 impl App {
-    /// Where a group is drawn. A collapsed one stays large enough to be read from afar.
-    pub(super) fn group_rect(&self, g: &Group) -> Rect {
-        let r = self.screen_rect(g.shown());
-        if g.collapsed { Rect::from_min_size(r.min, r.size().max(COLLAPSED_MIN)) } else { r }
+    /// Whether a group is too small on the screen to be read in its place.
+    fn is_enlarged(&self, g: &Group) -> bool {
+        let size = self.screen_rect(g.shown()).size();
+        g.collapsed && (size.x < COLLAPSED_MIN.x || size.y < COLLAPSED_MIN.y)
     }
 
-    /// Whether it is drawn larger than its place. Then it is over its neighbours, which would hide it.
-    pub(super) fn over_others(&self, g: &Group) -> bool {
-        g.collapsed && self.group_rect(g).size() != self.screen_rect(g.shown()).size()
+    /// Collapsed groups that are drawn larger than their place, to be read from afar, and where. They are
+    /// over their neighbours, but never over each other: one that has no room goes further down.
+    pub(in crate::app) fn enlarged(&self) -> Vec<(&Group, Rect)> {
+        let mut groups: Vec<_> = self.doc.current().groups.iter().filter(|g| self.is_enlarged(g)).collect();
+        groups.sort_by(|a, b| a.rect.y.total_cmp(&b.rect.y).then(a.rect.x.total_cmp(&b.rect.x)));
+        let mut placed: Vec<(&Group, Rect)> = Vec::new();
+        for g in groups {
+            let r = self.screen_rect(g.shown());
+            let mut r = Rect::from_min_size(r.min, r.size().max(COLLAPSED_MIN));
+            while let Some((_, other)) = placed.iter().find(|(_, o)| o.expand(space::XS / 2.0).intersects(r))
+            {
+                r = r.translate(vec2(0.0, other.bottom() + space::XS - r.top()));
+            }
+            placed.push((g, r));
+        }
+        placed
+    }
+
+    /// Those that are drawn in their place, back to front.
+    pub(super) fn in_place(&self) -> impl DoubleEndedIterator<Item = &Group> {
+        self.doc.current().groups.iter().filter(|g| !self.is_enlarged(g))
     }
 
     pub(super) fn group_title_rect(&self, g: &Group) -> Rect {
-        if g.collapsed { self.group_rect(g) } else { self.group_title_in(g, self.doc.current().camera) }
+        self.group_title_in(g, self.doc.current().camera)
     }
 
     pub(super) fn group_title_in(&self, g: &Group, camera: Camera) -> Rect {
@@ -49,11 +67,14 @@ impl App {
         Rect::from_min_size(r.min, vec2(r.width(), h))
     }
 
-    /// Groups in their place, or those that are drawn `over` the terminals.
-    pub(super) fn paint_groups(&self, p: &Painter, area: Rect, over: bool) {
+    pub(super) fn paint_groups<'a>(
+        &self,
+        p: &Painter,
+        area: Rect,
+        groups: impl IntoIterator<Item = (&'a Group, Rect)>,
+    ) {
         let w = self.doc.current();
-        for g in w.groups.iter().filter(|g| self.over_others(g) == over) {
-            let r = self.group_rect(g);
+        for (g, r) in groups {
             if !r.expand(24.0).intersects(area) {
                 continue;
             }
@@ -72,10 +93,10 @@ impl App {
             g.accent.map_or(theme::SECONDARY, |a| theme::ACCENTS[usize::from(a) % theme::ACCENTS.len()]);
         let selected = self.selected_group.as_ref() == Some(&g.id);
         let radius = radius::zoomed(radius::DIALOG, z);
-        if self.over_others(g) {
-            p.rect_filled(r, radius, theme::CANVAS);
-        }
         if g.collapsed {
+            if self.is_enlarged(g) {
+                p.rect_filled(r, radius, theme::CANVAS);
+            }
             p.rect_filled(r, radius, theme::alpha(accent, theme::COLLAPSED_TINT));
         } else if !g.clear {
             p.rect_filled(r, radius, theme::alpha(accent, theme::GROUP_TINT));
@@ -86,7 +107,6 @@ impl App {
             line(p.ctx(), border::NORMAL, theme::alpha(accent, 0.45))
         };
         p.rect_stroke(r, radius, edge, StrokeKind::Inside);
-        let title = self.group_title_rect(g);
         let font = theme::semibold(size::zoomed(size::STRONG, z));
         let small = theme::ui_font(size::zoomed(size::SMALL, z));
         let w = self.doc.current();
@@ -95,7 +115,7 @@ impl App {
         if g.collapsed {
             let pad = (space::M * z).clamp(space::S, space::M);
             let (x, end) = (r.left() + pad, r.right() - pad);
-            let [first, second] = [0.32, 0.7].map(|at| title.top() + title.height() * at);
+            let [first, second] = [0.32, 0.7].map(|at| r.top() + r.height() * at);
             // The stronger tint leaves too little contrast for the muted color.
             let holds = whole(p, &holds, small.clone(), theme::SECONDARY);
             if states.is_empty() {
@@ -109,7 +129,7 @@ impl App {
             paint_states(p, pos2(x, second), &states, &small, end, true);
             return;
         }
-        let y = title.center().y;
+        let y = self.group_title_rect(g).center().y;
         let x = r.left() + (space::M * z).clamp(space::XS, space::M);
         let used = text(p, pos2(x, y), &g.name, font, theme::TEXT, r.width() * 0.6 - space::S);
         let at = x + used + space::S;

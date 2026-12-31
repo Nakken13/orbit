@@ -132,7 +132,7 @@ impl App {
         self.canvas.buttons.clear();
         self.canvas.editor = None;
         let now = self.now_ms();
-        self.paint_groups(&p, area, false);
+        self.paint_groups(&p, area, self.in_place().map(|g| (g, self.screen_rect(g.shown()))));
         self.find_conflicts();
         let mut shown = Vec::new();
         let pointed = self.pointed_object(ui);
@@ -158,7 +158,7 @@ impl App {
                 }
             }
         }
-        self.paint_groups(&p, area, true);
+        self.paint_groups(&p, area, self.enlarged());
         self.end_hidden_rename();
         self.go_where_pressed(ui, &shown);
         if self.canvas.editor.is_none() {
