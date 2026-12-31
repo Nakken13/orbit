@@ -4,11 +4,12 @@ use std::sync::Arc;
 
 use eframe::egui::{self, FontId, Galley, Painter, Pos2, Rect, Sense, Ui, Vec2, pos2, vec2};
 
+use super::tip;
 use crate::app::canvas::Menu;
 use crate::app::canvas::input::Hit;
 use crate::app::controls::{behind, menu};
-use crate::app::status::{Status, elapsed};
-use crate::app::widgets::{elided, line, put, whole};
+use crate::app::status::{Status, elapsed, next_age};
+use crate::app::widgets::{fitted, line, put, whole};
 use crate::app::{App, HEADER, PAD};
 use crate::geometry::Detail;
 use crate::icons::{self, Icon};
@@ -146,15 +147,16 @@ impl App {
         let tag = tag.then(|| whole(p, TAG, theme::semibold(size::CAPTION), theme::CANVAS));
         let tag_width = |g: &Arc<Galley>| g.size().x + space::M;
         let tag = tag.filter(|g| room.fits(tag_width(g) + space::S));
-        let time = status.age_ms(card.now).filter(|_| !card.hovered);
-        let time = time.map(|ms| whole(p, &elapsed(ms), other.clone(), theme::SECONDARY));
+        let age = status.age_ms(card.now).filter(|_| !card.hovered);
+        let time = age.map(|ms| whole(p, &elapsed(ms), other.clone(), theme::SECONDARY));
         let time = time.filter(|g| room.fits(g.size().x + space::S));
         // An error says its cause, and an end its code.
         let words = status.words();
         let full = (words != status.kind.label()).then(|| whole(p, &words, other.clone(), color));
         let label = full.filter(|g| room.fits(g.size().x - label.size().x)).unwrap_or(label);
 
-        if let Some(g) = time {
+        if let Some((g, age)) = time.zip(age) {
+            p.ctx().request_repaint_after(next_age(age, card.now));
             right -= g.size().x;
             put(p, pos2(right, text), g);
             right -= space::S;
@@ -166,12 +168,8 @@ impl App {
         }
         right -= look.icon;
         icons::draw(p, status.kind.icon(), sign(right), color);
-        let tip = |on: Rect, what: &str, words: &str| {
-            let on = on.intersect(p.clip_rect());
-            ui.interact(on, ui.scope_id().with((what, &s.id)), Sense::hover()).on_hover_text(words);
-        };
         let state = Rect::from_x_y_ranges(right..=end, header.top() + 2.0..=header.bottom() - 2.0);
-        tip(state, "status", &status.describe());
+        tip(ui, p, s, card.hovered, state, "status", || status.describe());
         for (shown, icon, color, words) in [
             (
                 conflict,
@@ -184,7 +182,7 @@ impl App {
             if shown {
                 right -= mark;
                 icons::draw(p, icon, sign(right), color);
-                tip(sign(right), words, words);
+                tip(ui, p, s, card.hovered, sign(right), words, || words.to_owned());
             }
         }
         right -= space::S;
@@ -213,8 +211,8 @@ impl App {
 
     /// Project, then branch. The branch is cut before the project.
     fn paint_place(&self, p: &Painter, s: &Session, at: Pos2, font: &FontId, room: f32) {
-        let project = s.project().filter(|p| *p != s.name);
-        let branch = s.cwd.as_ref().and_then(|d| self.git.get(d)).map(|g| {
+        let (project, repo) = self.place(s);
+        let branch = repo.map(|g| {
             let changed = if g.dirty == Some(true) { " *" } else { "" };
             format!("{}{changed}", g.branch)
         });
@@ -303,14 +301,4 @@ impl App {
         r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !covered, name));
         r
     }
-}
-
-/// The same text within `width`, or nothing when it would be cut to less than `least`. One that fits is not
-/// laid out again.
-fn fitted(p: &Painter, text: Arc<Galley>, width: f32, least: f32) -> Option<Arc<Galley>> {
-    if text.size().x <= width {
-        return Some(text);
-    }
-    let format = &text.job.sections[0].format;
-    (width >= least).then(|| elided(p, text.text(), format.font_id.clone(), format.color, width))
 }

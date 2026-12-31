@@ -2,24 +2,23 @@
 
 mod content;
 mod header;
+mod overview;
 mod rename;
 
 use std::collections::HashSet;
 
-use eframe::egui::{
-    self, Color32, CornerRadius, Painter, Pos2, Rect, Shape, StrokeKind, Ui, Vec2, pos2, vec2,
-};
+use eframe::egui::{CornerRadius, Painter, Pos2, Rect, Sense, Shape, StrokeKind, Ui, pos2, vec2};
 
 use super::input::{Gesture, Hit};
-use crate::app::status::{Status, elapsed};
-use crate::app::widgets::{line, state_label, text};
+use crate::app::status::Status;
+use crate::app::widgets::line;
 use crate::app::{App, HEADER, Live, PAD};
 use crate::geometry::{Card, Detail, detail};
+use crate::git::RepoInfo;
 use crate::git::conflicts::{self, Level};
-use crate::icons;
 use crate::model::Session;
 use crate::terminal::NEVER;
-use crate::theme::{self, border, motion, radius, size, space};
+use crate::theme::{self, border, motion, radius};
 pub(super) use rename::Rename;
 
 /// Corners around a selected card: length of a side, distance to the card, and to its inside when the next
@@ -100,6 +99,11 @@ impl App {
         self.canvas.conflicts.update(agents, &HashSet::new());
     }
 
+    /// Project, unless the card has its name, and repository.
+    fn place(&self, s: &Session) -> (Option<String>, Option<RepoInfo>) {
+        (s.project().filter(|p| *p != s.name), s.cwd.as_ref().and_then(|d| self.git.get(d)))
+    }
+
     /// Whether another agent works in the same tree. Separate trees of one repository need no warning.
     fn in_conflict(&self, id: &str) -> bool {
         self.canvas
@@ -143,11 +147,11 @@ impl App {
         let owner = active && self.keyboard_target(ui.ctx()).is_some();
         let radius = radius::zoomed(radius::PANEL, z);
         p.rect_filled(r, radius, theme::TERMINAL);
+        let card = header::Card { status, now, hovered, owner, conflict: self.in_conflict(&s.id) };
         match level {
-            Detail::Overview => self.paint_overview(p, s, r, status, now),
+            Detail::Overview => self.paint_overview(ui, p, s, r, &card),
             _ => {
                 let h = self.header_height(level).min(r.height());
-                let card = header::Card { status, now, hovered, owner, conflict: self.in_conflict(&s.id) };
                 self.paint_header(ui, p, s, r, h, &card);
                 self.paint_content(ui, p, area, s, r, h, level, status, active);
             }
@@ -157,7 +161,7 @@ impl App {
         {
             l.mesh.clear();
         }
-        self.paint_border(ui, p, s, r, radius, status, hovered);
+        self.paint_border(ui, p, s, r, radius, status, level, hovered);
         // A terminal that is selected only because the user types in it needs no other sign.
         if selected && (self.selection.len() > 1 || !owner) {
             paint_corners(p, if z < NEAR { r.shrink(WITHIN) } else { r.expand(OUTSIDE) });
@@ -176,10 +180,14 @@ impl App {
         r: Rect,
         radius: f32,
         status: &Status,
+        level: Detail,
         hovered: bool,
     ) {
-        let (width, color) = if status.alerting() || status.failed() {
+        let strong = status.strong() || (level != Detail::Overview && status.alerting());
+        let (width, color) = if strong {
             (border::STATE, status.color())
+        } else if status.alerting() {
+            (border::NORMAL, status.color())
         } else if status.needs_attention() {
             (border::NORMAL, theme::alpha(status.color(), 0.5))
         } else if hovered {
@@ -205,60 +213,21 @@ impl App {
             }
         }
     }
+}
 
-    fn paint_overview(&self, p: &Painter, s: &Session, r: Rect, status: &Status, now: u64) {
-        if status.needs_attention() {
-            p.rect_filled(
-                r.shrink(1.0),
-                radius::CONTROL,
-                theme::alpha(status.kind.color(), if status.alerting() { theme::TINT } else { 0.05 }),
-            );
-        }
-        let color = status.color();
-        let inner = r.shrink((r.width() * 0.06).clamp(3.0, 14.0));
-        if r.width() < 64.0 || r.height() < 34.0 {
-            let size = inner.width().min(inner.height()).clamp(6.0, 18.0);
-            icons::draw(p, status.kind.icon(), Rect::from_center_size(r.center(), Vec2::splat(size)), color);
-            return;
-        }
-        let p = p.with_clip_rect(r.intersect(p.clip_rect()));
-        let title = size::between(r.width() * 0.075, size::CAPTION, size::TITLE);
-        let small = size::between(title.points() * 0.82, size::CAPTION, size::BODY);
-        let (height, side) = (title.points() * 1.5, small.points());
-        let mut rows: Vec<(String, egui::FontId, Color32, bool)> =
-            vec![(s.name.clone(), theme::semibold(title), theme::TEXT, false)];
-        let time = status.age_ms(now).filter(|_| status.needs_attention()).map(elapsed);
-        let font = theme::ui_font(small);
-        let label = state_label(&p, status, time, &font, inner.width() - side - space::XS);
-        rows.push((label.unwrap_or_else(|| status.kind.label().to_owned()), font, color, true));
-        let project = match (s.project(), s.cwd.as_ref().and_then(|d| self.git.get(d))) {
-            (Some(p), Some(g)) => Some(format!("{p} · {}", g.branch)),
-            (p, _) => p,
-        };
-        if let Some(p) = project.filter(|p| *p != s.name) {
-            rows.insert(1, (p, theme::ui_font(small), theme::SECONDARY, false));
-        }
-        while rows.len() > 2 && rows.len() as f32 * height > inner.height() {
-            rows.remove(1);
-        }
-        if rows.len() as f32 * height > inner.height() + 6.0 {
-            rows.remove(0);
-        }
-        let mut y = r.center().y - (rows.len() as f32 - 1.0) * height / 2.0;
-        for (t, font, c, icon) in rows {
-            let mut x = inner.left();
-            if icon {
-                icons::draw(
-                    &p,
-                    status.kind.icon(),
-                    Rect::from_center_size(pos2(x + side / 2.0, y), Vec2::splat(side)),
-                    color,
-                );
-                x += side + space::XS;
-            }
-            text(&p, pos2(x, y), &t, font, c, inner.right() - x);
-            y += height;
-        }
+/// Explains a part of a card while the pointer is on this card and not on one above it.
+fn tip(
+    ui: &Ui,
+    p: &Painter,
+    s: &Session,
+    hovered: bool,
+    on: Rect,
+    what: &str,
+    words: impl FnOnce() -> String,
+) {
+    if hovered {
+        let on = on.intersect(p.clip_rect());
+        ui.interact(on, ui.scope_id().with((what, &s.id)), Sense::hover()).on_hover_text(words());
     }
 }
 

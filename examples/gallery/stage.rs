@@ -4,7 +4,6 @@ use std::path::{Path, PathBuf};
 
 use eframe::egui::{Key, Pos2, pos2};
 use orbit::app::App;
-use orbit::app::status::Kind as Status;
 use orbit::geometry::{Rect, point};
 use orbit::model::Session;
 
@@ -124,11 +123,6 @@ impl Stage {
     /// Waiting times on screen, in milliseconds.
     pub fn ages(&self) -> Vec<u64> {
         let now = self.app.hub().map_or(0, |h| h.now_ms());
-        let ages = self.app.doc.current().sessions.iter().filter_map(|s| {
-            let status = self.app.status(s);
-            let shown = status.needs_attention() || status.kind == Status::Working;
-            status.since_ms.filter(|_| shown).map(|since| now.saturating_sub(since))
-        });
-        ages.collect()
+        self.app.doc.current().sessions.iter().filter_map(|s| self.app.status(s).age_ms(now)).collect()
     }
 }

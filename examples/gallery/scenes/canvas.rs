@@ -11,7 +11,7 @@ const FIFTEEN: [Demo; 15] = [
     ("Search index", "storefront", "main", Does::Work),
     ("Dev server", "storefront", "main", Does::Shell),
     ("Cart totals", "storefront", "fix/rounding", Does::Finish),
-    ("Image loading", "storefront", "perf/images", Does::Work),
+    ("Image loading", "storefront", "perf/images", Does::Edit),
     ("Session expiry", "auth-service", "fix/expiry", Does::Finish),
     ("Token refresh", "auth-service", "fix/expiry", Does::Fail),
     ("Login limits", "auth-service", "feat/limits", Does::Question),
@@ -20,7 +20,7 @@ const FIFTEEN: [Demo; 15] = [
     ("Billing webhooks", "billing", "feat/webhooks", Does::Limit),
     ("Migration", "billing", "feat/invites", Does::Permission),
     ("Invoice layout", "billing", "main", Does::Wait),
-    ("Tax rules", "billing", "feat/tax", Does::Work),
+    ("Tax rules", "billing", "feat/tax", Does::Edit),
     ("Refunds", "billing", "fix/refunds", Does::Question),
 ];
 
@@ -49,6 +49,30 @@ const SIGNS: [Demo; 8] = [
     ("Dev server", "storefront", "main", Does::Ring),
     ("Test run", "storefront", "main", Does::Exit),
     ("Build", "storefront", "main", Does::End),
+];
+
+/// Three states on smaller and smaller cards, then states that ask for nothing.
+const CARDS: [Demo; 20] = [
+    ("Token refresh", "auth-service", "main", Does::Fail),
+    ("Token refresh", "auth-service", "main", Does::Fail),
+    (LONG[0].0, "auth-service", "main", Does::Fail),
+    ("Token refresh", "auth-service", "main", Does::Fail),
+    ("Token refresh", "auth-service", "main", Does::Fail),
+    ("Image loading", "storefront", "main", Does::Edit),
+    ("Image loading", "storefront", "main", Does::Edit),
+    ("Image loading", "storefront", "main", Does::Edit),
+    ("Image loading", "storefront", "main", Does::Edit),
+    ("Image loading", "storefront", "main", Does::Edit),
+    ("Checkout flow", "storefront", "main", Does::Permission),
+    ("Checkout flow", "storefront", "main", Does::Permission),
+    ("Checkout flow", "storefront", "main", Does::Permission),
+    ("Checkout flow", "storefront", "main", Does::Permission),
+    ("Checkout flow", "storefront", "main", Does::Permission),
+    ("Release notes", "docs", "main", Does::Finish),
+    ("Test run", "storefront", "main", Does::Exit),
+    ("Build", "storefront", "main", Does::End),
+    ("Old review", "billing", "main", Does::Nothing),
+    ("Formatter", "billing", "main", Does::Missing),
 ];
 
 /// The same header with less and less room, from top to bottom and then in the second column.
@@ -194,6 +218,7 @@ pub const SCENES: &[Scene] = &[
         show: |_| vec![Step::run(|s| camera(s, -2600.0, -1500.0, 0.17))],
         ..SCENE
     },
+    Scene { name: "cards", build: cards, show: |_| seen(15), focused: true, ..SCENE },
 ];
 
 fn smallest(zoom: f64) -> Vec<Step> {
@@ -207,6 +232,32 @@ fn place(s: &mut Stage, at: impl Fn(usize) -> Rect) {
     for (i, id) in s.ids.clone().iter().enumerate() {
         s.app.doc.current_mut().session_mut(id).unwrap().rect = at(i);
     }
+}
+
+const CARDS_ZOOM: f64 = 0.25;
+
+fn cards(s: &mut Stage) {
+    grid(s, &CARDS, 5);
+    place(s, |i| {
+        let sizes = [(220.0, 150.0), (180.0, 118.0), (139.0, 95.0), (139.0, 60.0), (100.0, 36.0)];
+        let (row, col) = (i / 5, i % 5);
+        let (x, (w, h)) = match row {
+            3 => (col as f64 * 232.0, sizes[0]),
+            _ => (sizes[..col].iter().map(|s| s.0 + 12.0).sum(), sizes[col]),
+        };
+        let at = |v: f64| v / CARDS_ZOOM;
+        Rect::new(at(x), at(row as f64 * 162.0), at(w), at(h))
+    });
+}
+
+/// Looks at a response, which leaves its session idle, then at everything from afar.
+fn seen(one: usize) -> Vec<Step> {
+    let back = move |s: &mut Stage| {
+        s.does[one] = Does::Seen;
+        s.app.activate(None);
+        camera(s, -100.0, -260.0, CARDS_ZOOM);
+    };
+    vec![Step::run(move |s| s.focus(one)), Step::Still, Step::Rest(500), Step::run(back)]
 }
 
 fn signs(s: &mut Stage) {

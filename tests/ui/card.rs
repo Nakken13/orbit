@@ -1,5 +1,7 @@
 //! Terminal cards: what they show at each size.
 
+use std::path::PathBuf;
+
 use eframe::egui::epaint::Shape;
 use eframe::egui::{self, Rect, pos2, vec2};
 use orbit::geometry::{Camera, Detail, point};
@@ -7,10 +9,32 @@ use orbit::theme;
 
 use super::Ui;
 
+const LONG: &str = "Replace the checkout address validation with a shared service";
+
 /// The card on screen, in points.
 fn frame(ui: &Ui, id: &str) -> Rect {
     let r = ui.app.doc.current().camera.rect_to_screen(ui.rect(id));
     Rect::from_min_size(pos2(r.x as f32, r.y as f32), vec2(r.w as f32, r.h as f32))
+}
+
+/// A folder that looks like a repository.
+fn repo(ui: &Ui, name: &str, branch: &str) -> PathBuf {
+    let dir = ui.dir.join(name);
+    for part in ["objects", "refs"] {
+        std::fs::create_dir_all(dir.join(".git").join(part)).unwrap();
+    }
+    std::fs::write(dir.join(".git/HEAD"), format!("ref: refs/heads/{branch}\n")).unwrap();
+    dir
+}
+
+fn is_time(text: &str) -> bool {
+    text.starts_with(|c: char| c.is_ascii_digit()) && text.ends_with(['s', 'm'])
+}
+
+/// A text with what its letters cover and its size.
+fn word(s: &Shape) -> Option<(String, Rect, f32)> {
+    let Shape::Text(t) = s else { return None };
+    Some((t.galley.text().to_owned(), s.visual_bounding_rect(), t.galley.job.sections[0].format.font_id.size))
 }
 
 /// The header of a card, if it has one.
@@ -431,3 +455,4 @@ mod detail {
 }
 
 mod header;
+mod overview;

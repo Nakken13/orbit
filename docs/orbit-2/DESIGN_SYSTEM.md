@@ -137,11 +137,14 @@ Sizes do not shrink with zoom. Headers use Regular. An overview card uses the la
 
 | Overview card | Compact | Regular | Roomy |
 |---|---|---|---|
-| Used when the card is at least | - | 115 high | 136 high |
+| Used when the card is at least | - | 113 high | 134 high |
 | Inner space, line gap | 8, 2 | 10, 4 | 12, 6 |
 | Name, state, other text | 12, 11, 11 | 13, 12, 11 | 16, 13, 12 |
 | Line heights | 16, 14, 14 | 18, 16, 15 | 22, 18, 16 |
 
+- Overview card, from top to bottom: name, state with duration, project, description, branch. A lower card loses its last line first. Under 46 high one line is left, the sign of the state and the name; under 64 by 24 only the sign.
+- The description is what an event told: the running call of a working session (Reading, Editing, Running a command, Searching, Using subagents, Using a tool), the request, or the cause of an error that does not fit beside its state. A working session that only waits for background agents says so. Without an event there is none, with two exceptions where Orbit gives its own reason: an Unknown state, and a program that could not start. A working session keeps the place of this line between two calls, so that the branch does not jump.
+- Duration: also for Ready and Idle, to find a forgotten session. When width is short, the cause goes first, then the duration. All durations on screen change in the same frame, at most once per second.
 - Header at rest: kind, name, Typing tag, project and branch; at the right, the marks, state sign, state word, duration. Hover replaces the duration with Inspector, More and Close; Inspector goes when the name would be left with less than 120 px, and all three when the kind and the state sign need their place: the menu of the card has them too. The owner chose this over hiding project, branch and duration at rest.
 - Marks, only when there is a reason: a bell in Text when the program rang while something else had the keyboard, until the terminal gets it; layers in Waiting when another running agent has the same working tree. Neither is a state.
 - When width is short, fields go in this order: branch, project, cause of an error or exit code, duration, Typing tag, state word, marks. A field without room also removes those before it in this list. A project or branch is cut down to 56 px, and only beside a whole name. The state sign and up to 120 px of the name always stay, as far as the card has them.
@@ -174,7 +177,9 @@ Sizes do not shrink with zoom. Headers use Regular. An overview card uses the la
 | Stopped, Exited | Not running / Exited, code | square, in Error when the code is not zero | faint, strong if the code is not zero |
 | Unknown | Unknown, reason | dashed circle | quiet |
 
-Inferred states add the word inferred on hover and in lists.
+Strong is a tint of 14% and a border of 2 in the color of the state; medium only a border of 1 in that color; quiet the normal border; faint also has its name in Secondary and its other text in Muted. A strong or medium state that was acknowledged or snoozed has a border of 1 at half strength. In larger cards every alert has the border of 2.
+
+Inferred states add the word inferred on hover, in lists and in overview cards. A card too narrow for the word has a question mark after the state.
 
 Minimap blocks from 8x6: Error has a dark diagonal, Permission a dark 4x4 center, Limited is an outline. Smaller blocks have color only. Working is filled at 45%, Ready and Running with `#414147`.
 

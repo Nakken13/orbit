@@ -225,6 +225,7 @@ fn show_scene(session: &Session) {
     match name.as_str() {
         "permission" => fire("PermissionRequest", json!({ "tool_name": "Bash" })),
         "question" => fire("PreToolUse", json!({ "tool_name": "AskUserQuestion", "tool_use_id": "q1" })),
+        "editing" => fire("PreToolUse", json!({ "tool_name": "Edit", "tool_use_id": "e1" })),
         "done" => fire("Stop", json!({})),
         "limit" => fire("StopFailure", json!({ "error": "rate_limit" })),
         "error" => fire("StopFailure", json!({ "error": "authentication_failed" })),

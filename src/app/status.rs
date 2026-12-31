@@ -1,7 +1,10 @@
 //! Presentation of session state: label, color, icon and attention priority.
 
+use std::time::Duration;
+
 use eframe::egui::Color32;
 
+use crate::claude::activity::ActivityKind;
 use crate::claude::server::AgentView;
 use crate::claude::state::{AgentState, Confidence};
 use crate::icons::Icon;
@@ -114,6 +117,8 @@ pub struct Status {
     pub epoch: u64,
     /// Exit code of a program that ended.
     pub code: Option<i32>,
+    /// The call that is running.
+    pub activity: Option<ActivityKind>,
 }
 
 impl Status {
@@ -127,6 +132,7 @@ impl Status {
             inferred: false,
             epoch: 0,
             code: None,
+            activity: None,
         }
     }
 
@@ -155,10 +161,11 @@ impl Status {
             reason: wording(&s.reason).to_owned(),
             since_ms: Some(s.since_ms),
             acknowledged: v.acknowledged,
-            snoozed: v.snoozed,
+            snoozed: v.snoozed.is_some(),
             inferred: s.confidence == Confidence::Inferred,
             epoch: s.epoch,
             code: None,
+            activity: s.detail.activity.as_ref().map(|a| a.kind),
         }
     }
 
@@ -166,9 +173,31 @@ impl Status {
         self.kind.priority().is_some()
     }
 
-    /// Time since a state that stands out began.
+    /// Time since the state began, for one that stands out or waits for a prompt.
     pub fn age_ms(&self, now_ms: u64) -> Option<u64> {
-        self.since_ms.filter(|_| self.kind.stands_out()).map(|since| now_ms.saturating_sub(since))
+        let shown = self.kind.stands_out() || matches!(self.kind, Kind::Ready | Kind::Idle);
+        self.since_ms.filter(|_| shown).map(|since| age_ms(since, now_ms))
+    }
+
+    /// The user must act: the strongest look of a card too small to be read as a terminal.
+    pub fn strong(&self) -> bool {
+        let request = matches!(self.kind, Kind::Error | Kind::Permission | Kind::Question);
+        self.failed() || request && self.alerting()
+    }
+
+    /// Nothing runs, and nothing went wrong.
+    pub fn faint(&self) -> bool {
+        !self.failed() && matches!(self.kind, Kind::Stopped | Kind::Exited)
+    }
+
+    /// What an event told beyond the state: the running call, what is asked, or a cause.
+    pub fn description(&self) -> Option<&str> {
+        let reason = Some(self.reason.as_str()).filter(|r| !r.is_empty() && *r != self.kind.label());
+        match self.kind {
+            Kind::Working => self.activity.map(doing).or(reason.filter(|_| !self.inferred)),
+            _ if self.needs_attention() || matches!(self.kind, Kind::Failed | Kind::Unknown) => reason,
+            _ => None,
+        }
     }
 
     /// Still asking loudly: neither acknowledged nor snoozed.
@@ -221,6 +250,17 @@ impl Status {
     }
 }
 
+fn doing(call: ActivityKind) -> &'static str {
+    match call {
+        ActivityKind::Reading => "Reading",
+        ActivityKind::Editing => "Editing",
+        ActivityKind::Running => "Running a command",
+        ActivityKind::Searching => "Searching",
+        ActivityKind::Delegating => "Using subagents",
+        ActivityKind::Other => "Using a tool",
+    }
+}
+
 /// A reason of the state tracker in the words of the interface, also for notifications.
 pub fn wording(reason: &str) -> &str {
     match reason {
@@ -233,6 +273,11 @@ pub fn count(n: usize, what: &str) -> String {
     format!("{n} {what}{}", if n == 1 { "" } else { "s" })
 }
 
+/// In whole seconds of one clock, so that all ages on screen change in the same frame.
+pub fn age_ms(since_ms: u64, now_ms: u64) -> u64 {
+    (now_ms / 1000).saturating_sub(since_ms / 1000) * 1000
+}
+
 pub fn elapsed(ms: u64) -> String {
     let s = ms / 1000;
     match s {
@@ -241,6 +286,18 @@ pub fn elapsed(ms: u64) -> String {
         3600..=86_399 => format!("{}h {:02}m", s / 3600, s / 60 % 60),
         _ => format!("{}d", s / 86_400),
     }
+}
+
+/// Time until `elapsed` writes this age of `age_ms` in another way.
+pub fn next_age(age_ms: u64, now_ms: u64) -> Duration {
+    const MINUTE: u64 = 60_000;
+    const DAY: u64 = 1440 * MINUTE;
+    let step = match age_ms {
+        0..MINUTE => 1000,
+        MINUTE..DAY => MINUTE,
+        _ => DAY,
+    };
+    Duration::from_millis(step - age_ms % step - now_ms % 1000)
 }
 
 #[derive(Clone, Debug)]
@@ -321,6 +378,73 @@ mod tests {
         assert_eq!(bad.describe(), "Exited: code -1");
     }
 
+    fn since(kind: Kind, since: u64) -> Status {
+        Status { since_ms: Some(since), ..Status::plain(kind, "") }
+    }
+
+    #[test]
+    fn a_session_that_waits_for_a_prompt_has_an_age() {
+        for kind in [Kind::Ready, Kind::Idle, Kind::Working, Kind::Permission, Kind::Finished] {
+            assert_eq!(since(kind, 1_000).age_ms(61_000), Some(60_000), "{kind:?}");
+        }
+        for kind in [Kind::Starting, Kind::Exited, Kind::Unknown] {
+            assert_eq!(since(kind, 1_000).age_ms(61_000), None, "{kind:?}");
+        }
+    }
+
+    /// Otherwise 20 sessions that began at different moments need 20 frames in each second.
+    #[test]
+    fn ages_change_together() {
+        let ages = |now| [100, 450, 999].map(|at| since(Kind::Working, at).age_ms(now).unwrap());
+        assert_eq!(ages(5_000), [5_000; 3]);
+        assert_eq!(ages(5_999), [5_000; 3]);
+        assert_eq!(ages(6_000), [6_000; 3]);
+    }
+
+    #[test]
+    fn a_card_is_strong_when_the_user_must_act_and_faint_when_nothing_runs() {
+        let fresh = |kind| Status { acknowledged: false, ..since(kind, 1) };
+        for kind in [Kind::Error, Kind::Permission, Kind::Question] {
+            assert!(fresh(kind).strong(), "{kind:?}");
+            assert!(!since(kind, 1).strong(), "{kind:?} was acknowledged");
+            assert!(!Status { snoozed: true, ..fresh(kind) }.strong(), "{kind:?} is snoozed");
+        }
+        for kind in [Kind::Limited, Kind::Finished, Kind::Working, Kind::Ready, Kind::Idle, Kind::Unknown] {
+            assert!(!fresh(kind).strong() && !fresh(kind).faint(), "{kind:?}");
+        }
+        for (status, strong) in [
+            (Status::plain(Kind::Stopped, ""), false),
+            (Status::exited(0), false),
+            (Status::exited(3), true),
+            (Status::plain(Kind::Failed, ""), true),
+        ] {
+            assert_eq!((status.strong(), status.faint()), (strong, !strong), "{status:?}");
+        }
+    }
+
+    #[test]
+    fn a_description_needs_an_event() {
+        let says = |kind, reason: &str| Status::plain(kind, reason).description().map(str::to_owned);
+        assert_eq!(says(Kind::Permission, "Permission for Bash").as_deref(), Some("Permission for Bash"));
+        assert_eq!(
+            says(Kind::Question, "Claude asked a question").as_deref(),
+            Some("Claude asked a question")
+        );
+        assert_eq!(says(Kind::Limited, "Rate limited"), None, "it only repeats the state");
+        assert_eq!(says(Kind::Permission, ""), None);
+        assert_eq!(says(Kind::Working, ""), None, "no call is running");
+        let agents = "Background agents are still running";
+        assert_eq!(says(Kind::Working, agents).as_deref(), Some(agents));
+        let answered = Status { inferred: true, ..Status::plain(Kind::Working, "Permission answered") };
+        assert_eq!(answered.description(), None);
+        assert_eq!(says(Kind::Idle, "Response seen"), None);
+        let working = Status::plain(Kind::Working, "");
+        let doing = |a| Status { activity: Some(a), ..working.clone() }.description().map(str::to_owned);
+        assert_eq!(doing(ActivityKind::Editing).as_deref(), Some("Editing"));
+        assert_eq!(doing(ActivityKind::Running).as_deref(), Some("Running a command"));
+        assert_eq!(doing(ActivityKind::Other).as_deref(), Some("Using a tool"));
+    }
+
     #[test]
     fn a_response_is_ready_not_finished() {
         assert_eq!(Kind::Finished.label(), "Response ready");
@@ -344,5 +468,18 @@ mod tests {
         assert_eq!(elapsed(59_999), "59s");
         assert_eq!(elapsed(61_000), "1m");
         assert_eq!(elapsed(3_600_000 + 5 * 60_000), "1h 05m");
+    }
+
+    #[test]
+    fn the_next_frame_for_an_age_is_when_its_text_changes() {
+        for s in [0, 1, 58, 59, 60, 61, 3_599, 3_600, 3_661, 86_399, 86_400, 100_000] {
+            for (since, part) in [(0, 0), (300, 0), (300, 299), (300, 999), (999, 1)] {
+                let now = s * 1000 + part;
+                let text = |now| elapsed(age_ms(since, now));
+                let next = next_age(age_ms(since, now), now).as_millis() as u64;
+                assert_ne!(text(now + next), text(now), "{now} since {since}");
+                assert_eq!(text(now + next - 1), text(now), "{now} since {since}");
+            }
+        }
     }
 }

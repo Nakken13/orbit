@@ -79,7 +79,11 @@ pub enum Does {
     Permission,
     Question,
     Work,
+    /// Works, with a call that never ends.
+    Edit,
     Finish,
+    /// Finished, and the user has looked at it.
+    Seen,
     Wait,
     Limit,
     Fail,
@@ -106,7 +110,8 @@ impl Does {
         match self {
             Self::Permission => "permission",
             Self::Question => "question",
-            Self::Finish => "done",
+            Self::Finish | Self::Seen => "done",
+            Self::Edit => "editing",
             Self::Wait => "ready",
             Self::Limit => "limit",
             Self::Fail => "error",
@@ -119,8 +124,9 @@ impl Does {
         match self {
             Self::Permission => Status::Permission,
             Self::Question => Status::Question,
-            Self::Work => Status::Working,
+            Self::Work | Self::Edit => Status::Working,
             Self::Finish => Status::Finished,
+            Self::Seen => Status::Idle,
             Self::Wait => Status::Ready,
             Self::Limit => Status::Limited,
             Self::Fail => Status::Error,

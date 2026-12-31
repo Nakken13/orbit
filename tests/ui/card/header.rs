@@ -1,7 +1,5 @@
 //! Header of a terminal: its fields, its signs, its buttons.
 
-use std::path::PathBuf;
-
 use eframe::egui::{Color32, Event, Key, Modifiers, PointerButton};
 use orbit::app::status::Kind as Status;
 use orbit::app::{HEADER, PAD, Start};
@@ -11,18 +9,6 @@ use orbit::settings::Action;
 
 use super::super::{CTRL, CTRL_SHIFT, tool};
 use super::*;
-
-const LONG: &str = "Replace the checkout address validation with a shared service";
-
-/// A folder that looks like a repository.
-fn repo(ui: &Ui, name: &str, branch: &str) -> PathBuf {
-    let dir = ui.dir.join(name);
-    for part in ["objects", "refs"] {
-        std::fs::create_dir_all(dir.join(".git").join(part)).unwrap();
-    }
-    std::fs::write(dir.join(".git/HEAD"), format!("ref: refs/heads/{branch}\n")).unwrap();
-    dir
-}
 
 /// A session of the fixture in the state of this scene, 640 points wide.
 fn agent(ui: &mut Ui, name: &str, scene: &str, state: Status, x: f64) -> String {
@@ -51,14 +37,7 @@ fn inside(ui: &Ui, id: &str) -> Vec<Shape> {
 
 /// Texts from left to right, with what their letters cover.
 fn words(ui: &Ui, id: &str) -> Vec<(String, Rect, f32)> {
-    let word = |s: Shape| match &s {
-        Shape::Text(t) => {
-            let size = t.galley.job.sections[0].format.font_id.size;
-            Some((t.galley.text().to_owned(), s.visual_bounding_rect(), size))
-        }
-        _ => None,
-    };
-    let mut all: Vec<_> = inside(ui, id).into_iter().filter_map(word).collect();
+    let mut all: Vec<_> = inside(ui, id).iter().filter_map(word).collect();
     all.sort_by(|a, b| a.1.left().total_cmp(&b.1.left()));
     all
 }
@@ -81,10 +60,6 @@ fn color(s: &Shape) -> Option<Color32> {
 fn sign(ui: &Ui, id: &str, of: Color32) -> Option<Rect> {
     let own = inside(ui, id).into_iter().filter(|s| !matches!(s, Shape::Text(_)) && color(s) == Some(of));
     own.map(|s| s.visual_bounding_rect()).reduce(Rect::union)
-}
-
-fn is_time(text: &str) -> bool {
-    text.starts_with(|c: char| c.is_ascii_digit()) && text.ends_with(['s', 'm'])
 }
 
 fn width(ui: &mut Ui, id: &str, points: f64) {

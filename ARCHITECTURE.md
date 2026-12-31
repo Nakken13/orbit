@@ -31,7 +31,9 @@
 
 Output: reader thread, emulator, `Waker`. The wake delay depends on visibility: 4 ms active, 33 ms
 interactive, 250 ms preview, none in overview, off-screen or minimized. An idle window draws
-only the load bar and the open inspector, every 2 s; without them it draws nothing.
+only the load bar and the open inspector, every 2 s, and the durations in view when their text changes:
+every second for a minute, then every minute. It also draws the end of a snooze. Without them it draws
+nothing.
 
 The level of a card (interactive, preview, overview) comes from the height of its text cells in physical
 pixels and from its size on screen (`src/geometry/detail.rs`), with a margin to leave a level. It is held

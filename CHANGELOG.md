@@ -21,6 +21,8 @@ What changes for the user, newest first. Nothing has been released yet: Orbit is
 ### Changed
 
 - The terminal that takes your typing has a white band on its left and a Typing tag. Selected terminals have grey corners, and both stay visible beside an alert.
+- Zoomed-out cards show name, state, how long it has lasted, project, what the session is doing and branch. What needs you is tinted, working sessions stay quiet, and a state that Orbit concluded by itself is marked.
+- Ready and idle sessions show for how long, so that a forgotten one is found.
 - Headers keep a readable size at every zoom, and give up the branch, the project and the duration before the name.
 - An ended program shows its exit code, in red when it is not zero.
 - Questions before closing, ending or deleting name the terminal, workspace or template.
