@@ -20,8 +20,10 @@ pub enum Context {
 /// What has the keyboard when a key is pressed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Owner {
-    /// A terminal or a text field.
+    /// A terminal.
     Typing,
+    /// A text field, or an object whose text is edited.
+    Field,
     /// The window, with something other than the canvas in use: an open menu, a control that Tab
     /// reached, or an active terminal that does not accept input.
     Window,
@@ -69,6 +71,21 @@ actions! {
     Settings Everywhere "Settings" "Ctrl+Shift+Comma",
     Undo Everywhere "Undo layout change" "Ctrl+Z",
     Redo Everywhere "Redo layout change" "Ctrl+Y",
+    GoLeft Everywhere "Go to left neighbour" "Ctrl+Shift+Home",
+    GoRight Everywhere "Go to right neighbour" "Ctrl+Shift+End",
+    GoUp Everywhere "Go to neighbour above" "Ctrl+Shift+PageUp",
+    GoDown Everywhere "Go to neighbour below" "Ctrl+Shift+PageDown",
+    GoNext Everywhere "Go to next in reading order" "Ctrl+Shift+Space",
+    GoPrevious Everywhere "Go to previous in reading order" "Ctrl+Shift+Backspace",
+    SelectLeft Canvas "Select to the left" "ArrowLeft",
+    SelectRight Canvas "Select to the right" "ArrowRight",
+    SelectUp Canvas "Select above" "ArrowUp",
+    SelectDown Canvas "Select below" "ArrowDown",
+    AddLeft Canvas "Add left to selection" "Shift+ArrowLeft",
+    AddRight Canvas "Add right to selection" "Shift+ArrowRight",
+    AddUp Canvas "Add above to selection" "Shift+ArrowUp",
+    AddDown Canvas "Add below to selection" "Shift+ArrowDown",
+    OpenSelected Canvas "Type in or edit selection" "Enter",
 }
 
 /// Defaults kept free for features that do not exist yet. A feature moves its line to the list above.
@@ -78,19 +95,11 @@ const RESERVED: &[(&str, Context, &str)] = &[
     ("Prompt library", Context::Everywhere, "Ctrl+Shift+P"),
     ("Timeline", Context::Everywhere, "Ctrl+Shift+T"),
     ("Distraction-free", Context::Everywhere, "Ctrl+Shift+X"),
-    ("Neighbour left", Context::Everywhere, "Ctrl+Shift+Home"),
-    ("Neighbour right", Context::Everywhere, "Ctrl+Shift+End"),
-    ("Neighbour above", Context::Everywhere, "Ctrl+Shift+PageUp"),
-    ("Neighbour below", Context::Everywhere, "Ctrl+Shift+PageDown"),
     ("Select", Context::Canvas, "V"),
     ("Pan", Context::Canvas, "H"),
     ("New shell", Context::Canvas, "T"),
     ("New Claude session", Context::Canvas, "C"),
     ("New note", Context::Canvas, "N"),
-    ("Selection left", Context::Canvas, "ArrowLeft"),
-    ("Selection right", Context::Canvas, "ArrowRight"),
-    ("Selection up", Context::Canvas, "ArrowUp"),
-    ("Selection down", Context::Canvas, "ArrowDown"),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -149,6 +158,15 @@ impl Shortcut {
     pub fn works_in_terminal(&self) -> bool {
         let m = self.modifiers;
         (m.ctrl && m.shift) || (m.ctrl && m.alt) || (m.ctrl && self.key == Key::Num0)
+    }
+
+    /// Whether a text field selects or deletes with it. What is typed next would replace that text, and
+    /// must not go to a terminal instead.
+    fn edits_text(&self) -> bool {
+        use Key::*;
+        let arrow = matches!(self.key, ArrowLeft | ArrowRight | ArrowUp | ArrowDown);
+        let key = arrow || matches!(self.key, Home | End | Backspace | Delete);
+        key && self.modifiers == Modifiers::CTRL | Modifiers::SHIFT
     }
 }
 
@@ -217,6 +235,10 @@ impl Settings {
         let acts = |a: Action, s: Shortcut| match (a.context(), owner) {
             (_, Owner::Canvas) | (Context::Everywhere, Owner::Window) => true,
             (Context::Everywhere, Owner::Typing) => s.works_in_terminal(),
+            // Zooming leaves the keyboard where it is.
+            (Context::Everywhere, Owner::Field) => {
+                s.works_in_terminal() && (!s.edits_text() || matches!(a, Action::ZoomIn | Action::ZoomOut))
+            }
             (Context::Canvas, _) => false,
         };
         let pressed = |a: &Action| self.shortcut(*a).is_some_and(|s| s.matches(key, m) && acts(*a, s));
@@ -229,7 +251,7 @@ mod tests {
     use super::*;
     use crate::persist::Saved;
 
-    const OWNERS: [Owner; 3] = [Owner::Typing, Owner::Window, Owner::Canvas];
+    const OWNERS: [Owner; 4] = [Owner::Typing, Owner::Field, Owner::Window, Owner::Canvas];
 
     /// Keys that programs use by default. Sources: `Get-PSReadLineKeyHandler` and `KeyBindings.cs` of
     /// PSReadLine in Windows mode, the doskey page, the key binding pages of Claude Code.
@@ -317,16 +339,35 @@ mod tests {
     fn canvas_actions_act_only_on_the_canvas() {
         let mut s = Settings::default();
         let acts = |s: &Settings, key, m| OWNERS.map(|o| s.action_for(key, m, o) == Some(Action::Rename));
-        assert_eq!(acts(&s, Key::F2, Modifiers::NONE), [false, false, true]);
+        assert_eq!(acts(&s, Key::F2, Modifiers::NONE), [false, false, false, true]);
         s.shortcuts.insert(Action::Rename, "R".into());
-        assert_eq!(acts(&s, Key::R, Modifiers::NONE), [false, false, true]);
+        assert_eq!(acts(&s, Key::R, Modifiers::NONE), [false, false, false, true]);
         // Not even with a combination that terminals leave to Orbit.
         s.shortcuts.insert(Action::Rename, "Ctrl+Shift+R".into());
-        assert_eq!(acts(&s, Key::R, Modifiers::CTRL | Modifiers::SHIFT), [false, false, true]);
+        assert_eq!(acts(&s, Key::R, Modifiers::CTRL | Modifiers::SHIFT), [false, false, false, true]);
         for o in OWNERS {
             let undo = s.action_for(Key::Z, Modifiers::CTRL, o);
-            assert_eq!(undo, (o != Owner::Typing).then_some(Action::Undo), "{o:?}");
+            let typing = matches!(o, Owner::Typing | Owner::Field);
+            assert_eq!(undo, (!typing).then_some(Action::Undo), "{o:?}");
         }
+    }
+
+    #[test]
+    fn a_text_field_keeps_the_keys_that_select_and_delete_in_it() {
+        let s = Settings::default();
+        let m = Modifiers::CTRL | Modifiers::SHIFT;
+        for (key, action) in
+            [(Key::Home, Action::GoLeft), (Key::End, Action::GoRight), (Key::Backspace, Action::GoPrevious)]
+        {
+            let acts = OWNERS.map(|o| s.action_for(key, m, o) == Some(action));
+            assert_eq!(acts, [true, false, true, true], "{key:?}");
+        }
+        assert_eq!(s.action_for(Key::PageDown, m, Owner::Field), Some(Action::GoDown));
+        // Up and Down select too, but zooming takes nothing away from the text.
+        assert_eq!(s.action_for(Key::ArrowUp, m, Owner::Field), Some(Action::ZoomIn));
+        let s = Settings { shortcuts: [(Action::GoUp, "Ctrl+Shift+ArrowUp".into())].into(), ..s };
+        let acts = [Owner::Typing, Owner::Field].map(|o| s.action_for(Key::ArrowUp, m, o));
+        assert_eq!(acts, [Some(Action::GoUp), None]);
     }
 
     #[test]

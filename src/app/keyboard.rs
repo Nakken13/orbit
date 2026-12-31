@@ -6,7 +6,7 @@ use eframe::egui::{self, Event, ImeEvent, Key, Modifiers};
 
 use super::App;
 use super::status::Kind;
-use crate::geometry::{Detail, detail};
+use crate::geometry::{Camera, Detail, detail};
 use crate::settings::{Action, Owner};
 use crate::terminal::input::{Peer, encode_key};
 
@@ -80,13 +80,28 @@ impl App {
         object
     }
 
-    /// Takes the keyboard from any control or object and gives it to this terminal, once it can be read.
+    /// Takes the keyboard from any control, menu or object and gives it to this terminal, once it can be
+    /// read.
     pub(super) fn give_keyboard(&mut self, id: &str) {
         self.end_edit();
         self.active = Some(id.to_owned());
+        self.leave_controls();
+    }
+
+    /// An open menu would give the keyboard back to the terminal that it belongs to.
+    fn leave_controls(&self) {
         if self.dialog.is_none() {
+            egui::Popup::close_all(&self.ctx);
             self.ctx.memory_mut(|m| m.stop_text_input());
         }
+    }
+
+    /// Takes the keyboard from any terminal, object, control, menu or panel and leaves it to the canvas.
+    pub(super) fn free_keyboard(&mut self) {
+        self.end_edit();
+        self.active = None;
+        self.inspector.keys = PanelKeys::default();
+        self.leave_controls();
     }
 
     /// A press in the panel takes the keyboard from the terminal, one elsewhere takes it from the panel.
@@ -127,8 +142,12 @@ impl App {
 
     /// Whether this terminal can be typed in where the camera is, or where it is going.
     pub(super) fn readable_ahead(&self, id: &str) -> bool {
-        let camera = self.heading();
-        self.doc.current().session(id).is_some_and(|s| {
+        self.readable_from(id, self.heading())
+    }
+
+    pub(super) fn readable_from(&self, id: &str, camera: Camera) -> bool {
+        let w = self.doc.current();
+        w.session(id).filter(|s| !w.is_hidden(s)).is_some_and(|s| {
             let readable = self.settings.blocks.readable.pixels();
             camera.visible(self.view.w, self.view.h).intersects(&s.rect)
                 && detail(self.card_at(s, camera.zoom), readable, None) == Detail::Interactive
@@ -200,13 +219,17 @@ impl App {
         let control = ctx.memory(|m| m.focused()).is_some()
             || egui::Popup::is_any_open(ctx)
             || self.inspector.keys.holds;
-        let typing = target.is_some() || edited || self.dialog.is_some() || ctx.text_edit_focused();
+        let field = edited || self.dialog.is_some() || ctx.text_edit_focused();
         // Meant for the active terminal, which cannot take it now.
-        let lost = !typing && !control && self.expects_text();
-        let owner = match (typing, control || lost) {
-            (true, _) => Owner::Typing,
-            (_, true) => Owner::Window,
-            _ => Owner::Canvas,
+        let lost = target.is_none() && !field && !control && self.expects_text();
+        let owner = if target.is_some() {
+            Owner::Typing
+        } else if field {
+            Owner::Field
+        } else if control || lost {
+            Owner::Window
+        } else {
+            Owner::Canvas
         };
         let mut swallow_text = false;
         let mut kept = Vec::with_capacity(input.events.len());

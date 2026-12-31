@@ -18,6 +18,7 @@ use crate::objects::Object;
 use crate::terminal::NEVER;
 use crate::theme;
 use input::Gesture;
+pub(super) use input::Step;
 
 #[derive(Default)]
 pub struct State {

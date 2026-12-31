@@ -219,8 +219,12 @@ fn settings_name_the_action_that_has_a_key_and_restore_one_default() {
     ui.click_text("Shortcuts");
     assert_eq!(ui.texts("Restore").len(), 2, "one for each changed action");
     let list = ui.texts("Command palette")[0];
-    ui.wheel(list, -30.0, Modifiers::NONE);
-    ui.settle();
+    for _ in 0..20 {
+        if ui.texts("F2 belongs to Command palette").is_empty() {
+            ui.wheel(list, -2.0, Modifiers::NONE);
+            ui.settle();
+        }
+    }
     assert_eq!(ui.texts("F2 belongs to Command palette").len(), 1);
 
     ui.wheel(list, 60.0, Modifiers::NONE);

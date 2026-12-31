@@ -14,7 +14,7 @@
 | `src/usage/` | Token counts from Claude Code transcripts: one line (`transcript`), all files (`index`), thread (`mod`) |
 | `src/git.rs`, `src/git/` | Repository metadata and worktrees. `trust`: rules judged from files. `checked`: the check before every question to Git. `run`: Git with a limit on time and output. `untracked`: files Git does not know. `query`: changes, diff, log, branches. `watch`: one thread that keeps the answers on screen up to date. `conflicts`: which sessions share a tree, and whether both edit. The same file is never claimed: file names do not cross the hook pipe |
 | `src/launch.rs` | Launch queue: whose turn it is, limits, checks before a start. Knows neither window nor processes |
-| `src/geometry/` | World rectangles and camera (`mod`), level of `detail`, `arrange`, `snap` |
+| `src/geometry/` | World rectangles and camera (`mod`), level of `detail`, `arrange`, `snap`, the next frame in a direction or in reading order (`neighbour`) |
 | `src/settings.rs` | Preferences |
 | `src/settings/shortcuts.rs` | Actions with their context and default shortcut, reserved defaults, conflicts |
 | `src/app/mod.rs` | Window state, lifecycle and the frame loop |
@@ -25,7 +25,7 @@
 | `src/app/mission/` | Mission Control: keys and actions (`mod`), filters and a stable order (`list`), drawing (`panel`) |
 | `src/app/controls/` | Buttons, fields, choices, menus, lists and parts of forms with all their states, and the ring of the keyboard |
 | `src/app/objects/` | What a kind of object draws and edits (`Face`, `Editor`), one file per kind; the edited object (`editing`) |
-| `src/app/canvas/` | Order of drawing (`mod`), terminal frames (`card/`), pointer input (`input/`), frames of groups and objects (`frames`) |
+| `src/app/canvas/` | Order of drawing (`mod`), terminal frames (`card/`), pointer input and steps by keyboard (`input/`), frames of groups and objects (`frames`) |
 | `src/app/chrome/` | Floating bars, one file each: `identity`, `attention`, `toolbar`, `minimap`, `monitor`, `marks`, `menus`, `notices`, `empty` |
 | `src/app/dialogs/` | Shared parts (`mod`) and one file per dialog |
 
@@ -43,6 +43,9 @@ while the camera or a gesture moves, then changes once.
 
 Input: `raw_input_hook` sends keys either to the UI or to the single active terminal, never both. What has
 the keyboard (`Owner`) decides which shortcuts may act; the rule is in `docs/orbit-2/PRODUCT_SPEC.md` § Keyboard.
+
+`App::go` (`src/app/canvas/input/navigate.rs`) moves the keyboard to a neighbour only if its terminal runs and can
+be read in the view that the camera goes to. Otherwise it only selects, and the canvas has the keyboard.
 
 A feature adds an action with one line in `actions!` (`src/settings/shortcuts.rs`) and one arm in `App::run`. It adds
 preferences with a struct in its own module, one line in `settings::Blocks`, and one line in `BLOCKS`

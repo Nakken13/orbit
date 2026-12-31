@@ -66,10 +66,12 @@ Each action has a context in `src/settings/shortcuts.rs`:
 
 | Context | Acts |
 |---|---|
-| Everywhere | always on the canvas; while a terminal or a text field has the keyboard, only with Ctrl+Shift, Ctrl+Alt or Ctrl+0 |
+| Everywhere | always on the canvas; while a terminal or a text field has the keyboard, only with Ctrl+Shift, Ctrl+Alt or Ctrl+0. A text field keeps Ctrl+Shift with Home, End, arrows, Backspace and Delete, which select and delete in it: the text typed next must not go to a terminal. Only zooming may use them there |
 | Canvas | with any key, only when no terminal is active, no text field is focused and no menu is open. An active terminal in which nobody can type (too small, off-screen, never started) does not count. One that has ended or could not start does, and so does one that the camera is moving to, because the user may be typing |
 
 Every action acts on the canvas, so two actions never share a combination, whatever their contexts. A combination chosen by the user wins over a default: the action whose default it was has no shortcut, and Settings names the action that has it.
+
+Going to a neighbour or to the next one in reading order gives a terminal the keyboard, if it runs and can be read in the view that the camera goes to. Otherwise it is only selected and the canvas has the keyboard. Arrows only select. The camera makes the smallest move that shows the target, and zooms out only for one that is larger than the view. With nothing selected, the first step takes what is nearest to the middle of the view. Collapsed groups are left out. A step closes an open menu. In a few layouts of very different sizes a direction does not lead to every object; reading order always does.
 
 Taken in 0.1 with Ctrl+Shift: A B C D F G H J K M N U V W, comma, Enter, Up, Down.
 
@@ -101,7 +103,8 @@ Reserved in `src/settings/shortcuts.rs`. A feature moves its line to the list of
 | Distraction-free | Ctrl+Shift+X |
 | Neighbour left, right | Ctrl+Shift+Home, End. Not Left and Right, which select words in PowerShell |
 | Neighbour above, below | Ctrl+Shift+PageUp, PageDown |
+| Next, previous in reading order | Ctrl+Shift+Space, Backspace. A group is read to its end first |
 | Temporary preview | hold Ctrl+Shift, pointer over a session: chosen by `e03-peek` |
-| Canvas only | V select, H pan, T terminal, C Claude, N note, arrows; F2 rename exists |
+| Canvas only | V select, H pan, T terminal, C Claude, N note; arrows select, Shift+arrows add, Enter types or edits, F2 renames |
 
 Risk to check by hand: Windows can use Ctrl+Shift to change keyboard layout.

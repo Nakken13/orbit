@@ -58,11 +58,10 @@ impl App {
                 Some(g) => i.group() == Some(g),
                 None => selection.contains(i.id()),
             });
-            let mut frames: Vec<_> = chosen.map(|i| (i.id().to_owned(), i.rect())).collect();
+            let (ids, rects): (Vec<_>, Vec<_>) = chosen.map(|i| (i.id().to_owned(), i.rect())).unzip();
             // Reading order keeps the arrangement predictable.
-            let key = |r: &Rect| ((r.y / 80.0).round(), r.x);
-            frames.sort_by(|a, b| key(&a.1).partial_cmp(&key(&b.1)).unwrap_or(std::cmp::Ordering::Equal));
-            let (ids, rects): (Vec<_>, Vec<_>) = frames.into_iter().unzip();
+            let (ids, rects): (Vec<_>, Vec<_>) =
+                geo::reading_order(&rects).into_iter().map(|i| (ids[i].clone(), rects[i])).unzip();
             let placed: HashMap<_, _> = ids.into_iter().zip(geo::arrange(&rects, how, aspect)).collect();
             for (id, rect, _) in w.frames_mut() {
                 if let Some(r) = placed.get(id) {
