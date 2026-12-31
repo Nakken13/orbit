@@ -6,7 +6,8 @@ What changes for the user, newest first. Nothing has been released yet: Orbit is
 
 ### Added
 
-- Notes on the canvas. Double-click an empty place to add a note, a terminal or Claude Code there, and double-click a note to write in it.
+- Notes on the canvas. Double-click an empty place to add a note, a plain text, a terminal or Claude Code there, and double-click a note to write in it. N adds a note too, and a text pasted on the canvas becomes one.
+- Notes have six colors and three text sizes, for all selected ones at once. Zoomed out, a note shows its first line, then a block of its color with a title.
 - Notes are selected, moved, resized, duplicated, copied, pasted and deleted like terminals, also together with them, and undo takes one step back for the whole selection. Deleting asks first when a terminal in the selection is running; undo does not bring terminals back.
 - Double-click the name in the header of a terminal to change it.
 - A bell in the header when a program rang while you were typing elsewhere.

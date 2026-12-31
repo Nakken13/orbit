@@ -1,0 +1,342 @@
+//! Plain text and sticky notes.
+
+use std::sync::Arc;
+
+use eframe::App as _;
+use eframe::egui::epaint::Shape;
+use eframe::egui::{Event, Galley, Key, Modifiers, Pos2, pos2};
+use orbit::geometry::{Camera, Rect, point};
+use orbit::model::Template;
+use orbit::objects::{Content, MAX_TEXT, Note, Object, Text, TextSize};
+use orbit::settings::Action;
+
+use crate::canvas::objects::{double_click, double_click_on, says};
+use crate::{CTRL, Ui};
+
+const FREE: Pos2 = pos2(1100.0, 650.0);
+
+fn add(ui: &mut Ui, note: Note, rect: Rect) -> String {
+    let o = Object::new(Content::Text(note), rect);
+    let id = o.id.clone();
+    ui.app.doc.current_mut().add_object(o);
+    ui.frame(vec![]);
+    id
+}
+
+fn plain(text: &str) -> Note {
+    Text::new(text).unwrap().into()
+}
+
+fn at(x: f64) -> Rect {
+    Rect::new(x, 300.0, 240.0, 160.0)
+}
+
+fn note<'a>(ui: &'a Ui, id: &str) -> &'a Note {
+    let Content::Text(note) = &ui.app.doc.current().object(id).unwrap().content else { panic!("{id}") };
+    note
+}
+
+/// The only object there is.
+fn only(ui: &Ui) -> String {
+    let [o] = &ui.app.doc.current().objects[..] else { panic!("one object") };
+    o.id.clone()
+}
+
+fn act(ui: &mut Ui, action: Action) {
+    ui.app.trigger(action);
+    ui.frame(vec![]);
+}
+
+fn choose(ui: &mut Ui, id: &str, menu: &str, entry: &str) {
+    ui.menu_at(ui.at(id, 0.5, 0.5));
+    ui.click_text(menu);
+    ui.click_text(entry);
+}
+
+#[test]
+fn the_menu_of_empty_space_makes_plain_text_and_notes() {
+    for (entry, colored) in [("Note", true), ("Text", false)] {
+        let mut ui = Ui::new();
+        // An empty workspace has a button in the middle.
+        add(&mut ui, plain("there"), Rect::new(20.0, 800.0, 100.0, 60.0));
+        double_click(&mut ui, FREE);
+        ui.settle();
+        ui.click_text(entry);
+        let id = ui.app.edited().expect(entry).to_owned();
+        assert_eq!(note(&ui, &id).accent.is_some(), colored, "{entry}");
+        ui.text("idea");
+        assert_eq!(says(&ui, &id), "idea");
+    }
+}
+
+#[test]
+fn the_shortcut_makes_a_note_and_does_not_write_its_letter() {
+    let mut ui = Ui::new();
+    ui.letter(Key::N, "n");
+    ui.settle();
+    let id = only(&ui);
+    assert_eq!((ui.app.edited(), says(&ui, &id)), (Some(id.as_str()), String::new()));
+    ui.letter(Key::N, "n");
+    assert_eq!(says(&ui, &only(&ui)), "n", "a letter like any other in a note");
+    ui.key(Key::Escape, Modifiers::NONE);
+    assert_eq!(ui.app.edited(), None);
+}
+
+#[test]
+fn what_is_typed_goes_either_to_the_terminal_or_to_the_note() {
+    let mut ui = Ui::new();
+    let t = ui.add("t", &["raw"], 100.0);
+    ui.wait(&t, "raw ready");
+    let idle = ui.screen(&t);
+    ui.app.activate(Some(&t));
+    ui.frame(vec![]);
+    ui.letter(Key::N, "n");
+    ui.until("the letter", |a| a.terminal(&t).unwrap().screen_text() != idle);
+    assert!(ui.app.doc.current().objects.is_empty(), "the letter was for the terminal");
+    let before = ui.screen(&t);
+    ui.app.activate(None);
+    ui.letter(Key::N, "n");
+    ui.settle();
+    ui.text("words");
+    ui.key(Key::Enter, Modifiers::NONE);
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    ui.frame(vec![]);
+    assert_eq!((says(&ui, &only(&ui)), ui.screen(&t)), ("words\n".to_owned(), before));
+}
+
+#[test]
+fn the_menu_of_the_canvas_makes_a_note_where_it_was_opened() {
+    let mut ui = Ui::new();
+    add(&mut ui, plain("there"), Rect::new(20.0, 800.0, 100.0, 60.0));
+    ui.menu_at(FREE);
+    ui.click_text("New note");
+    let id = ui.app.edited().expect("a note").to_owned();
+    let r = ui.rect(&id);
+    assert!(r.contains(point(FREE.x.into(), FREE.y.into())), "{r:?}");
+}
+
+#[test]
+fn a_pasted_text_becomes_a_note_in_one_step() {
+    let mut ui = Ui::new();
+    ui.app.test_clipboard = Some("first\r\nsecond".into());
+    ui.key(Key::V, CTRL);
+    let id = only(&ui);
+    assert_eq!(says(&ui, &id), "first\nsecond");
+    assert_eq!((ui.app.selected(), ui.app.edited()), (&[id][..], None));
+    act(&mut ui, Action::Undo);
+    assert!(ui.app.doc.current().objects.is_empty());
+}
+
+#[test]
+fn a_text_over_the_limit_is_refused_with_a_reason() {
+    let mut ui = Ui::new();
+    ui.app.test_clipboard = Some("x".repeat(MAX_TEXT + 1));
+    ui.key(Key::V, CTRL);
+    assert!(ui.app.doc.current().objects.is_empty());
+    ui.wait_text("at most 64 KB");
+
+    let mut ui = Ui::new();
+    let id = add(&mut ui, plain("kept"), at(600.0));
+    double_click_on(&mut ui, &id);
+    ui.key(Key::End, CTRL);
+    ui.app.test_clipboard = Some("x".repeat(MAX_TEXT + 1));
+    ui.key(Key::V, CTRL);
+    ui.wait_text("at most 64 KB");
+    assert_eq!(says(&ui, &id), "kept");
+    ui.app.test_clipboard = Some("x".repeat(MAX_TEXT - 4));
+    ui.key(Key::V, CTRL);
+    assert_eq!(says(&ui, &id).len(), MAX_TEXT, "as much as fits");
+    ui.text("y");
+    assert_eq!(says(&ui, &id).len(), MAX_TEXT);
+    assert!(ui.app.edited().is_some(), "the edit goes on");
+}
+
+#[test]
+fn color_and_size_change_for_all_selected_notes_in_one_step() {
+    let mut ui = Ui::new();
+    let (a, b) = (add(&mut ui, plain("a"), at(300.0)), add(&mut ui, plain("b"), at(700.0)));
+    let other = add(&mut ui, plain("c"), at(1100.0));
+    ui.app.select(vec![a.clone(), b.clone()]);
+    choose(&mut ui, &a, "Text size", "Large");
+    for id in [&a, &b] {
+        assert_eq!(note(&ui, id).size, TextSize::Large);
+    }
+    assert_eq!(note(&ui, &other).size, TextSize::Small, "not selected");
+    act(&mut ui, Action::Undo);
+    assert!([&a, &b].iter().all(|id| note(&ui, id).size == TextSize::Small), "one step");
+
+    let w = ui.app.doc.current_mut();
+    w.object_mut(&a).unwrap().set_content(Content::Text(Note { accent: Some(1), ..plain("a") }));
+    choose(&mut ui, &a, "Color", "No color");
+    assert_eq!(note(&ui, &a).accent, None);
+}
+
+#[test]
+fn an_edit_keeps_the_color_and_the_size() {
+    let mut ui = Ui::new();
+    let made = Note { size: TextSize::Medium, accent: Some(3), ..plain("") };
+    let id = add(&mut ui, made.clone(), at(600.0));
+    double_click_on(&mut ui, &id);
+    ui.text("words");
+    ui.key(Key::Escape, Modifiers::NONE);
+    assert_eq!(*note(&ui, &id), Note { text: Text::new("words").unwrap(), ..made });
+}
+
+#[test]
+fn a_note_shows_its_text_then_its_first_line_then_a_title() {
+    let mut ui = Ui::new();
+    let id = add(&mut ui, Note { accent: Some(2), ..plain("Plan\nMerge first") }, at(0.0));
+    let mut shown = |zoom: f64| {
+        ui.app.doc.current_mut().camera = Camera { origin: point(-400.0, 0.0), zoom };
+        ui.frame(vec![]);
+        let title = ui.texts("Plan");
+        let r = ui.at(&id, 0.0, 0.0).y..ui.at(&id, 0.0, 1.0).y;
+        let place = title.first().map(|p| (p.y - r.start) / (r.end - r.start));
+        (place, ui.texts("Merge").len())
+    };
+    assert_eq!(shown(1.0).1, 1, "all of it");
+    let (place, more) = shown(0.4);
+    assert!(place.unwrap() < 0.3 && more == 0, "the first line at the top: {place:?}");
+    let (place, more) = shown(0.2);
+    assert!((place.unwrap() - 0.5).abs() < 0.1 && more == 0, "a title in the middle: {place:?}");
+    assert_eq!(shown(0.08), (None, 0), "only a block");
+}
+
+#[test]
+fn a_note_survives_a_restart_a_template_a_group_and_another_workspace() {
+    let mut ui = Ui::new();
+    let made = Note { size: TextSize::Large, accent: Some(5), ..plain("Décision\n日本語") };
+    let id = add(&mut ui, made.clone(), at(600.0));
+    ui.app.select(vec![id.clone()]);
+    act(&mut ui, Action::Duplicate);
+    act(&mut ui, Action::Undo);
+    act(&mut ui, Action::Redo);
+    let copy = ui.app.doc.current().objects[1].id.clone();
+    assert_eq!(*note(&ui, &copy), made);
+    ui.app.select(vec![id.clone(), copy]);
+    act(&mut ui, Action::Group);
+    assert!(ui.app.doc.current().object(&id).unwrap().group.is_some());
+    let from_template = Template::capture("t", ui.app.doc.current()).instantiate();
+    assert!(from_template.objects.iter().all(|o| o.content == Content::Text(made.clone())));
+
+    ui.app.doc.workspaces.push(orbit::model::Workspace::new("Other"));
+    let here = ui.app.view_token();
+    ui.app.doc.active = 1;
+    let there = ui.app.view_token();
+    ui.app.doc.active = 0;
+    for view in [there, here] {
+        ui.app.return_to(&view);
+        ui.frame(vec![]);
+    }
+    assert_eq!(ui.app.doc.active, 0);
+    let before = ui.app.doc.current().objects.clone();
+    let dir = Ui::folder();
+    ui.app.on_exit(None);
+    std::fs::copy(ui.dir.join("workspaces.json"), dir.join("workspaces.json")).unwrap();
+    let again = Ui::open(dir);
+    assert_eq!(again.app.doc.workspaces[0].objects, before);
+}
+
+/// The laid out text of every note, by what it begins with.
+fn laid_out(ui: &Ui, begins: &str) -> Vec<Arc<Galley>> {
+    let galley = |(_, s): (_, &Shape)| match s {
+        Shape::Text(t) if t.galley.text().starts_with(begins) => Some(t.galley.clone()),
+        _ => None,
+    };
+    ui.flat().into_iter().filter_map(galley).collect()
+}
+
+#[test]
+fn only_the_edited_note_is_laid_out_again() {
+    let mut ui = Ui::new();
+    for i in 0..40 {
+        add(&mut ui, plain(&format!("Note {i}\nmore")), Rect::new(i as f64 * 40.0, 700.0, 38.0, 100.0));
+    }
+    let id = add(&mut ui, plain("edited"), at(600.0));
+    double_click_on(&mut ui, &id);
+    let before = laid_out(&ui, "Note ");
+    assert_eq!(before.len(), 40);
+    ui.frame(vec![Event::Text("x".into())]);
+    ui.frame(vec![]);
+    let after = laid_out(&ui, "Note ");
+    assert!(before.iter().zip(&after).all(|(a, b)| Arc::ptr_eq(a, b)));
+    assert_ne!(says(&ui, &id), "edited");
+}
+
+#[test]
+fn text_is_scaled_during_a_zoom_and_laid_out_again_after_it() {
+    let mut ui = Ui::new();
+    add(&mut ui, plain("Note\nmore"), at(300.0));
+    let font = |ui: &Ui| laid_out(ui, "Note")[0].job.sections[0].format.font_id.size;
+    let height = |ui: &Ui| laid_out(ui, "Note")[0].size().y;
+    ui.settle();
+    let (size, tall) = (font(&ui), height(&ui));
+    ui.app.doc.current_mut().camera.zoom = 1.3;
+    ui.frame(vec![]);
+    assert_eq!(font(&ui), size, "not laid out for a zoom that may last one frame");
+    assert!((height(&ui) / tall - 1.3).abs() < 0.01, "{} from {tall}", height(&ui));
+    assert!(ui.next_frame < std::time::Duration::from_secs(1), "the sharp text comes by itself");
+    ui.settle();
+    assert!(font(&ui) > size);
+    ui.app.doc.current_mut().camera.zoom = 0.55;
+    ui.frame(vec![]);
+    assert!(font(&ui) < size, "too far from the last one to be scaled");
+}
+
+#[test]
+fn a_zoom_in_small_steps_lays_nothing_out() {
+    let mut ui = Ui::new();
+    for i in 0..30 {
+        let r = Rect::new(i as f64 * 50.3, 300.7, 45.0 + i as f64 * 0.7, 80.3);
+        add(&mut ui, plain(&format!("Note {i} has words to wrap in its frame")), r);
+    }
+    ui.settle();
+    let width = |ui: &Ui| -> Vec<f32> { laid_out(ui, "Note").iter().map(|g| g.job.wrap.max_width).collect() };
+    let before = width(&ui);
+    assert_eq!(before.len(), 30);
+    for step in 1..=8 {
+        ui.app.doc.current_mut().camera.zoom = 1.0 - f64::from(step) * 0.013;
+        ui.frame(vec![]);
+        assert_eq!(width(&ui), before, "step {step}");
+    }
+}
+
+/// Run by hand, in release: `cargo test --release --test ui notes::speed -- --ignored --nocapture`.
+#[test]
+#[ignore = "a measurement"]
+fn speed() {
+    let mut ui = Ui::new();
+    let time = |ui: &mut Ui, what: &str, mut step: Box<dyn FnMut(&mut Ui)>| {
+        let mut all: Vec<f64> = (0..200)
+            .map(|_| {
+                let start = std::time::Instant::now();
+                step(ui);
+                start.elapsed().as_secs_f64() * 1000.0
+            })
+            .collect();
+        all.sort_by(f64::total_cmp);
+        println!("{what}: median {:.2} ms, p99 {:.2} ms, longest {:.2} ms", all[100], all[197], all[199]);
+    };
+    let words = "The shared service checks postal codes, so this form does not. ".repeat(4);
+    for i in 0..500 {
+        let r = Rect::new((i % 25) as f64 * 62.0, (i / 25) as f64 * 48.0, 60.0, 46.0);
+        add(&mut ui, Note { accent: Some((i % 6) as u8), ..plain(&format!("{i} {words}")) }, r);
+    }
+    time(&mut ui, "500 notes, at rest", Box::new(|ui| ui.frame(vec![])));
+    let mut zoom = 1.0;
+    let zooming = move |ui: &mut Ui| {
+        zoom = if zoom < 0.55 { 1.0 } else { zoom * 0.99 };
+        ui.app.doc.current_mut().camera.zoom = zoom;
+        ui.frame(vec![]);
+    };
+    time(&mut ui, "500 notes, zooming", Box::new(zooming));
+    ui.app.doc.current_mut().camera = Camera::default();
+    ui.app.doc.current_mut().objects.clear();
+    let long = add(&mut ui, plain(&words.repeat(50)[..10_000]), Rect::new(300.0, 200.0, 600.0, 500.0));
+    double_click_on(&mut ui, &long);
+    time(&mut ui, "typing in 10 000 characters", Box::new(|ui| ui.text("x")));
+    let mut ui = Ui::new();
+    let longest = add(&mut ui, plain(&words.repeat(300)[..65_000]), Rect::new(300.0, 200.0, 600.0, 500.0));
+    double_click_on(&mut ui, &longest);
+    time(&mut ui, "typing in 65 000 characters", Box::new(|ui| ui.text("x")));
+}

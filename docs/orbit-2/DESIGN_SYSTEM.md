@@ -42,6 +42,8 @@ Added by `e02-design-tokens`, confirmed by the owner on 2026-12-30: buttons that
 
 Tint of a group over the canvas: 5% of its accent, 10% when collapsed. Muted text is not allowed on the second.
 
+Paper of a note: 22% of its accent over Raised, 45% for the block that stands for it from far away. A plain text lies on Canvas, and its block is Hover. Only Text is written on them; a test checks 4.5:1.
+
 Other pairs: Typing tag, `#0B0B0C` on `#FFFFFF`, 19.7; keyboard owner against selection, 3.4. Decoration without a contrast target: grid `#242426`, border `#2A2A2E`, hover border `#414147`; a border is never the only sign of a control.
 
 Text needs 4.5:1, controls and state marks 3:1. Color is never the only sign. White rail and tag mean typing, `#8A8A94` means selected, state colors mean state only. A pale yellow ring, `#FFFFB8`, means that a control has the keyboard, and nothing else.
@@ -126,6 +128,12 @@ Two corners. A bar shows only what exists; planned features get no control.
 - Compact window, under 1100 wide or 700 high: counts lose their words; the panel becomes one bar with Map, zoom and CPU; the toolbar has icons only, moves Duplicate to More, and with several terminals keeps the number and Close with the number. More does not exist yet for several terminals. Map opens the minimap above the bar.
 - The panel also becomes that bar when it would touch the active terminal.
 - Sessions out of view: a 22x22 mark on the window edge, with a hit area of 28, for Error, Permission and Waiting only. Merging of near marks, the count and the name on hover stay as today. Marks keep clear of the top and bottom bars.
+
+## Notes
+
+- Text sizes 13, 16 and 20. They follow the zoom like all text of the canvas, between 11 and 20.
+- All of the text while its letters would be at least 6.5 high at their true size. Then the first line with words, in 11, at the top. Under 72 wide on screen, a block with the title in its middle, and under 36 wide or 23 high the block alone.
+- New notes are 240x160 in the third accent. A pasted text becomes a note that is selected, not edited.
 
 ## Density
 

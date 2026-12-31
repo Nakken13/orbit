@@ -467,6 +467,7 @@ impl App {
         }
         match action {
             Action::NewTerminal => self.open_new(None),
+            Action::NewNote => self.create_note(self.view_middle()),
             Action::Palette => self.dialog = Some(Dialog::palette(false)),
             Action::SearchSessions => self.dialog = Some(Dialog::palette(true)),
             Action::NextAttention => {

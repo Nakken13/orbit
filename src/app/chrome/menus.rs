@@ -52,10 +52,18 @@ impl App {
         if Entry::new("Note").show(ui).clicked() {
             self.create_note(at);
         }
+        if Entry::new("Text").show(ui).clicked() {
+            self.create_text(at);
+        }
     }
 
     fn canvas_menu(&mut self, ui: &mut Ui) {
+        // It opens where the click was.
+        let at = ui.min_rect().min;
         self.item(ui, Action::NewTerminal);
+        if self.chosen(ui, Action::NewNote) {
+            self.create_note(self.doc.current().camera.to_world(geo::point(at.x.into(), at.y.into())));
+        }
         // Not the action, which would paste into a terminal that is still active.
         if self.chosen(ui, Action::Paste) {
             self.paste_objects();
@@ -151,6 +159,7 @@ impl App {
         if self.can_edit(id) && Entry::new("Edit").show(ui).clicked() {
             self.begin_edit(id);
         }
+        self.note_menu(ui, id);
         self.item(ui, Action::Copy);
         self.item(ui, Action::Duplicate);
         self.item(ui, Action::Group);
