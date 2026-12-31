@@ -107,6 +107,8 @@ enum CliState {
 struct Live {
     run: u64,
     term: Option<Box<Terminal>>,
+    /// How it starts once nothing holds it back.
+    waits: Option<Start>,
     failure: Option<String>,
     mesh: MeshCache,
     detail: Option<Detail>,
@@ -136,6 +138,7 @@ impl Live {
         Self {
             run,
             term: None,
+            waits: None,
             failure: None,
             mesh: MeshCache::default(),
             detail: None,
@@ -164,9 +167,10 @@ pub struct App {
     dirty_since: Option<Instant>,
 
     live: HashMap<String, Live>,
-    /// Closed terminals whose process has not ended yet. Quitting waits for them.
+    /// Programs taken from their sessions that have not ended yet. Quitting waits for them.
     closing: Vec<sessions::Ending>,
-    again: sessions::Again,
+    /// Closed sessions with their workspace, from the oldest. Never saved: environment values may be secret.
+    closed: Vec<(String, crate::model::Session)>,
     runs: u64,
     hub: Option<Arc<Hub>>,
     git: GitCache,
@@ -286,7 +290,7 @@ impl App {
             dirty_since: None,
             live: HashMap::new(),
             closing: Vec::new(),
-            again: sessions::Again::default(),
+            closed: Vec::new(),
             runs: 0,
             hub,
             cli: CliState::Searching,
@@ -566,11 +570,6 @@ impl App {
                 Msg::Cli(search, _) if search != self.searches => {}
                 Msg::Cli(_, found) => {
                     self.cli = found.map_or(CliState::Missing, CliState::Found);
-                    for (id, how) in std::mem::take(&mut self.waiting_for_cli) {
-                        if self.live.remove(&id).is_some() {
-                            self.start(&id, how);
-                        }
-                    }
                 }
                 Msg::SaveFailed(file, declined, why) => {
                     let what = if declined.is_some() { "keep the copy of" } else { "save" };
@@ -599,7 +598,7 @@ impl App {
         self.track_sessions(focused);
         self.step_waiting();
         self.step_launch();
-        self.closing.retain(|e| e.term.pty().is_running());
+        self.closing.retain(sessions::Ending::stays);
     }
 
     fn measure_font(&mut self) {
@@ -703,7 +702,7 @@ impl eframe::App for App {
 
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
         self.save_document();
-        self.stop_waiting();
+        self.live.retain(|_, l| l.waits.is_none());
         self.end_launch();
         // Closing the channel ends the saver after its last write.
         self.saver = channel().0;
@@ -720,7 +719,7 @@ impl eframe::App for App {
         wait(live.iter().map(|t| &**t).collect(), Duration::from_secs(3));
         self.receive_late(Duration::from_secs(3));
         // Their grace period is longer, and began when each was closed.
-        let closing = self.closing.iter().map(|e| &*e.term).collect();
+        let closing = self.closing.iter().filter_map(|e| e.term.as_deref()).collect();
         wait(closing, CLOSE_GRACE + Duration::from_millis(500));
         self.closing.clear();
         if let Some(t) = self.save_thread.take() {

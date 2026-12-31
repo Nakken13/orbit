@@ -1,7 +1,5 @@
 //! Questions before closing, ending, deleting or quitting.
 
-use std::sync::Arc;
-
 use eframe::egui::{Context, RichText, Sense, Ui, Vec2, ViewportCommand};
 
 use super::{Outcome, modal, title};
@@ -9,7 +7,6 @@ use crate::app::controls::{Button, actions, safe};
 use crate::app::status::count;
 use crate::app::widgets::hint;
 use crate::app::{App, Live};
-use crate::claude::server::Hub;
 use crate::claude::state::AgentState;
 use crate::icons;
 use crate::model::{Kind, Session};
@@ -65,19 +62,21 @@ impl App {
     fn loss(&self, s: &Session) -> Option<&'static str> {
         if s.kind.is_claude() {
             // Without hooks it may have a long one, also once it has ended.
-            let known = |h: &Arc<Hub>| h.view(&s.id).is_none_or(|v| v.snapshot.state != AgentState::Unknown);
+            let known = self
+                .hub
+                .as_ref()
+                .is_some_and(|h| h.view(&s.id).is_none_or(|v| v.snapshot.state != AgentState::Unknown));
             return Some(match &s.conversation {
                 Some(_) => "Its conversation can be resumed",
-                None if self.hub.as_ref().is_some_and(known) => "It has no conversation to resume yet",
+                None if known => "It has no conversation to resume yet",
                 None => "Orbit does not know its conversation",
             });
         }
-        let live = self.live.get(&s.id).filter(|l| l.running())?;
-        // The shell itself is one of them.
-        let processes = live.term.as_ref().map_or(0, |t| t.pty().process_ids().len());
+        let pty = self.terminal(&s.id).map(|t| t.pty()).filter(|p| p.is_running())?;
         Some(match s.kind {
             Kind::Custom { .. } => "Its program is running",
-            _ if processes > 1 => "A program started from it is running",
+            // The shell itself is one of them.
+            _ if pty.process_ids().len() > 1 => "A program started from it is running",
             _ => "No program started from it is running",
         })
     }
@@ -122,7 +121,7 @@ impl App {
             (format!("Close {who}?"), "Close", "")
         } else {
             let title = format!("Close {who} and delete {}?", count(objects.len(), "object"));
-            (title, "Close and delete", " Undo brings back the objects only.")
+            (title, "Close and delete", "Undo brings back the objects only.")
         };
         let running = self.running(ids);
         let ends = |who: &str, them: &str| {
@@ -137,7 +136,7 @@ impl App {
             (n, _) => ends(&format!("{n} of them are"), "them"),
         };
         let consequence = ends + undo;
-        let q = Question { title, listed: running, consequence: consequence.trim().into(), action };
+        let q = Question { title, listed: running, consequence: consequence.trim_end().into(), action };
         let Some(yes) = self.ask(ctx, &q) else { return Outcome::Keep };
         if yes {
             self.close_items(ids);

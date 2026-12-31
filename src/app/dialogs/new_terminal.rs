@@ -118,10 +118,9 @@ impl App {
     /// Filled in with the configuration of a session, without its conversation.
     pub(in crate::app) fn open_new_like(&mut self, s: &Session) {
         let w = self.doc.current();
-        let group = s.group.clone().filter(|g| w.group(g).is_some());
         let base = s.name.trim_end_matches(|c: char| c.is_ascii_digit()).trim_end();
         let name = w.unique_name(if base.is_empty() { "Terminal" } else { base });
-        self.open_new_in(s.cwd.clone().unwrap_or_default(), s.kind.clone(), group);
+        self.open_new_in(s.cwd.clone().unwrap_or_default(), s.kind.clone(), s.group.clone());
         let Some(Dialog::New(n)) = &mut self.dialog else { return };
         n.name = name;
         n.near = Some(s.rect.center());

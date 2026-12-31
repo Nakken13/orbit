@@ -24,21 +24,18 @@ const NO_FOLDER: &str = "This terminal has no folder to open";
 /// Closed terminals that can be reopened.
 const KEPT: usize = 20;
 
-/// Programs that start again. Never saved: environment values may be secret.
-#[derive(Default)]
-pub(super) struct Again {
-    /// Sessions that start when their last program has ended, with their run.
-    waiting: Vec<(String, u64, Start)>,
-    /// Programs still being created for sessions that were closed meanwhile, with their run.
-    late: Vec<(String, u64)>,
-    /// Closed sessions with their workspace, from the oldest.
-    closed: Vec<(String, Session)>,
-}
-
-/// A program that was asked to exit.
+/// The program that a session had before: it was asked to exit, or will be as soon as it exists.
 pub(super) struct Ending {
     session: String,
-    pub(super) term: Box<Terminal>,
+    run: u64,
+    /// `None` while it is being created.
+    pub(super) term: Option<Box<Terminal>>,
+}
+
+impl Ending {
+    pub(super) fn stays(&self) -> bool {
+        self.term.as_ref().is_none_or(|t| t.pty().is_running())
+    }
 }
 
 impl App {
@@ -61,11 +58,7 @@ impl App {
     }
 
     /// Adds a session to the current workspace, starts it and brings it into view.
-    pub fn add_session(&mut self, s: Session, start: Start) -> String {
-        self.insert_session(s, |app, id| app.start(id, start))
-    }
-
-    fn insert_session(&mut self, mut s: Session, start: impl FnOnce(&mut Self, &str)) -> String {
+    pub fn add_session(&mut self, mut s: Session, start: Start) -> String {
         let camera = self.doc.current().camera;
         let center = camera.visible(self.view.w, self.view.h).center();
         if !s.rect.is_valid() {
@@ -78,7 +71,7 @@ impl App {
         self.doc.current_mut().sessions.push(s);
         self.select_only(&id);
         self.give_keyboard(&id);
-        start(self, &id);
+        self.start(&id, start);
         self.reveal(&id);
         self.touch();
         id
@@ -96,12 +89,10 @@ impl App {
         self.runs += 1;
         let run = self.runs;
         self.live.insert(id.to_owned(), Live::new(run));
-        if self.last_program_stays(id) {
-            self.again.waiting.push((id.to_owned(), run, how));
-            return;
-        }
-        if session.kind.is_claude() && matches!(self.cli, CliState::Searching) {
-            self.waiting_for_cli.push((id.to_owned(), how));
+        if self.held_back(&session) {
+            if let Some(l) = self.live.get_mut(id) {
+                l.waits = Some(how);
+            }
             return;
         }
         let command = match self.command(&session, &how) {
@@ -235,27 +226,24 @@ impl App {
 
     /// Takes the program away from a session and asks it to exit.
     fn end_program(&mut self, id: &str) {
-        let before = self.waiting_for_cli.len() + self.again.waiting.len();
-        self.waiting_for_cli.retain(|(other, _)| other != id);
-        self.again.waiting.retain(|(other, ..)| other != id);
-        let waited = self.waiting_for_cli.len() + self.again.waiting.len() < before;
-        match self.live.remove(id) {
-            Some(Live { term: Some(t), .. }) => self.end(id.to_owned(), t),
-            Some(l) if l.coming() && !waited => self.again.late.push((id.to_owned(), l.run)),
-            _ => {}
+        let Some(live) = self.live.remove(id) else { return };
+        if live.term.is_some() || (live.coming() && live.waits.is_none()) {
+            self.end(Ending { session: id.to_owned(), run: live.run, term: live.term });
         }
     }
 
-    fn end(&mut self, session: String, term: Box<Terminal>) {
-        term.pty().close(CLOSE_GRACE);
-        self.closing.push(Ending { session, term });
+    fn end(&mut self, e: Ending) {
+        if let Some(t) = &e.term {
+            t.pty().close(CLOSE_GRACE);
+        }
+        self.closing.push(e);
     }
 
     /// A program was created, or not, for a session that was closed meanwhile.
-    pub(super) fn came_late(&mut self, id: String, run: u64, term: Option<Box<Terminal>>) {
-        self.again.late.retain(|l| l.1 != run);
-        if let Some(t) = term {
-            self.end(id, t);
+    pub(super) fn came_late(&mut self, session: String, run: u64, term: Option<Box<Terminal>>) {
+        self.closing.retain(|e| e.run != run);
+        if term.is_some() {
+            self.end(Ending { session, run, term });
         }
     }
 
@@ -263,15 +251,20 @@ impl App {
     pub(super) fn receive_late(&mut self, limit: Duration) {
         let end = Instant::now() + limit;
         self.receive();
-        while !self.again.late.is_empty() && Instant::now() < end {
+        while self.closing.iter().any(|e| e.term.is_none()) && Instant::now() < end {
             std::thread::sleep(Duration::from_millis(10));
             self.receive();
         }
     }
 
     fn last_program_stays(&self, id: &str) -> bool {
-        let ending = |e: &Ending| e.session == id && e.term.pty().is_running();
-        self.again.late.iter().any(|l| l.0 == id) || self.closing.iter().any(ending)
+        self.closing.iter().any(|e| e.session == id && e.stays())
+    }
+
+    /// Whether it cannot start yet.
+    fn held_back(&self, s: &Session) -> bool {
+        let searching = s.kind.is_claude() && matches!(self.cli, CliState::Searching);
+        searching || self.last_program_stays(&s.id)
     }
 
     /// Ends the program as closing does, then starts the session again. A Claude session goes on with its
@@ -283,30 +276,25 @@ impl App {
         }
     }
 
-    /// Starts the sessions whose last program has ended, which draws a frame.
+    /// Starts the sessions that nothing holds back any more. The end of a program and that of the search for
+    /// Claude both draw a frame.
     pub(super) fn step_waiting(&mut self) {
-        for (id, run, how) in std::mem::take(&mut self.again.waiting) {
-            if self.last_program_stays(&id) {
-                self.again.waiting.push((id, run, how));
-            } else if self.live.get(&id).is_some_and(|l| l.run == run) {
-                self.live.remove(&id);
+        let free = |(id, l): (&String, &Live)| {
+            let (_, s) = l.waits.as_ref().and_then(|_| self.doc.locate(id))?;
+            (!self.held_back(s)).then(|| id.clone())
+        };
+        let free: Vec<_> = self.live.iter().filter_map(free).collect();
+        for id in free {
+            if let Some(how) = self.live.remove(&id).and_then(|l| l.waits) {
                 self.start(&id, how);
             }
         }
     }
 
-    /// Orbit quits: nothing starts any more.
-    pub(super) fn stop_waiting(&mut self) {
-        for (id, ..) in std::mem::take(&mut self.again.waiting) {
-            self.live.remove(&id);
-        }
-    }
-
     /// Terminals of this workspace whose program has ended. Those that were not started since Orbit
-    /// opened are not among them, nor a Claude that said goodbye and still runs.
+    /// opened are not among them.
     pub(super) fn ended(&self) -> Vec<String> {
-        let runs = |s: &Session| self.live.get(&s.id).is_some_and(Live::running);
-        let ended = |s: &&Session| self.status(s).kind == StatusKind::Exited && !runs(s);
+        let ended = |s: &&Session| self.terminal(&s.id).is_some_and(|t| !t.pty().is_running());
         self.doc.current().sessions.iter().filter(ended).map(|s| s.id.clone()).collect()
     }
 
@@ -325,34 +313,57 @@ impl App {
             all => format!("Closed {} terminals. Reopening starts new processes", all.len()),
         };
         let ids: Vec<_> = closed.iter().map(|(_, s)| s.id.clone()).collect();
-        self.again.closed.extend(closed);
-        let old = self.again.closed.len().saturating_sub(KEPT);
-        self.again.closed.drain(..old);
+        self.closed.extend(closed);
+        let old = self.closed.len().saturating_sub(KEPT);
+        self.closed.drain(..old);
         let notice = Notice::info(words);
-        self.notify(notice.offer("Reopen", move |app| ids.iter().for_each(|id| app.reopen(id))));
+        self.notify(notice.offer("Reopen", move |app| app.reopen(&ids)));
     }
 
     pub(super) fn last_closed(&self) -> Option<String> {
-        self.again.closed.last().map(|(_, s)| s.id.clone())
+        self.closed.last().map(|(_, s)| s.id.clone())
     }
 
-    /// Brings a closed terminal back where it was, with a new process. The launch queue starts it: another
-    /// terminal may have its conversation by now, and several at once are a load.
-    pub(super) fn reopen(&mut self, id: &str) {
-        let Some(i) = self.again.closed.iter().position(|(_, s)| s.id == id) else { return };
-        let (workspace, mut session) = self.again.closed.remove(i);
-        if let Some(i) = self.doc.workspaces.iter().position(|w| w.id == workspace) {
+    /// Brings terminals that were closed together back where they were, with new processes. The launch queue
+    /// starts them: another terminal may have a conversation by now, and several at once are a load.
+    pub(super) fn reopen(&mut self, ids: &[String]) {
+        let (back, rest) =
+            std::mem::take(&mut self.closed).into_iter().partition(|(_, s)| ids.contains(&s.id));
+        self.closed = rest;
+        let back: Vec<(String, Session)> = back;
+        let words = match back.as_slice() {
+            [] => return,
+            [(_, s)] if s.kind.is_claude() && s.conversation.is_some() => {
+                format!("{} comes back with a new process that resumes its conversation", s.name)
+            }
+            [(_, s)] => format!("{} comes back with a new process", s.name),
+            all => format!("{} terminals come back with new processes", all.len()),
+        };
+        self.info(words);
+        if let Some(i) = self.doc.workspaces.iter().position(|w| w.id == back[0].0) {
             self.switch_workspace(i);
         }
-        session.group.take_if(|g| self.doc.current().group(g).is_none());
-        let resumes = session.kind.is_claude() && session.conversation.is_some();
-        let talk = if resumes { " that resumes its conversation" } else { "" };
-        self.info(format!("{} comes back with a new process{talk}", session.name));
-        let group = session.group.clone();
-        self.insert_session(session, |app, id| app.start_several(vec![id.to_owned()]));
-        if let Some(g) = group {
-            self.doc.current_mut().fit_group(&g);
+        let ids: Vec<_> = back.iter().map(|(_, s)| s.id.clone()).collect();
+        let area = geo::bounds(back.iter().map(|(_, s)| s.rect));
+        let w = self.doc.current_mut();
+        for (_, mut s) in back {
+            s.group.take_if(|g| w.group(g).is_none());
+            let group = s.group.clone();
+            w.sessions.push(s);
+            if let Some(g) = group {
+                w.fit_group(&g);
+            }
         }
+        self.select_copies(ids.clone());
+        if let [id] = ids.as_slice() {
+            self.give_keyboard(id);
+        }
+        self.start_several(ids);
+        // Once: the history would keep the view of each of them.
+        if let Some(area) = area {
+            self.reveal_area(area);
+        }
+        self.touch();
     }
 
     pub(super) fn running_count(&self) -> usize {
@@ -367,8 +378,7 @@ impl App {
             return Status::plain(StatusKind::Failed, f.clone());
         }
         let Some(term) = &live.term else {
-            let waits = self.again.waiting.iter().any(|w| w.0 == s.id);
-            let why = if waits { "Waiting for the last process to end" } else { "" };
+            let why = if self.last_program_stays(&s.id) { "Waiting for the last process to end" } else { "" };
             return Status::plain(StatusKind::Launching, why);
         };
         if let Some(code) = term.pty().exit_code() {

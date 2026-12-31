@@ -1017,7 +1017,7 @@ mod actions {
         assert!(behind.iter().any(|p| fixture_runs(*p)));
         choose(&mut ui, &id, "Restart");
         agree(&mut ui, "Restart");
-        ui.until("a new process", |a| a.terminal(&id).is_some_and(|t| t.pty().pid() != shell));
+        replaced(&mut ui, &id, shell);
         assert!(!behind.into_iter().any(fixture_runs), "the program behind the wrapper ended first");
     }
 

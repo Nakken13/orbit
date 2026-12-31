@@ -90,7 +90,7 @@ impl App {
         if Entry::new("Reopen closed terminal").blocked(none).show(ui).clicked()
             && let Some(id) = last
         {
-            self.reopen(&id);
+            self.reopen(&[id]);
         }
         let ended = self.ended();
         let none = ended.is_empty().then_some("No program has ended in this workspace");

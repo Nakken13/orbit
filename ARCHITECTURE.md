@@ -114,7 +114,7 @@ Each frame lays out a few texts at most; a note whose text has to wait shows its
 
 Objects and sessions share one pile through `order`. A session without `order` was just added and lies on
 top. The undo history holds, for objects, only what each edit changed, including the whole object when it was
-created or deleted; an ended terminal never comes back.
+created or deleted; undo never brings a closed terminal back.
 
 The selection holds sessions and objects alike, and every layout edit applies to both. A new kind of object
 adds a variant to `Content` and implements `Face`; selection, moves, sizes, copies and undo come with it.
