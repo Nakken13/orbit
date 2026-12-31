@@ -42,6 +42,11 @@ without `orbit-hook.exe`, Claude sessions run but report no state.
   give equal gaps or one size. The result is shown while the pointer is on an entry; a click applies it, and
   undo takes it back in one step.
   Zooming never resizes a program; only resizing its frame does, by hand or with Same size.
+- **Groups**: drop a terminal or a note in a group to add it, drag it out to take it away; a sign says which
+  before you let go. Drag an edge of a group to resize it, as far as what it holds. A double click on an empty place
+  also makes an empty group, to keep room for something. Its menu turns the background off or collapses the
+  group: its terminals go on, and the box shows their number and the most urgent state. The command
+  palette goes to any group.
 - **Notes**: press `N`, double-click an empty place, or paste a text on the canvas. Double-click a note to
   write in it, Escape leaves. Its menu has six colors and three text sizes; a text without color lies on
   the canvas itself. Notes are selected, moved, copied and deleted like terminals. Copies leave terminals

@@ -11,6 +11,8 @@ What changes for the user, newest first. Nothing has been released yet: Orbit is
 - Notes have six colors and three text sizes, for all selected ones at once. Zoomed out, a note shows its first line, then a block of its color with a title.
 - Notes are selected, moved, resized, duplicated, copied, pasted and deleted like terminals, also together with them, and undo takes one step back for the whole selection. Deleting asks first when a terminal in the selection is running; undo does not bring terminals back.
 - Arrange by project or by state, with equal gaps across or down, or in one size. The canvas shows the result while the pointer is on an entry of the menu, before anything moves. An arrow at the window edge shows where a terminal went that an arrangement moved out of view.
+- Resize a group by its edge, or make an empty one to reserve a place, with or without a background. While you drag something, a sign says which group it would join or leave. The command palette goes to any group.
+- A collapsed group stays readable when you zoom out, with its number of terminals and the most urgent state.
 - Equal gaps show their value while you move something, and it snaps to them.
 - Double-click the name in the header of a terminal to change it.
 - A bell in the header when a program rang while you were typing elsewhere.

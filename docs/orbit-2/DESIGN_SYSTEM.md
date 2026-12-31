@@ -135,6 +135,9 @@ Two corners. A bar shows only what exists; planned features get no control.
 - Sessions out of view: a 22x22 mark on the window edge, with a hit area of 28, for Error, Permission and Waiting only. Merging of near marks, the count and the name on hover stay as today. Marks keep clear of the top and bottom bars.
 - Moved out of view by an arrangement: a mark of 28x28 in Raised with an edge in `#8A8A94`, 36 further inside than the marks above, with an arrow towards it and the number of several. It stays until it was seen or is no longer selected. A click shows the selection.
 - Result of an arrangement, while the pointer or the keyboard is on its entry: frames in Raised with an edge in `#8A8A94` and the name of the terminal, over the canvas color at 60%, or at 100% when everything moves.
+- Groups: the edge resizes, and stops at the members and at 200x120. Without a background only the edge and the title are drawn. An empty one says Empty after its name.
+- Collapsed group: 280x76 at full size and never under 168x44 on screen. Then it is drawn over its neighbours, on the canvas color, and pressed first. Name and number of terminals on the first line, the most urgent state in words and the numbers of the others on the second. Without such a state, the number of terminals is on the second line.
+- What a drop would change: each group that gains something or grows has an edge of 2 in `#8A8A94`, with the frame that it will have. A sign 30 high in Raised, 8 above what moves, says Joins or Leaves with the name of the group, and how many when there are several. Nothing changes before the drop.
 - Equal gaps during a move: a line of 2 in `#769FF5` with ends of 8, and the value in canvas units on a tag of the same color beside it.
 
 ## Notes

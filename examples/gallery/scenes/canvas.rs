@@ -3,6 +3,7 @@
 use eframe::egui::Modifiers;
 use orbit::app::status::Kind as Status;
 use orbit::geometry::{Camera, Rect, point};
+use orbit::model::Group;
 use orbit::settings::Action;
 
 use super::{Demo, Does, SCENE, Scene, TEN, checkout, fit_then, four, grid, grouped, on_screen, one, ten};
@@ -128,6 +129,31 @@ pub const SCENES: &[Scene] = &[
             grouped(s);
             s.app.doc.current_mut().groups[1].collapsed = true;
         },
+        ..SCENE
+    },
+    Scene {
+        // Collapsed groups keep their size on the screen, over what is beside them.
+        name: "collapsed-far",
+        build: |s| {
+            grouped(s);
+            s.app.doc.current_mut().groups[1..].iter_mut().for_each(|g| g.collapsed = true);
+        },
+        show: |_| vec![Step::run(|s| camera(s, -1500.0, -1500.0, 0.14))],
+        ..SCENE
+    },
+    Scene { name: "empty-groups", build: reserved, ..SCENE },
+    Scene {
+        name: "group-join",
+        build: reserved,
+        show: |_| on_screen(Step::Drag(Spot::Session(1, 0.4, 0.2), 420.0, 60.0)),
+        undo: || vec![Step::Release, Step::run(|s| s.app.trigger(Action::Undo))],
+        ..SCENE
+    },
+    Scene {
+        name: "group-leave",
+        build: grouped,
+        show: |_| on_screen(Step::Drag(Spot::Session(2, 0.4, 0.2), 60.0, 190.0)),
+        undo: || vec![Step::Release, Step::run(|s| s.app.trigger(Action::Undo))],
         ..SCENE
     },
     Scene { name: "failed", build: |s| checkout(s, Does::Missing), ..SCENE },
@@ -377,6 +403,14 @@ fn smallest(zoom: f64) -> Vec<Step> {
         camera(s, -60.0, -120.0, zoom);
         s.activate(1);
     })]
+}
+
+/// Four terminals beside two places without any, one of them without a background.
+fn reserved(s: &mut Stage) {
+    four(s);
+    let groups = &mut s.app.doc.current_mut().groups;
+    groups.push(Group { accent: Some(1), ..Group::empty("Review", Rect::new(1760.0, 0.0, 1000.0, 1140.0)) });
+    groups.push(Group { clear: true, ..Group::empty("Later", Rect::new(2790.0, 0.0, 700.0, 1140.0)) });
 }
 
 fn place(s: &mut Stage, at: impl Fn(usize) -> Rect) {
