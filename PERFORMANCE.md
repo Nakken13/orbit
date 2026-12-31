@@ -48,6 +48,24 @@ Terminals run a small fixture, not Claude Code, whose own memory comes on top.
 - **Not measured**: long runs (hours), Claude Code's own memory, the real `orbit.exe` on a quiet machine.
   On 2026-12-23, on a busy one, it used 114 MB empty in one launch and 59 MB in another.
 
+## Moving objects, no valid run yet
+
+`bench drag 4 6 --runs 3` moves 200 selected objects out of 1000, beside 4 terminals. Measured on 2026-12-31,
+commit `f929357`, while other programs used 44-87% of the processor: the bench calls all six runs invalid, and
+no budget uses them. Other programs can only make these figures worse.
+
+| Other programs | Frame processor time p99 | Time between frames p99 | Longest gap |
+|---|---|---|---|
+| 44-52%, five runs | 8.7-11.1 ms | 9.0-12.9 ms | 12-219 ms |
+| 87%, one run | 25.6 ms | 56.8 ms | 146 ms |
+
+- The five runs keep the 16.7 ms of 60 images per second at p99; the sixth does not. To be measured again on a
+  quiet machine.
+- **Finding what is under the pointer** among 1000 objects: 18-43 microseconds on average over 1000 searches
+  that cannot end early. The limit of 200 is met, whatever the load.
+- Turning a document into JSON took 1.2 ms for 1000 short notes and 51 ms for 500 notes of 64 KB, also on a
+  busy machine. The thread that writes does it, not a frame.
+
 ## Budgets
 
 `examples/bench/budgets.json` holds the median of the three runs plus 10%, rounded down, and never more
@@ -88,6 +106,7 @@ cargo run --release --example bench -- compare
 |---|---|
 | `bench idle 10 8` | One run: scenario, terminals, seconds. `--json out.json` stores it |
 | `bench idle 10 8 --runs 3` | Three runs, each in a new process, stored in `idle-10.json` |
+| `bench drag 4 6` | Moves 200 of 1000 objects beside 4 terminals. `hit_us`, in the stored file only, is the time to find what is under the pointer |
 | `bench set` | The standard scenarios, three runs each, about five minutes |
 | `bench compare [results] [--budgets file]` | Applies `examples/bench/budgets.json` |
 
