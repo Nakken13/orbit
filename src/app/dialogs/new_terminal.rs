@@ -1,5 +1,6 @@
 //! New terminal.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use eframe::egui::{Align, Context, Event, Key, Layout, Modifiers, Rangef, RichText, Ui, vec2};
@@ -55,10 +56,21 @@ pub struct New {
 }
 
 impl New {
-    /// For the composer. A chosen conversation and the environment stay behind.
-    fn entry(&self) -> composer::Entry {
+    /// What the composer has no place for.
+    fn only_here(&self) -> Option<&'static str> {
+        if self.choice == Choice::Claude && self.begin == Begin::Pick {
+            Some("A conversation can only be chosen for one terminal")
+        } else if self.group.is_some() {
+            Some("Several terminals cannot be prepared inside a group")
+        } else {
+            None
+        }
+    }
+
+    /// For the composer.
+    fn entry(&self) -> Result<composer::Entry, String> {
         let custom = self.choice == Choice::Custom;
-        composer::Entry {
+        Ok(composer::Entry {
             kind: match self.choice {
                 Choice::Claude => composer::Type::Claude,
                 Choice::PowerShell => composer::Type::PowerShell,
@@ -74,8 +86,9 @@ impl New {
             program: self.program.clone(),
             startup: self.startup.clone(),
             at: self.near,
+            env: environment(&self.env)?,
             ..composer::Entry::default()
-        }
+        })
     }
 }
 
@@ -365,6 +378,7 @@ impl App {
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                     several = Button::quiet("Prepare several")
                         .tip("Continues with these values")
+                        .blocked(n.only_here())
                         .show(ui)
                         .clicked();
                 });
@@ -372,8 +386,13 @@ impl App {
             cancel
         });
         if several {
-            self.compose(Some(n.entry()));
-            return Outcome::Close;
+            match n.entry() {
+                Ok(e) => {
+                    self.compose(Some(e));
+                    return Outcome::Close;
+                }
+                Err(e) => n.error = Some(e),
+            }
         }
         if create {
             match self.build_session(n) {
@@ -447,13 +466,7 @@ impl App {
         } else if n.choice != Choice::Custom {
             s.startup = optional(&n.startup);
         }
-        for l in n.env.lines().map(str::trim).filter(|l| !l.is_empty()) {
-            let (k, v) = l
-                .split_once('=')
-                .filter(|(k, _)| !k.trim().is_empty())
-                .ok_or("Write environment values as NAME=value")?;
-            s.env.insert(k.trim().to_owned(), v.to_owned());
-        }
+        s.env = environment(&n.env)?;
         let mut near = n.near;
         if let Some(g) = n.group.as_ref().and_then(|g| w.group(g)) {
             s.group = Some(g.id.clone());
@@ -464,4 +477,13 @@ impl App {
         }
         Ok(s)
     }
+}
+
+fn environment(text: &str) -> Result<BTreeMap<String, String>, String> {
+    let read = |l: &str| {
+        let (name, value) = l.split_once('=').filter(|(name, _)| !name.trim().is_empty())?;
+        Some((name.trim().to_owned(), value.to_owned()))
+    };
+    let lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
+    lines.map(|l| read(l).ok_or_else(|| "Write environment values as NAME=value".to_owned())).collect()
 }

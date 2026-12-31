@@ -51,10 +51,18 @@ fn launchable(file: PathBuf) -> Resolved {
         let comspec = std::env::var_os("ComSpec")
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from(r"C:\Windows\System32\cmd.exe"));
-        Resolved { program: comspec, prefix: vec!["/d".into(), "/c".into(), file.into_os_string()], is_batch }
+        // A line that begins with a quote loses its first and its last one when there are more than two.
+        let call = file.as_os_str().to_string_lossy().contains(' ').then(|| "call".into());
+        let prefix = ["/d".into(), "/c".into()].into_iter().chain(call).chain([file.into_os_string()]);
+        Resolved { program: comspec, prefix: prefix.collect(), is_batch }
     } else {
         Resolved { program: file, prefix: Vec::new(), is_batch }
     }
+}
+
+/// Whether cmd.exe, which reads the line of a `.cmd` or `.bat` file, leaves this argument as it is.
+pub fn is_safe_for_scripts(arg: &str) -> bool {
+    !arg.contains(|c: char| c.is_control() || "\"%&|<>^".contains(c))
 }
 
 /// Quotes one argument following the MSVCRT / `CommandLineToArgvW` rules.
@@ -214,6 +222,20 @@ mod tests {
         assert!(!resolve_in("tool", dir.as_os_str()).unwrap().is_batch);
         assert!(resolve_in("absent", dir.as_os_str()).is_none());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_script_in_a_folder_with_a_space_gets_its_arguments() {
+        use std::os::windows::process::CommandExt;
+        let dir = std::env::temp_dir().join(format!("orbit shim {}", super::super::uuid_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("tool.cmd"), "@echo [%~1] [%~2]").unwrap();
+        let r = resolve_in("tool", dir.as_os_str()).unwrap();
+        let prefix = r.prefix.iter().map(|a| a.to_str().unwrap());
+        let line = join_args(prefix.chain(["--add-dir", r"C:\my docs"]));
+        let out = std::process::Command::new(&r.program).raw_arg(line).output().unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), r"[--add-dir] [C:\my docs]");
     }
 
     #[test]

@@ -111,7 +111,7 @@ impl App {
                 if pressed {
                     match d.said.take() {
                         Some(Said::Done(_)) => d.take_back(),
-                        _ => d.list = super::entry::List::new(self.first_entry()),
+                        _ => d.start_over(self.first_entry()),
                     }
                     d.name_next = true;
                 }

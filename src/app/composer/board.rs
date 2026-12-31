@@ -35,7 +35,7 @@ pub(super) struct Board {
 /// An entry under the pointer. The preview keeps its scale meanwhile.
 #[derive(Clone, Copy)]
 struct Held {
-    entry: usize,
+    key: u64,
     area: Rect,
     /// From the middle of the entry to the pointer.
     grip: (f64, f64),
@@ -214,17 +214,18 @@ impl App {
                 d.list.at = i;
                 // For the arrows.
                 r.request_focus();
-                d.board.held = Some(Held { entry: i, area, grip: (p.x - c.x, p.y - c.y) });
+                d.board.held = Some(Held { key: d.list.entries[i].key, area, grip: (p.x - c.x, p.y - c.y) });
             }
         }
         let mut lifted = None;
-        if let Some(h) = d.board.held.filter(|h| h.entry < count) {
+        let held = d.board.held.and_then(|h| Some((h, d.list.entries.iter().position(|e| e.key == h.key)?)));
+        if let Some((h, i)) = held {
             let to = r.interact_pointer_pos().map(to_world).map(|p| point(p.x - h.grip.0, p.y - h.grip.1));
             if r.dragged() {
-                lifted = to;
+                lifted = to.map(|to| (i, to));
             }
             if let (true, Some(to)) = (r.drag_stopped(), to) {
-                self.drop_entry(d, now, h.entry, to);
+                self.drop_entry(d, now, i, to);
             }
         }
         if !r.is_pointer_button_down_on() {
@@ -258,7 +259,7 @@ impl App {
         // The current one last, over the others while it is dragged.
         for i in (0..count).filter(|i| *i != current).chain([current]) {
             let place = match lifted {
-                Some(c) if i == current => {
+                Some((held, c)) if i == held => {
                     let r = now.places[i];
                     Rect::new(c.x - r.w / 2.0, c.y - r.h / 2.0, r.w, r.h)
                 }

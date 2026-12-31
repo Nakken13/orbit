@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use crate::platform::shell::is_safe_for_scripts;
 use crate::platform::shell::{Resolved, resolve, resolve_in};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -189,7 +190,7 @@ pub fn check_extra(args: &[String]) -> Result<(), String> {
     let mut room = 0_usize;
     for a in args {
         // Harmless for a program, but Claude Code can be a script, and those are read by cmd.exe.
-        if a.contains(|c: char| c.is_control() || "\"%&|<>^".contains(c)) {
+        if !is_safe_for_scripts(a) {
             return Err(format!("Arguments cannot contain \" % & | < > ^, as in {}", a.escape_debug()));
         }
         if !a.starts_with('-') {
@@ -233,6 +234,7 @@ const OWN: &[&str] = &[
     "-r",
     "--continue",
     "-c",
+    "--fork-session",
     "--from-pr",
     "--teleport",
     "--model",
@@ -469,6 +471,7 @@ mod tests {
 
     #[test]
     fn a_command_script_could_read_no_option_as_a_command() {
+        assert!(check_extra(&["--fork-session".to_owned()]).is_err(), "it chooses a conversation");
         for bad in ["a&calc", "a|b", "a>b", "%PATH%", "a^b", "a\"b", "a\nb"] {
             assert!(extra(&["--add-dir", bad]).is_err(), "{bad}");
             assert!(extra(&[&format!("--add-dir={bad}")]).is_err(), "{bad}");

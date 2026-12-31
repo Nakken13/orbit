@@ -197,10 +197,10 @@ fn fail(code: i32, message: &str) -> ! {
     std::process::exit(code)
 }
 
-/// Stands in for the Claude CLI. See the top of this file.
 /// Script of every session that starts in its folder.
 const FOLDER_SCRIPT: &str = "orbit-fixture.jsonl";
 
+/// Stands in for the Claude CLI. See the top of this file.
 fn fake_claude(args: &[String]) {
     let here = || Some(FOLDER_SCRIPT.to_owned()).filter(|f| std::path::Path::new(f).is_file());
     let script = std::env::var("ORBIT_FIXTURE_SCRIPT")

@@ -57,6 +57,7 @@ What changes for the user, newest first. Nothing has been released yet: Orbit is
 
 ### Fixed
 
+- A `.cmd` or `.bat` program in a folder with a space in its name starts when one of its arguments has a space as well.
 - A word still being composed with an input method could end up in the terminal that was clicked next.
 - Quitting while a terminal was opening left its program running.
 - Closing Orbit while it was minimized, or while it was slow to draw, ended every session without a question.

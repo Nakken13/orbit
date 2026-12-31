@@ -52,6 +52,8 @@ struct Slot {
     answer: Option<Answer>,
     /// Since when it waits for a thread. `None` once one has it.
     waits: Option<Instant>,
+    /// A thread is looking. There is never a second one, however long this takes.
+    busy: bool,
     used: bool,
 }
 
@@ -63,18 +65,18 @@ impl Facts {
     /// The last answer. Asks for one when there is none.
     pub fn get(&self, ctx: &Context, question: Question) -> Option<Answer> {
         let mut slots = self.0.lock();
-        let new = || Slot { answer: None, waits: Some(Instant::now()), used: true };
+        let new = || Slot { answer: None, waits: Some(Instant::now()), busy: false, used: true };
         let slot = slots.entry(question.clone()).or_insert_with(new);
         slot.used = true;
-        if let Some(since) = slot.waits {
+        if let Some(since) = slot.waits.filter(|_| !slot.busy) {
             let left = PAUSE.saturating_sub(since.elapsed());
             if left.is_zero() {
-                slot.waits = None;
+                (slot.waits, slot.busy) = (None, true);
                 let (slots, ctx) = (self.0.clone(), ctx.clone());
                 std::thread::spawn(move || {
                     let answer = question.answer();
                     if let Some(slot) = slots.lock().get_mut(&question) {
-                        slot.answer = Some(answer);
+                        (slot.answer, slot.busy) = (Some(answer), false);
                     }
                     ctx.request_repaint();
                 });
@@ -94,7 +96,7 @@ impl Facts {
 
     /// Forgets what was not asked for since the last call.
     pub fn sweep(&self) {
-        self.0.lock().retain(|_, slot| std::mem::take(&mut slot.used));
+        self.0.lock().retain(|_, slot| std::mem::take(&mut slot.used) || slot.busy);
     }
 }
 
@@ -158,5 +160,20 @@ mod tests {
             say(&[Claude], &samples[..1]).as_deref(),
             Some("Estimate: about 300 MB of memory, from 1 running terminal")
         );
+    }
+
+    #[test]
+    fn a_folder_that_does_not_answer_is_looked_for_once() {
+        let (facts, ctx) = (Facts::default(), Context::default());
+        let question = Question::Folder(PathBuf::from(r"Z:\gone"));
+        let hung = Slot { answer: None, waits: None, busy: true, used: false };
+        facts.0.lock().insert(question.clone(), hung);
+        facts.again();
+        std::thread::sleep(PAUSE + Duration::from_millis(20));
+        assert!(facts.get(&ctx, question.clone()).is_none());
+        assert!(facts.0.lock()[&question].waits.is_some(), "a second thread took the question");
+        facts.sweep();
+        facts.sweep();
+        assert!(facts.0.lock().contains_key(&question), "the thread would answer to nobody");
     }
 }

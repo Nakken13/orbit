@@ -158,6 +158,15 @@ impl App {
             });
             say(ui, Spot::Texts);
         });
+        if !d.list.current().env.is_empty() {
+            line(ui, "Environment", |ui| {
+                let names: Vec<&str> = d.list.current().env.keys().map(String::as_str).collect();
+                ui.vertical(|ui| {
+                    ui.add_space(space::S);
+                    hint(ui, format!("{}, from the dialog before. Never saved", names.join(", ")));
+                });
+            });
+        }
         let command = self.command_line(d, d.list.current());
         line(ui, "Command", |ui| match command {
             Some(command) => {
@@ -276,8 +285,9 @@ fn copy_button(ui: &mut Ui, d: &mut Draft, part: Part) -> Response {
         if Choice::new("All other entries").show(ui).clicked() {
             to = Some(others.iter().map(|o| o.0).collect());
         }
-        let below: Vec<u64> = d.list.entries[d.list.at + 1..].iter().map(|e| e.key).collect();
-        let last = below.is_empty().then_some("This is the last entry");
+        let below = d.list.entries[d.list.at + 1..].iter().map(|e| e.key);
+        let below: Vec<u64> = below.filter(|key| others.iter().any(|o| o.0 == *key)).collect();
+        let last = below.is_empty().then_some("No entry below has this value");
         if Choice::new("Entries below").blocked(last).show(ui).clicked() {
             to = Some(below);
         }

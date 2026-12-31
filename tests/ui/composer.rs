@@ -614,10 +614,16 @@ mod entries {
     fn five_terminals_in_three_folders_start_and_receive_nothing() {
         let mut ui = Ui::new();
         let dirs = begin(&mut ui);
+        ui.tab_to("Such as --add-dir");
+        ui.text(r#"--add-dir "C:\my docs" --verbose"#);
         let mut shown = vec![command(&mut ui)];
-        for (i, folder) in ["web", "docs"].into_iter().enumerate() {
+        for folder in ["web", "docs"] {
             add(&mut ui, folder);
-            ui.text(&format!("extra {i}"));
+            ui.text("PRIVATE name");
+            for field in ["Such as Reviewer", "Rules for this session", "First request, for you to insert"] {
+                ui.tab_to(field);
+                ui.text(&format!("PRIVATE {folder}"));
+            }
             shown.push(command(&mut ui));
         }
         for _ in 0..2 {
@@ -651,16 +657,47 @@ mod entries {
             let report: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
             assert_eq!(report["input"], "", "a launch types nothing");
             let args: Vec<String> = serde_json::from_value(report["args"].clone()).unwrap();
-            assert!(args.iter().step_by(2).all(|a| a.starts_with("--")), "a prompt in {args:?}");
+            assert!(!args.iter().any(|a| a.contains("PRIVATE")), "a text of the user in {args:?}");
             ran.push(args);
         }
         for args in &ran {
             let id = args.iter().position(|a| a == "--session-id").unwrap() + 1;
-            let line = shown
-                .iter()
-                .filter(|line| args.iter().enumerate().all(|(i, a)| i == id || line.contains(a.as_str())));
-            assert!(line.count() > 0, "{args:?} is not in {shown:?}");
+            let mut args = args.clone();
+            args[id] = "<new>".into();
+            let same = |line: &&String| orbit::platform::shell::split_args(line)[1..] == args[..];
+            assert!(shown.iter().any(|line| same(&line)), "{args:?} is not in {shown:?}");
         }
+        let with_options = ran.iter().filter(|args| args.contains(&r"C:\my docs".to_owned()));
+        assert_eq!(with_options.count(), 1);
+    }
+
+    #[test]
+    fn a_script_runs_with_the_arguments_that_are_shown() {
+        let mut ui = Ui::new();
+        let tools = ui.dir.join("my tools");
+        std::fs::create_dir(&tools).unwrap();
+        std::fs::write(tools.join("tool.cmd"), "@echo %*> seen.txt").unwrap();
+        let program = tools.join("tool.cmd").display().to_string();
+        ui.app.settings.default_kind = Kind::Custom { program, args: vec!["run".into(), "two words".into()] };
+        let [api, ..] = begin(&mut ui);
+        ui.wait_text(r#"tool.cmd" run "two words""#);
+        ui.key(Key::Enter, Modifiers::CTRL);
+        assert!(!ui.app.dialog_open());
+        let seen = || std::fs::read_to_string(api.join("seen.txt")).unwrap_or_default();
+        ui.until("the script", |_| seen().ends_with('\n'));
+        assert_eq!(seen().trim(), r#"run "two words""#);
+    }
+
+    #[test]
+    fn a_script_gets_no_signs_that_cmd_reads_as_commands() {
+        let mut ui = Ui::new();
+        std::fs::write(ui.dir.join("tool.cmd"), "@echo").unwrap();
+        let program = ui.dir.join("tool.cmd").display().to_string();
+        ui.app.settings.default_kind = Kind::Custom { program, args: vec!["--filter=a&ver".into()] };
+        begin(&mut ui);
+        ui.wait_text("The arguments of a script cannot contain");
+        ui.key(Key::Enter, Modifiers::CTRL);
+        assert!(ui.app.dialog_open() && new_sessions(&ui).is_empty());
     }
 
     #[test]
@@ -742,11 +779,28 @@ mod entries {
         ui.key(Key::Escape, Modifiers::NONE);
         ui.show(Action::NewTerminal);
         ui.text("checkout");
+        press(&mut ui, "More options");
+        ui.tab_to("NAME=value, one per line");
+        ui.text("API_KEY=hidden=1");
         press(&mut ui, "Prepare several");
         assert_eq!(ui.texts("Prepare several terminals").len(), 1);
+        assert_eq!((ui.texts("API_KEY").len(), ui.texts("hidden").len()), (1, 0));
+        ui.key(Key::Escape, Modifiers::NONE);
+        ui.show(Action::Compose);
         ui.key(Key::Enter, Modifiers::CTRL);
         let s = new_sessions(&ui).remove(0);
         assert_eq!((s.name.as_str(), s.cwd), ("checkout", Some(ui.dir.join("api"))));
+        assert_eq!(s.env["API_KEY"], "hidden=1");
+    }
+
+    #[test]
+    fn a_chosen_conversation_is_not_dropped_on_the_way_to_the_list() {
+        let mut ui = Ui::new();
+        ui.show(Action::NewTerminal);
+        press(&mut ui, "Choose existing");
+        press(&mut ui, "Prepare several");
+        assert_eq!(ui.texts("New terminal").len(), 1, "the dialog stays");
+        assert!(ui.texts("Prepare several terminals").is_empty());
     }
 
     #[test]
@@ -823,6 +877,9 @@ mod entries {
         press(&mut ui, "Start over");
         assert!(ui.texts("kept").is_empty());
         assert_eq!(ui.texts("Launch 1 terminal").len(), 1);
+        press(&mut ui, "Undo");
+        assert!(!ui.texts("kept").is_empty());
+        assert_eq!(ui.texts("Launch 2 terminals").len(), 1);
     }
 
     #[test]

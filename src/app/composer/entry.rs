@@ -1,12 +1,13 @@
 //! Terminals that are being prepared: what the user has filled in, before anything exists.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::claude::hooks;
 use crate::geometry::{Point, Rect};
 use crate::model::{Kind, Session};
 use crate::objects::MAX_TEXT;
-use crate::platform::shell::split_args;
+use crate::platform::shell::{is_safe_for_scripts, split_args};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Type {
@@ -47,6 +48,8 @@ pub struct Entry {
     pub prompt: String,
     /// Where the user wants its middle. Without it, Orbit finds a place.
     pub at: Option<Point>,
+    /// Can hold secrets: only the names are ever shown, and nothing is saved.
+    pub env: BTreeMap<String, String>,
 }
 
 /// A value that can be given to other entries.
@@ -148,6 +151,7 @@ impl Entry {
         if Part::Startup.fits(self.kind) {
             s.startup = filled(&self.startup);
         }
+        s.env.clone_from(&self.env);
         s.role = filled(&self.role);
         s.instructions = filled(&self.instructions);
         s.prompt = filled(&self.prompt);
@@ -200,6 +204,12 @@ impl List {
 
     pub fn push(&mut self, e: Entry) {
         self.insert(self.entries.len(), e);
+    }
+
+    /// One entry instead of all of them.
+    pub fn restart(&mut self, first: Entry) {
+        self.entries.clear();
+        self.push(first);
     }
 
     /// Another terminal like the current one, in another folder.
@@ -268,6 +278,14 @@ pub enum Folder {
     },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Program {
+    Missing,
+    Direct,
+    /// A `.cmd` or `.bat` file, started by cmd.exe.
+    Script,
+}
+
 /// The field a problem is shown under.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Spot {
@@ -292,7 +310,7 @@ pub struct Problem {
 /// session is checked again when its turn to start has come.
 pub struct Known<'a> {
     pub folder: &'a dyn Fn(&Path) -> Option<Folder>,
-    pub program: &'a dyn Fn(&str) -> Option<bool>,
+    pub program: &'a dyn Fn(&str) -> Option<Program>,
     pub claude_missing: bool,
     /// Names and working trees of the agents that already run.
     pub running: &'a [(String, PathBuf)],
@@ -352,11 +370,19 @@ pub fn problems(entries: &[Entry], known: &Known<'_>) -> Vec<Vec<Problem>> {
         } else if programs == [""] {
             Some("Enter a program to run".to_owned())
         } else {
-            let absent = programs.iter().all(|p| (known.program)(p) == Some(false));
+            let absent = programs.iter().all(|p| (known.program)(p) == Some(Program::Missing));
             absent.then(|| format!("{} was not found on this computer", e.kind().label()))
         };
         let model = claude && filled(&e.model).is_some_and(|m| !hooks::is_name(&m));
-        let args = if claude { hooks::check_extra(&split_args(&e.args)).err() } else { None };
+        let args = match e.kind {
+            Type::Claude => hooks::check_extra(&split_args(&e.args)).err(),
+            Type::Other if (known.program)(e.program()) == Some(Program::Script) => {
+                let mut unsafe_args = split_args(&e.args).into_iter().filter(|a| !is_safe_for_scripts(a));
+                let words = "The arguments of a script cannot contain \" % & | < > ^";
+                unsafe_args.next().map(|a| format!("{words}, as in {}", a.escape_debug()))
+            }
+            _ => None,
+        };
         let long = [&e.instructions, &e.prompt].into_iter().any(|t| t.len() > MAX_TEXT);
         [
             (Spot::Folder, folder.map(Into::into)),
@@ -524,7 +550,10 @@ mod tests {
         running: &[(String, PathBuf)],
         claude_missing: bool,
     ) -> Vec<Vec<(Spot, bool, String)>> {
-        let program = |p: &str| (p != "slow").then_some(!p.contains("missing"));
+        let program = |p: &str| {
+            let found = if p.contains("missing") { Program::Missing } else { Program::Direct };
+            (p != "slow").then_some(found)
+        };
         let known = Known { folder: &found, program: &program, claude_missing, running };
         let all = problems(entries, &known);
         all.into_iter().map(|e| e.into_iter().map(|p| (p.spot, p.blocks, p.words)).collect()).collect()

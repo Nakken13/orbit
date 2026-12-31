@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use parking_lot::Mutex;
 
-use super::entry::{Entry, Folder, Known, List, Problem, Type, names, problems};
+use super::entry::{Entry, Folder, Known, List, Problem, Program, Type, names, problems};
 use super::facts::{Answer, Facts, Question, Sample};
 use super::place::places;
 use crate::app::dialogs::Dialog;
@@ -75,6 +75,14 @@ impl Draft {
         self.undo = Some((before, self.list.clone()));
     }
 
+    pub(super) fn start_over(&mut self, first: Entry) {
+        self.change(|list| {
+            list.restart(first);
+            "Draft cleared".into()
+        });
+        self.fresh = self.list.clone();
+    }
+
     /// What was done since would be lost with it, so the offer ends with the next change.
     pub(super) fn drop_undo(&mut self) {
         if self.undo.as_ref().is_some_and(|(_, after)| after.entries != self.list.entries) {
@@ -119,9 +127,11 @@ impl App {
                 d
             }
             (None, first) => {
-                let list = List::new(first.unwrap_or_else(|| self.first_entry()));
+                let fresh = List::new(self.first_entry());
+                // What comes from the other dialog was typed, so it is kept like any draft.
+                let list = first.map_or_else(|| fresh.clone(), List::new);
                 Box::new(Draft {
-                    fresh: list.clone(),
+                    fresh,
                     list,
                     undo: None,
                     said: None,
@@ -217,7 +227,13 @@ impl App {
             .collect();
         let known = Known {
             folder: &|dir| self.folder_of(d, dir.to_owned()),
-            program: &|name| Some(self.program_of(d, name)?.is_some()),
+            program: &|name| {
+                Some(match self.program_of(d, name)? {
+                    None => Program::Missing,
+                    Some(p) if p.is_batch => Program::Script,
+                    Some(_) => Program::Direct,
+                })
+            },
             claude_missing: matches!(self.cli, CliState::Missing),
             running: &running,
         };
