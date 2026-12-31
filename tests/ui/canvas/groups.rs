@@ -389,3 +389,31 @@ fn a_copy_of_a_group_keeps_its_size_and_background() {
     let copy = ui.app.doc.current().groups[1].clone();
     assert!(copy.sized && copy.clear && (copy.rect.w, copy.rect.h) == (700.0, 500.0));
 }
+
+/// Collapsed groups in one place, so that all but the first go down.
+fn pile(ui: &mut Ui, n: usize, at: f64) {
+    let g = Group { collapsed: true, ..Group::empty("Pile", Rect::new(at, at, 900.0, 700.0)) };
+    let groups = (0..n).map(|i| Group { id: format!("g{i}"), ..g.clone() });
+    ui.app.doc.current_mut().groups.extend(groups);
+}
+
+#[test]
+fn a_box_that_goes_out_of_view_is_marked_at_the_edge_where_it_went() {
+    let mut ui = Ui::new();
+    let ids = ui.scenes(&[("question", Status::Question)]);
+    pile(&mut ui, 30, 0.0);
+    let w = ui.app.doc.current_mut();
+    w.session_mut(&ids[0]).unwrap().group = Some("g29".into());
+    w.camera = Camera { origin: point(-7000.0, -3000.0), zoom: 0.1 };
+    ui.settle();
+    let mark = ui.mark(0).expect("the last one is below the window");
+    assert!(mark.center().y > 850.0, "{mark:?}");
+}
+
+#[test]
+fn groups_at_absurd_places_do_not_stop_the_window() {
+    let mut ui = Ui::new();
+    pile(&mut ui, 2, 1e9);
+    ui.app.doc.current_mut().camera.zoom = 0.2;
+    ui.settle();
+}

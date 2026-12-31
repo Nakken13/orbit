@@ -401,7 +401,7 @@ impl Workspace {
     /// Free place for something new near a point, and in the group around that point. Other groups are
     /// taken: they may be there to keep their place free.
     pub fn free_slot(&self, size: (f64, f64), near: Point) -> Rect {
-        let groups = self.groups.iter().map(Group::shown).filter(|r| !r.contains(near));
+        let groups = self.groups.iter().filter(|g| !g.rect.contains(near)).map(Group::shown);
         free_slot(size, near, &self.items().map(|i| i.rect()).chain(groups).collect::<Vec<_>>())
     }
 
@@ -1224,6 +1224,14 @@ mod tests {
         let size = (300.0, 200.0);
         assert!(!w.free_slot(size, point(400.0, 50.0)).intersects(&review), "beside it");
         assert_eq!(w.free_slot(size, point(400.0, 400.0)), Rect::new(250.0, 300.0, 300.0, 200.0));
+        w.groups[0].collapsed = true;
+        let middle = Rect::new(5.0, 125.0, 790.0, 550.0);
+        assert_eq!(
+            w.free_slot((790.0, 550.0), point(400.0, 400.0)),
+            middle,
+            "collapsed, it has the same room"
+        );
+        w.groups[0].collapsed = false;
         // What does not fit any more in one group does not go to another one.
         w.sessions.push(Session::new("s", Kind::Cmd, None, Rect::new(0.0, -500.0, 800.0, 500.0)));
         w.groups.push(Group::empty("Full", Rect::new(-20.0, -556.0, 840.0, 576.0)));

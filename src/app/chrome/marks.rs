@@ -32,8 +32,7 @@ pub(in crate::app) fn at_edge(frame: Rect, panel: Option<Rect>, to: Pos2) -> Pos
 impl App {
     /// Marks at the window edge for terminals outside the view that need the user.
     pub(super) fn offscreen_marks(&mut self, ctx: &Context, queue: &[Attention]) {
-        let (camera, w) = (self.doc.current().camera, self.doc.current());
-        let view = camera.visible(self.view.w, self.view.h);
+        let w = self.doc.current();
         let half = icon::HIT / 2.0;
         let bars = bar::EDGE + bar::HEIGHT + space::S + half;
         let launch = if self.launch.shown { bar::HEIGHT + space::M } else { 0.0 };
@@ -61,11 +60,11 @@ impl App {
                 None => s.rect,
             };
             let larger = boxes.iter().find(|(g, _)| s.group.as_ref() == Some(&g.id));
-            if larger.map_or_else(|| r.intersects(&view), |(_, on_screen)| on_screen.intersects(window)) {
+            let drawn = larger.map_or_else(|| self.screen_rect(r), |b| b.1);
+            if drawn.intersects(window) {
                 continue;
             }
-            let c = camera.to_screen(r.center());
-            let mut at = at_edge(frame, panel, pos2(c.x as f32, c.y as f32));
+            let mut at = at_edge(frame, panel, drawn.center());
             if let Some(r) = toolbar.filter(|r| r.contains(at)) {
                 at.y = r.top();
             }

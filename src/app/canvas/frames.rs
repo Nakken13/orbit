@@ -39,8 +39,10 @@ impl App {
         for g in groups {
             let r = self.screen_rect(g.shown());
             let mut r = Rect::from_min_size(r.min, r.size().max(COLLAPSED_MIN));
-            while let Some((_, other)) = placed.iter().find(|(_, o)| o.expand(space::XS / 2.0).intersects(r))
-            {
+            // Each step passes one of them for good, except where numbers are too large to be exact.
+            for _ in 0..placed.len() {
+                let touches = |(_, o): &&(&Group, Rect)| o.expand(space::XS / 2.0).intersects(r);
+                let Some((_, other)) = placed.iter().find(touches) else { break };
                 r = r.translate(vec2(0.0, other.bottom() + space::XS - r.top()));
             }
             placed.push((g, r));
