@@ -158,6 +158,103 @@ pub struct Launch<'a> {
     pub conversation: &'a Conversation,
     pub model: Option<&'a str>,
     pub effort: Option<&'a str>,
+    /// Options of the user, see [`check_extra`].
+    pub extra: &'a [String],
+}
+
+/// Refuses what would send a prompt or instructions, or contradict what Orbit passes itself.
+///
+/// Claude Code reads a word that belongs to no option as a prompt. Which options take a word is known for
+/// those below only, so any other one must be written as `--option=value`.
+pub fn check_extra(args: &[String]) -> Result<(), String> {
+    // How many of the next words may belong to the option.
+    let mut room = 0_usize;
+    for a in args {
+        // Harmless for a program, but Claude Code can be a script, and those are read by cmd.exe.
+        if a.contains(|c: char| c.is_control() || "\"%&|<>^".contains(c)) {
+            return Err(format!("Arguments cannot contain \" % & | < > ^, as in {}", a.escape_debug()));
+        }
+        if !a.starts_with('-') {
+            if room == 0 {
+                return Err(format!(
+                    "\"{a}\" would be sent as a prompt. Write options as --option=value, and text in Prompt"
+                ));
+            }
+            room -= 1;
+            continue;
+        }
+        let (name, value) = a.split_once('=').map_or((a.as_str(), None), |(name, v)| (name, Some(v)));
+        let sends = (name.starts_with("--append-") || name.starts_with("--system-prompt"))
+            && name != "--system-prompt-snapshot";
+        if sends || SENDING.contains(&name) {
+            return Err(format!("{name} would send text or run without this window"));
+        }
+        if OWN.contains(&name) {
+            return Err(format!("{name} is set by Orbit"));
+        }
+        let short = !name.starts_with("--");
+        if name == "--" || (short && (value.is_some() || !SHORT.contains(&name))) {
+            return Err(format!("{a} is not an option that Orbit knows. Use its long name"));
+        }
+        room = match name {
+            _ if value.is_some() => 0,
+            n if ONE_VALUE.contains(&n) => 1,
+            n if VALUES.contains(&n) => usize::MAX,
+            _ => 0,
+        };
+    }
+    Ok(())
+}
+
+const SENDING: &[&str] = &["-p", "--print", "--bg", "--background", "--cloud", "--remote"];
+/// Those that Orbit passes, or that choose a conversation in its place.
+const OWN: &[&str] = &[
+    "--settings",
+    "--session-id",
+    "--resume",
+    "-r",
+    "--continue",
+    "-c",
+    "--from-pr",
+    "--teleport",
+    "--model",
+    "--effort",
+];
+const SHORT: &[&str] = &["-d", "-h", "-n", "-v", "-w"];
+const ONE_VALUE: &[&str] = &[
+    "--agent",
+    "--agents",
+    "--autocompact",
+    "--debug",
+    "-d",
+    "--debug-file",
+    "--fallback-model",
+    "--name",
+    "-n",
+    "--permission-mode",
+    "--plugin-dir",
+    "--plugin-url",
+    "--remote-control",
+    "--setting-sources",
+    "--system-prompt-snapshot",
+    "--worktree",
+    "-w",
+];
+const VALUES: &[&str] = &[
+    "--add-dir",
+    "--allowedTools",
+    "--allowed-tools",
+    "--betas",
+    "--disallowedTools",
+    "--disallowed-tools",
+    "--mcp-config",
+    "--tools",
+];
+
+/// Whether this can be the value of `--model` or `--effort`.
+pub fn is_name(v: &str) -> bool {
+    v.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && v.chars().all(|c| c.is_ascii_alphanumeric() || "-_.[]:/@".contains(c))
 }
 
 /// CLI arguments. Every value is a separate argument and validated, never shell-interpolated.
@@ -176,14 +273,15 @@ pub fn arguments(l: &Launch) -> Result<Vec<OsString>, String> {
     }
     for (flag, value) in [("--model", l.model), ("--effort", l.effort)] {
         if let Some(v) = value.map(str::trim).filter(|v| !v.is_empty()) {
-            let valid = v.starts_with(|c: char| c.is_ascii_alphanumeric())
-                && v.chars().all(|c| c.is_ascii_alphanumeric() || "-_.[]:/@".contains(c));
-            if !valid {
+            if !is_name(v) {
                 return Err(format!("Invalid value for {flag}"));
             }
             args.extend([flag.into(), v.into()]);
         }
     }
+    check_extra(l.extra)?;
+    // Last, so that none of them takes an option of Orbit for its value.
+    args.extend(l.extra.iter().map(Into::into));
     Ok(args)
 }
 
@@ -257,16 +355,105 @@ mod tests {
     fn arguments_are_validated_and_never_dangerous() {
         let id = crate::platform::uuid_v4();
         let conv = Conversation::New(id.clone());
-        let l = Launch { settings: None, conversation: &conv, model: Some("opus"), effort: Some("high") };
+        let l = Launch {
+            settings: None,
+            conversation: &conv,
+            model: Some("opus"),
+            effort: Some("high"),
+            extra: &[],
+        };
         let args = arguments(&l).unwrap();
         assert_eq!(args, ["--session-id", &id, "--model", "opus", "--effort", "high"]);
         for bad in ["--dangerously-skip-permissions", "a b", "x&calc", "\"q"] {
-            let l = Launch { settings: None, conversation: &conv, model: Some(bad), effort: None };
+            let l =
+                Launch { settings: None, conversation: &conv, model: Some(bad), effort: None, extra: &[] };
             assert!(arguments(&l).is_err(), "{bad}");
         }
         let bad = Conversation::Resume("not-a-uuid".into());
-        assert!(
-            arguments(&Launch { settings: None, conversation: &bad, model: None, effort: None }).is_err()
-        );
+        let l = Launch { settings: None, conversation: &bad, model: None, effort: None, extra: &[] };
+        assert!(arguments(&l).is_err());
+    }
+
+    fn extra(args: &[&str]) -> Result<Vec<OsString>, String> {
+        let conversation = Conversation::New("0f8fad5b-d9cb-469f-a165-70867728950e".into());
+        let extra: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
+        let l =
+            Launch { settings: None, conversation: &conversation, model: None, effort: None, extra: &extra };
+        arguments(&l)
+    }
+
+    #[test]
+    fn options_of_the_user_come_last_and_unchanged() {
+        for good in [
+            &["--verbose"][..],
+            &["--add-dir", r"C:\work\shared files", "../docs", "--permission-mode", "plan"],
+            &["--allowedTools", "Bash(git *)", "Edit", "--ide"],
+            &["--mcp-config=servers.json", "--debug", "hooks"],
+            &["--option-of-a-later-version", "--another=value"],
+        ] {
+            let args = extra(good).unwrap();
+            assert_eq!(args[..2], ["--session-id", "0f8fad5b-d9cb-469f-a165-70867728950e"]);
+            assert_eq!(args[2..], *good);
+        }
+    }
+
+    #[test]
+    fn nothing_that_could_be_a_prompt_is_passed() {
+        for prompt in [
+            &["fix the login"][..],
+            &["--verbose", "fix the login"],
+            &["--permission-mode", "plan", "fix the login"],
+            &["--option-of-a-later-version", "fix the login"],
+            &["--add-dir=docs", "fix the login"],
+            &["--", "fix the login"],
+            &["-"],
+            &[""],
+            &["mcp"],
+        ] {
+            assert!(extra(prompt).is_err(), "{prompt:?}");
+        }
+    }
+
+    #[test]
+    fn options_that_send_or_contradict_orbit_are_refused_by_name() {
+        for option in [
+            "-p",
+            "--print",
+            "--append-system-prompt",
+            "--append-system-prompt-file",
+            "--system-prompt",
+            "--system-prompt-file",
+            "--append-subagent-system-prompt",
+            "--bg",
+            "--background",
+            "--cloud",
+            "--remote",
+            "--settings",
+            "--session-id",
+            "--resume",
+            "-r",
+            "--continue",
+            "-c",
+            "--from-pr",
+            "--teleport",
+            "--model",
+            "--effort",
+        ] {
+            for args in [vec![option.to_owned()], vec![format!("{option}=x")]] {
+                let args: Vec<&str> = args.iter().map(String::as_str).collect();
+                let why = extra(&args).unwrap_err();
+                assert!(why.contains(option), "{option}: {why}");
+            }
+        }
+        // Several letters behind one dash would hide the one that prints.
+        assert!(extra(&["-dp"]).is_err());
+    }
+
+    #[test]
+    fn a_command_script_could_read_no_option_as_a_command() {
+        for bad in ["a&calc", "a|b", "a>b", "%PATH%", "a^b", "a\"b", "a\nb"] {
+            assert!(extra(&["--add-dir", bad]).is_err(), "{bad}");
+            assert!(extra(&[&format!("--add-dir={bad}")]).is_err(), "{bad}");
+        }
     }
 }

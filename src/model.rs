@@ -54,6 +54,17 @@ pub struct Session {
     pub model: Option<String>,
     #[serde(default)]
     pub effort: Option<String>,
+    /// Options for Claude Code that have no field of their own. Another program has its own in `kind`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub args: Vec<String>,
+    /// What this session is for, in a few words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    /// Texts for the user to insert. Orbit never sends them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instructions: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<String>,
     /// Claude conversation reported by Claude itself, once it contains a turn.
     #[serde(default)]
     pub conversation: Option<String>,
@@ -78,6 +89,10 @@ impl Session {
             startup: None,
             model: None,
             effort: None,
+            args: Vec::new(),
+            role: None,
+            instructions: None,
+            prompt: None,
             conversation: None,
             rect,
             group: None,
@@ -689,6 +704,26 @@ mod tests {
         w.sessions[0].env.insert("API_KEY".into(), "hunter2".into());
         let d = Document { workspaces: vec![w], ..Document::default() };
         assert!(!serde_json::to_string(&d).unwrap().contains("hunter2"));
+    }
+
+    #[test]
+    fn what_the_composer_adds_to_a_session_is_saved_only_when_it_is_there() {
+        let old = r#"{"id":"0f8fad5b-d9cb-469f-a165-70867728950e","name":"api","kind":"claude","cwd":null,
+            "startup":null,"model":"opus","effort":null,"conversation":null,
+            "rect":{"x":0.0,"y":0.0,"w":700.0,"h":400.0},"group":null}"#;
+        let mut s: Session = serde_json::from_str(old).unwrap();
+        assert_eq!((s.model.as_deref(), s.args.len()), (Some("opus"), 0));
+        let same: serde_json::Value = serde_json::from_str(old).unwrap();
+        assert_eq!(serde_json::to_value(&s).unwrap(), same);
+
+        s.args = vec!["--verbose".into()];
+        s.role = Some("Reviewer".into());
+        s.instructions = Some("Read the plan first.\nThen wait.".into());
+        s.prompt = Some("Review the last commit".into());
+        let read: Session = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(read, s);
+        let copy = s.duplicate();
+        assert_eq!((copy.args, copy.role, copy.prompt), (s.args, s.role, s.prompt));
     }
 
     #[test]

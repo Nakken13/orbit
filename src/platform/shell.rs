@@ -87,6 +87,42 @@ pub fn quote_arg(arg: &str, out: &mut String) {
     out.push('"');
 }
 
+/// Arguments of a typed line, by the rules that [`quote_arg`] writes for.
+pub fn split_args(line: &str) -> Vec<String> {
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::UI::Shell::CommandLineToArgvW;
+    // The first word is read by other rules, those of the name of a program.
+    let line = wide(format!("x {}", line.replace(['\r', '\n'], " ")));
+    let mut count = 0;
+    // SAFETY: the line ends with a zero. The result holds `count` texts that also do, and is freed once.
+    unsafe {
+        let all = CommandLineToArgvW(line.as_ptr(), &mut count);
+        if all.is_null() {
+            return Vec::new();
+        }
+        let read = |i: usize| {
+            let text = *all.add(i);
+            let len = (0..).take_while(|n| *text.add(*n) != 0).count();
+            String::from_utf16_lossy(std::slice::from_raw_parts(text, len))
+        };
+        let args = (1..count as usize).map(read).collect();
+        LocalFree(all.cast());
+        args
+    }
+}
+
+/// The line that [`split_args`] reads as these arguments.
+pub fn join_args<'a>(args: impl IntoIterator<Item = &'a str>) -> String {
+    let mut line = String::new();
+    for a in args {
+        if !line.is_empty() {
+            line.push(' ');
+        }
+        quote_arg(a, &mut line);
+    }
+    line
+}
+
 fn shell_open(file: &std::ffi::OsStr) -> bool {
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
@@ -185,6 +221,20 @@ mod tests {
         assert!(is_safe_url("https://example.com/a?b=c"));
         for bad in ["file:///c:/x.exe", "calc.exe", "https://a b", "javascript:1", "HTTP:"] {
             assert!(!is_safe_url(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_typed_line_and_its_arguments_are_the_same_thing() {
+        let split = |line: &str| split_args(line);
+        assert_eq!(split(""), [""; 0]);
+        assert_eq!(split("  "), [""; 0]);
+        assert_eq!(split(" run  dev "), ["run", "dev"]);
+        assert_eq!(split(r#"--add-dir "C:\my files" --ide"#), ["--add-dir", r"C:\my files", "--ide"]);
+        assert_eq!(split(r#"--tools "" x"#), ["--tools", "", "x"]);
+        assert_eq!(split("one\ntwo"), ["one", "two"]);
+        for args in [&["a b", r"C:\dir\", r"C:\my dir\", "say \"hi\"", ""][..], &["-c", "print('x')"]] {
+            assert_eq!(split(&join_args(args.iter().copied())), args);
         }
     }
 }

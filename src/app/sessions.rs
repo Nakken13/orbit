@@ -176,6 +176,7 @@ impl App {
                     conversation: &conversation,
                     model: s.model.as_deref(),
                     effort: s.effort.as_deref(),
+                    extra: &s.args,
                 })?;
                 (cli.launch.clone(), args)
             }
