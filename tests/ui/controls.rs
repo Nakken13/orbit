@@ -606,8 +606,9 @@ fn enter_creates_no_worktree_before_the_repository_is_trusted() {
 fn a_list_gets_its_height_back_when_it_has_more_rows_again() {
     let mut ui = Ui::new();
     ui.show(Action::Palette);
-    let rows = |ui: &Ui| ui.flat().iter().filter(|(_, s)| matches!(s, Shape::Text(_))).count();
-    let all = rows(&ui);
+    ui.settle();
+    let all = ui.page();
+    assert!(all.iter().any(|t| t.2 > 300), "{all:?}");
     ui.text("zzzz");
     ui.settle();
     assert_eq!(ui.texts("Nothing matches").len(), 1);
@@ -615,9 +616,7 @@ fn a_list_gets_its_height_back_when_it_has_more_rows_again() {
         ui.key(Key::Backspace, Modifiers::NONE);
     }
     ui.settle();
-    assert_eq!(rows(&ui), all);
-    let last = ui.texts("Zoom")[0];
-    assert!(last.y > 300.0, "{last:?}");
+    assert_eq!(ui.page(), all);
 }
 
 #[test]
@@ -929,6 +928,12 @@ fn what_changes_is_drawn_without_waiting_for_the_pointer() {
     for action in [Action::NewTerminal, Action::Settings, Action::Palette, Action::Compose] {
         ui.app.trigger(action);
         ui.frame(vec![]);
+        if action == Action::Compose {
+            // Threads look at the computer, and their answers would come during the comparison.
+            ui.wait_text("--session-id");
+            ui.key(Key::D, Modifiers::CTRL);
+            ui.wait_text("Also used by");
+        }
         check(&mut ui, action.label());
         match action {
             Action::NewTerminal => ui.click(ui.texts("More options")[0]),
