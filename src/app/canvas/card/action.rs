@@ -1,0 +1,179 @@
+//! What a card offers: buttons of a terminal that does not run, and the one action of a preview.
+
+use std::time::{Duration, Instant};
+
+use eframe::egui::{Align, Pos2, Rect, Ui, Vec2, pos2, vec2};
+
+use crate::app::canvas::input::Gesture;
+use crate::app::controls::{Button, DIALOG_BUTTON};
+use crate::app::status::{Kind, Status};
+use crate::app::{App, Start};
+use crate::geometry::Detail;
+use crate::model::Session;
+use crate::settings::Action;
+use crate::theme::space;
+
+/// Time and distance between the two presses of a double click, as on the canvas.
+const DOUBLE: (Duration, f32) = (Duration::from_millis(400), 5.0);
+
+/// Press of an action that brings the user to a terminal. It may be the first of a double click.
+pub struct Pressed {
+    id: String,
+    at: Pos2,
+    when: Instant,
+}
+
+/// The one thing to do about a preview.
+pub(super) fn offer(s: &Session, status: &Status) -> Option<&'static str> {
+    let resumes = s.kind.is_claude() && s.conversation.is_some();
+    match status.kind {
+        Kind::Launching => None,
+        Kind::Failed => Some("Try again"),
+        Kind::Stopped | Kind::Exited if resumes => Some("Resume"),
+        Kind::Stopped => Some("Start"),
+        Kind::Exited => Some("Restart"),
+        _ if status.asks() => Some("Answer"),
+        _ => Some("Focus"),
+    }
+}
+
+impl App {
+    /// Action of the preview under the pointer. It covers the ends of the last rows and moves none.
+    pub(super) fn paint_action(&mut self, ui: &mut Ui, s: &Session, r: Rect, status: &Status) {
+        let still = !self.camera_flying() && matches!(self.canvas.gesture, Gesture::None);
+        let Some(label) = offer(s, status).filter(|_| still && self.terminal(&s.id).is_some()) else {
+            return;
+        };
+        let button =
+            if status.asks() && status.alerting() { Button::main(label) } else { Button::new(label) };
+        let button = button.at_least(vec2(0.0, DIALOG_BUTTON.y));
+        let room = super::preview::body(r).shrink(space::S);
+        let size = button.measure(ui.painter());
+        let place = Rect::from_min_size(room.max - size, size);
+        if !room.contains_rect(place) {
+            return;
+        }
+        let resp = self.frame_button(ui, place, &s.id, label);
+        button.paint(ui, &resp);
+        if resp.clicked() {
+            self.act(s, label, resp.interact_pointer_pos());
+        }
+        if label == "Answer" {
+            resp.on_hover_text("Goes to the terminal, where you answer. Orbit sends nothing.");
+        }
+    }
+
+    /// Row of text buttons inside a frame, centred on `at` or ending there.
+    pub(super) fn button_row(
+        &mut self,
+        ui: &mut Ui,
+        s: &Session,
+        at: Pos2,
+        align: Align,
+        labels: &[&'static str],
+    ) {
+        let high = DIALOG_BUTTON.y;
+        let main = self.detail_of(&s.id) == Detail::Interactive;
+        let buttons: Vec<Button<'_>> = labels
+            .iter()
+            .enumerate()
+            .map(|(i, l)| if i == 0 && main { Button::main(l) } else { Button::new(l) })
+            .map(|b| b.at_least(vec2(0.0, high)))
+            .collect();
+        let widths: Vec<f32> = buttons.iter().map(|b| b.measure(ui.painter()).x + 2.0 * space::XS).collect();
+        let total: f32 = widths.iter().sum::<f32>() + space::S * (labels.len() as f32 - 1.0);
+        let mut x = at.x - if align == Align::Max { total } else { total / 2.0 };
+        let row = Rect::from_min_size(pos2(x, at.y - high / 2.0), vec2(total, high));
+        if self.holds_level(s) && !self.screen_rect(s.rect).contains_rect(row) {
+            return;
+        }
+        for ((label, button), w) in labels.iter().zip(buttons).zip(widths) {
+            let r = Rect::from_min_size(pos2(x, at.y - high / 2.0), vec2(w, high));
+            x += w + space::S;
+            let resp = self.frame_button(ui, r, &s.id, label);
+            button.paint(ui, &resp);
+            if resp.clicked() {
+                self.act(s, label, resp.interact_pointer_pos());
+            }
+        }
+    }
+
+    fn act(&mut self, s: &Session, label: &str, at: Option<Pos2>) {
+        self.give_keyboard(&s.id);
+        match label {
+            "Focus" | "Answer" => {
+                self.canvas.pressed = at.map(|at| Pressed { id: s.id.clone(), at, when: Instant::now() });
+                self.select_only(&s.id);
+                // Not now: the cards after this one would be drawn by another camera.
+                self.actions.push(Action::FocusTerminal);
+            }
+            "Resume conversation" | "Resume" => self.start(&s.id, Start::Resume),
+            "Settings" => self.actions.push(Action::Settings),
+            "Try again" => {
+                if s.kind.is_claude() {
+                    self.find_cli();
+                }
+                self.start(&s.id, if s.conversation.is_some() { Start::Resume } else { Start::Fresh });
+            }
+            _ => self.start(&s.id, Start::Fresh),
+        }
+        self.ctx.request_repaint();
+    }
+
+    /// The second press of a double click on an action stops the flight that the first one began, and could
+    /// press something in the program that is by then under the pointer. The flight goes on instead.
+    pub(super) fn hold_second_press(&mut self, ui: &Ui, s: &Session) {
+        let Some(first) = self.canvas.pressed.as_ref().filter(|f| f.id == s.id) else { return };
+        let left = DOUBLE.0.saturating_sub(first.when.elapsed());
+        if left.is_zero() {
+            self.canvas.pressed = None;
+            return;
+        }
+        let near = Rect::from_center_size(first.at, Vec2::splat(2.0 * DOUBLE.1));
+        self.canvas.buttons.push(near);
+        // Without a frame at the end, the area would stay closed to a later click.
+        ui.ctx().request_repaint_after(left);
+        let at = ui.input(|i| i.pointer.primary_pressed().then(|| i.pointer.interact_pos()).flatten());
+        if at.is_some_and(|at| near.contains(at)) {
+            self.actions.push(Action::FocusTerminal);
+            self.ctx.request_repaint();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::geometry::Rect as World;
+    use crate::model::Kind as Program;
+
+    #[test]
+    fn each_state_offers_one_action() {
+        let session = |kind, conversation: Option<&str>| {
+            let mut s = Session::new("a", kind, None, World::new(0.0, 0.0, 1.0, 1.0));
+            s.conversation = conversation.map(Into::into);
+            s
+        };
+        let agent = session(Program::Claude, Some("c"));
+        let new = session(Program::Claude, None);
+        let shell = session(Program::Custom { program: "p".into(), args: vec![] }, None);
+        for (s, kind, want) in [
+            (&agent, Kind::Permission, Some("Answer")),
+            (&agent, Kind::Question, Some("Answer")),
+            (&agent, Kind::Error, Some("Focus")),
+            (&agent, Kind::Limited, Some("Focus")),
+            (&agent, Kind::Finished, Some("Focus")),
+            (&agent, Kind::Working, Some("Focus")),
+            (&shell, Kind::Shell, Some("Focus")),
+            (&agent, Kind::Exited, Some("Resume")),
+            (&new, Kind::Exited, Some("Restart")),
+            (&shell, Kind::Exited, Some("Restart")),
+            (&agent, Kind::Stopped, Some("Resume")),
+            (&new, Kind::Stopped, Some("Start")),
+            (&agent, Kind::Failed, Some("Try again")),
+            (&agent, Kind::Launching, None),
+        ] {
+            assert_eq!(offer(s, &Status::plain(kind, "")), want, "{kind:?}");
+        }
+    }
+}

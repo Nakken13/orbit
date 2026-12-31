@@ -1,17 +1,21 @@
 //! Body of a terminal frame: the terminal, or what replaces it.
 
 use alacritty_terminal::grid::Dimensions;
-use eframe::egui::{self, Align, Painter, Pos2, Rect, Shape, Ui, Vec2, pos2, vec2};
+use eframe::egui::{self, Align, Painter, Rect, Shape, Ui, Vec2, pos2, vec2};
 
-use crate::app::controls::{Button, DIALOG_BUTTON};
+use super::{action, preview};
 use crate::app::status::{Kind as StatusKind, Status};
 use crate::app::widgets::{elided, line, text};
-use crate::app::{App, CliState, HEADER, PAD, Start};
+use crate::app::{App, CliState};
 use crate::geometry::Detail;
 use crate::model::Session;
-use crate::terminal::render::{CursorLook, Spec, cell_size, last_content_row};
+use crate::terminal::render::{CursorLook, Spec};
 use crate::theme::size::{self, Size};
 use crate::theme::{self, border, radius, space};
+
+/// Under these heights of its body, a preview without a terminal has no title, then nothing but its button.
+const TWO_LINES: f32 = 92.0;
+const ONLY_BUTTON: f32 = 62.0;
 
 impl App {
     #[allow(clippy::too_many_arguments)]
@@ -29,53 +33,55 @@ impl App {
     ) {
         let body = Rect::from_min_max(pos2(r.left() + 1.0, r.top() + header + 1.0), r.max - Vec2::splat(1.0));
         if self.terminal(&s.id).is_none() {
-            self.paint_placeholder(ui, p, s, body, status);
+            self.paint_placeholder(ui, p, s, body, level, status);
             return;
         }
         let ended = status.kind == StatusKind::Exited && !self.live[&s.id].running();
-        let ppp = p.ctx().pixels_per_point();
-        let z = self.zoom();
-        let snap = |v: f32| (v * ppp).round() / ppp;
         let keyboard = active && self.keyboard_target(ui.ctx()).is_some() && ui.input(|i| i.focused);
         let clip = p.with_clip_rect(body.intersect(area));
-        let flying = self.camera_flying();
-        let origin;
-        let live = self.live.get_mut(&s.id).expect("checked above");
-        let term = live.term.as_ref().expect("checked above");
-        let grid = term.size();
-        let spec = if level == Detail::Interactive {
-            origin = pos2(snap(r.left() + PAD as f32 * z), snap(r.top() + (HEADER + PAD) as f32 * z));
+        if level == Detail::Interactive {
             let cursor = match (ended, keyboard) {
                 (true, _) => CursorLook::None,
                 (_, true) => CursorLook::Solid,
                 _ => CursorLook::Hollow,
             };
-            Spec::new(self.cell * z, self.ratio, ppp, grid.rows.into(), grid.cols.into(), cursor)
+            self.paint_terminal(&clip, s, r, cursor);
         } else {
-            // Readable excerpt: the newest lines at a fixed, legible size.
-            let inner = body.shrink(space::S);
-            let cell = cell_size(size::CAPTION.points(), self.ratio).max(self.cell * z);
-            let rows = ((inner.height() / cell.y) as usize).clamp(1, grid.rows.into());
-            let cols = ((inner.width() / cell.x).ceil() as usize).clamp(1, grid.cols.into());
-            origin = pos2(snap(inner.left()), snap(inner.top()));
-            let mut spec = Spec::new(cell, self.ratio, ppp, rows, cols, CursorLook::None);
-            spec.first = (term.with(|t| last_content_row(t)) + 1).saturating_sub(rows);
-            spec
-        };
-        let moving = level == Detail::Interactive && flying;
-        let generation = term.generation();
-        let mesh = live.mesh.get(origin, generation, spec, moving, &mut self.glyphs, &self.ctx, term);
-        clip.add(Shape::Mesh(mesh));
+            self.paint_excerpt(&clip, s, r);
+        }
+        let term = self.terminal(&s.id).expect("checked above");
         let (offset, history) = term.with(|t| (t.grid().display_offset(), t.grid().history_size()));
         if offset > 0 {
-            scroll_mark(&clip, body, offset, history, grid.rows.into());
+            scroll_mark(&clip, body, offset, history, term.size().rows.into());
         }
         if keyboard {
             self.place_ime(ui, s, body);
         }
-        if ended {
+        if ended && level == Detail::Interactive {
             self.paint_ended(ui, p, s, body, status);
         }
+    }
+
+    fn paint_terminal(&mut self, p: &Painter, s: &Session, r: Rect, cursor: CursorLook) {
+        let (ppp, origin, flying) =
+            (p.ctx().pixels_per_point(), self.content_origin(s), self.camera_flying());
+        let cell = self.cell * self.zoom();
+        let live = self.live.get_mut(&s.id).expect("it has a terminal");
+        let term = live.term.as_ref().expect("it has a terminal");
+        let grid = term.size();
+        let spec = Spec::new(cell, self.ratio, ppp, grid.rows.into(), grid.cols.into(), cursor);
+        let generation = term.generation();
+        let mesh = live.mesh.get(origin, generation, spec, flying, &mut self.glyphs, &self.ctx, term);
+        let mut p = p.clone();
+        let from = preview::origin(r, ppp);
+        if let Some((excerpt, part)) = self.canvas.previews.leaving(live.run, from, self.glyphs.epoch()) {
+            let mut old = p.clone();
+            old.multiply_opacity(1.0 - part);
+            old.add(Shape::Mesh(excerpt));
+            p.multiply_opacity(part);
+            p.ctx().request_repaint();
+        }
+        p.add(Shape::Mesh(mesh));
     }
 
     /// Tells the input method where the cursor is, which also enables composition.
@@ -94,7 +100,15 @@ impl App {
         });
     }
 
-    fn paint_placeholder(&mut self, ui: &mut Ui, p: &Painter, s: &Session, body: Rect, status: &Status) {
+    fn paint_placeholder(
+        &mut self,
+        ui: &mut Ui,
+        p: &Painter,
+        s: &Session,
+        body: Rect,
+        level: Detail,
+        status: &Status,
+    ) {
         let p = p.with_clip_rect(body.intersect(p.clip_rect()));
         let c = body.center();
         let width = body.width() - 2.0 * space::L;
@@ -102,30 +116,44 @@ impl App {
             let g = elided(&p, t, theme::ui_font(size), color, width);
             p.galley(pos2(c.x - g.size().x / 2.0, y - g.size().y / 2.0), g, color);
         };
-        match status.kind {
+        let (title, reason, color, buttons): (_, _, _, &[&str]) = match status.kind {
             StatusKind::Launching => {
-                row(c.y, &format!("Opening {}", s.kind.label()), size::BODY, theme::SECONDARY)
+                row(c.y, &format!("Opening {}", s.kind.label()), size::BODY, theme::SECONDARY);
+                return;
             }
             StatusKind::Failed => {
-                row(c.y - 26.0, "This terminal could not start", size::STRONG, theme::TEXT);
-                row(c.y - 4.0, &status.reason, size::SMALL, theme::SECONDARY);
                 let missing = s.kind.is_claude() && matches!(self.cli, CliState::Missing);
                 let buttons: &[&str] = if missing { &["Try again", "Settings"] } else { &["Try again"] };
-                self.button_row(ui, s, pos2(c.x, c.y + 30.0), Align::Center, buttons);
+                ("This terminal could not start", Some(status.reason.clone()), theme::SECONDARY, buttons)
             }
             _ => {
-                row(c.y - 24.0, "Not running", size::STRONG, theme::TEXT);
-                if let Some(d) = &s.cwd {
-                    row(c.y - 3.0, &d.display().to_string(), size::SMALL, theme::MUTED);
-                }
-                let buttons: &[&str] = if s.kind.is_claude() && s.conversation.is_some() {
-                    &["Resume conversation", "Start new"]
-                } else {
-                    &["Start"]
-                };
-                self.button_row(ui, s, pos2(c.x, c.y + 28.0), Align::Center, buttons);
+                let resumes = s.kind.is_claude() && s.conversation.is_some();
+                let buttons: &[&str] =
+                    if resumes { &["Resume conversation", "Start new"] } else { &["Start"] };
+                ("Not running", s.cwd.as_ref().map(|d| d.display().to_string()), theme::MUTED, buttons)
             }
+        };
+        let one = action::offer(s, status);
+        let preview = level == Detail::Preview;
+        let buttons = if preview { one.as_slice() } else { buttons };
+        // The header of a small preview says the title too. The button is the last to go.
+        let (title, reason) = match body.height() {
+            h if preview && h < ONLY_BUTTON => (None, None),
+            h if preview && h < TWO_LINES => (None, reason),
+            _ => (Some(title), reason),
+        };
+        let middle = match (&title, &reason) {
+            (Some(_), _) => c.y + 28.0,
+            (None, Some(_)) => c.y + 10.0,
+            (None, None) => c.y,
+        };
+        if let Some(title) = title {
+            row(middle - 53.0, title, size::STRONG, theme::TEXT);
         }
+        if let Some(reason) = reason {
+            row(middle - 31.0, &reason, size::SMALL, color);
+        }
+        self.button_row(ui, s, pos2(c.x, middle), Align::Center, buttons);
     }
 
     fn paint_ended(&mut self, ui: &mut Ui, p: &Painter, s: &Session, body: Rect, status: &Status) {
@@ -146,47 +174,6 @@ impl App {
         let resume = s.kind.is_claude() && s.conversation.is_some();
         let buttons: &[&str] = if resume { &["Resume conversation", "Start new"] } else { &["Restart"] };
         self.button_row(ui, s, pos2(bar.right() - space::M, bar.center().y), Align::Max, buttons);
-    }
-
-    /// Row of text buttons inside a frame, centred on `at` or ending there.
-    fn button_row(&mut self, ui: &mut Ui, s: &Session, at: Pos2, align: Align, labels: &[&'static str]) {
-        let high = DIALOG_BUTTON.y;
-        let buttons: Vec<Button<'_>> = labels
-            .iter()
-            .enumerate()
-            .map(|(i, l)| if i == 0 { Button::main(l) } else { Button::new(l) }.at_least(vec2(0.0, high)))
-            .collect();
-        let widths: Vec<f32> = buttons.iter().map(|b| b.measure(ui.painter()).x + 2.0 * space::XS).collect();
-        let total: f32 = widths.iter().sum::<f32>() + space::S * (labels.len() as f32 - 1.0);
-        let mut x = at.x - if align == Align::Max { total } else { total / 2.0 };
-        let row = Rect::from_min_size(pos2(x, at.y - high / 2.0), vec2(total, high));
-        if self.holds_level(s) && !self.screen_rect(s.rect).contains_rect(row) {
-            return;
-        }
-        for ((label, button), w) in labels.iter().zip(buttons).zip(widths) {
-            let r = Rect::from_min_size(pos2(x, at.y - high / 2.0), vec2(w, high));
-            x += w + space::S;
-            let resp = self.frame_button(ui, r, &s.id, label);
-            button.paint(ui, &resp);
-            if resp.clicked() {
-                self.give_keyboard(&s.id);
-                match *label {
-                    "Resume conversation" => self.start(&s.id, Start::Resume),
-                    "Settings" => self.actions.push(crate::settings::Action::Settings),
-                    "Try again" => {
-                        if s.kind.is_claude() {
-                            self.find_cli();
-                        }
-                        self.start(
-                            &s.id,
-                            if s.conversation.is_some() { Start::Resume } else { Start::Fresh },
-                        );
-                    }
-                    _ => self.start(&s.id, Start::Fresh),
-                }
-                self.ctx.request_repaint();
-            }
-        }
     }
 }
 

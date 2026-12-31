@@ -1,8 +1,10 @@
 //! Terminal frames: level of detail, border, signs of selection and keyboard, and overview card.
 
+mod action;
 mod content;
 mod header;
 mod overview;
+mod preview;
 mod rename;
 
 use std::collections::HashSet;
@@ -19,6 +21,9 @@ use crate::git::conflicts::{self, Level};
 use crate::model::Session;
 use crate::terminal::NEVER;
 use crate::theme::{self, border, motion, radius};
+pub(super) use action::Pressed;
+use preview::PACE;
+pub(super) use preview::Previews;
 pub(super) use rename::Rename;
 
 /// Corners around a selected card: length of a side, distance to the card, and to its inside when the next
@@ -133,13 +138,17 @@ impl App {
             |p: Pos2| matches!(self.hit(p), Hit::Header(id) | Hit::Body(id) | Hit::Edge(id, _) if id == s.id);
         let hovered = pointer.is_some_and(|q| r.contains(q) && on_top(q))
             && ui.ctx().layer_id_at(pointer.unwrap()) == Some(ui.layer_id());
+        let reduced = self.reduced_motion();
         if let Some(l) = self.live.get_mut(&s.id) {
-            l.detail = Some(level);
+            let before = l.detail.replace(level);
+            if (before, level) == (Some(Detail::Preview), Detail::Interactive) && !reduced {
+                self.canvas.previews.leave(l.run);
+            }
             if let Some(t) = &l.term {
                 t.set_cadence(match level {
                     Detail::Interactive if active => 4,
                     Detail::Interactive => 33,
-                    Detail::Preview => 250,
+                    Detail::Preview => PACE.as_millis() as u32,
                     Detail::Overview => NEVER,
                 });
             }
@@ -156,7 +165,11 @@ impl App {
                 self.paint_content(ui, p, area, s, r, h, level, status, active);
             }
         }
-        if level == Detail::Overview
+        if level == Detail::Preview && hovered {
+            self.paint_action(ui, s, r, status);
+        }
+        self.hold_second_press(ui, s);
+        if level != Detail::Interactive
             && let Some(l) = self.live.get_mut(&s.id)
         {
             l.mesh.clear();

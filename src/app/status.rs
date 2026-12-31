@@ -185,6 +185,11 @@ impl Status {
         self.failed() || request && self.alerting()
     }
 
+    /// The program waits for an answer that only the user can give.
+    pub fn asks(&self) -> bool {
+        matches!(self.kind, Kind::Permission | Kind::Question)
+    }
+
     /// Nothing runs, and nothing went wrong.
     pub fn faint(&self) -> bool {
         !self.failed() && matches!(self.kind, Kind::Stopped | Kind::Exited)
