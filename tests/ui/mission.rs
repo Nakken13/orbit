@@ -1,0 +1,592 @@
+//! Mission Control: every session in one list over the canvas.
+
+use std::time::Duration;
+
+use eframe::egui::epaint::Shape;
+use eframe::egui::{Color32, Event, Key, Modifiers, Pos2, Rect, vec2};
+use orbit::app::Start;
+use orbit::app::status::Kind as Status;
+use orbit::geometry::{Camera, Rect as World, point};
+use orbit::model::{Kind, Session, Workspace};
+use orbit::settings::Action;
+use orbit::theme;
+
+use super::{CTRL, CTRL_SHIFT, Ui};
+
+/// Asks for a permission at `p` and for an answer at `q`, answers at `d`, and works at `w`.
+const OBEYS: &str = r#"
+{"hook": "SessionStart"}
+{"hook": "UserPromptSubmit"}
+{"print": "obeys\r\n"}
+{"label": "next"}
+{"key": {"p": "p", "q": "q", "d": "d", "w": "w"}}
+{"label": "p"}
+{"hook": "PermissionRequest", "tool_name": "Bash"}
+{"goto": "next"}
+{"label": "q"}
+{"hook": "PreToolUse", "tool_name": "AskUserQuestion", "tool_use_id": "q1"}
+{"goto": "next"}
+{"label": "d"}
+{"hook": "Stop"}
+{"goto": "next"}
+{"label": "w"}
+{"hook": "UserPromptSubmit"}
+{"goto": "next"}
+"#;
+
+impl Ui {
+    /// A made-up Claude session in the current workspace, in the state of this scene.
+    fn scene(&mut self, name: &str, scene: &str, state: Status) -> String {
+        self.agent(name, "ORBIT_FIXTURE_SCENE", scene, state)
+    }
+
+    /// A session at work that does what [`OBEYS`] says.
+    fn obedient(&mut self, name: &str) -> String {
+        let file = self.dir.join("obeys.jsonl");
+        std::fs::write(&file, OBEYS).unwrap();
+        let id = self.agent(name, "ORBIT_FIXTURE_SCRIPT", file.to_str().unwrap(), Status::Working);
+        self.wait(&id, "obeys");
+        id
+    }
+
+    fn agent(&mut self, name: &str, variable: &str, value: &str, state: Status) -> String {
+        let n = self.app.doc.current().sessions.len() as f64;
+        let folder = self.dir.join("storefront");
+        std::fs::create_dir_all(&folder).unwrap();
+        let rect = World::new(n * 840.0, 0.0, 816.0, 558.0);
+        let mut s = Session::new(name, Kind::Claude, Some(folder), rect);
+        s.env.insert(variable.into(), value.into());
+        let id = self.app.add_session(s, Start::Fresh);
+        self.app.activate(None);
+        self.app.select(vec![]);
+        self.reaches(&id, state);
+        id
+    }
+
+    fn state(&self, id: &str) -> orbit::app::status::Status {
+        self.app.status(self.app.doc.locate(id).unwrap().1)
+    }
+
+    fn reaches(&mut self, id: &str, state: Status) {
+        self.until(&format!("{state:?}"), |a| a.status(a.doc.locate(id).unwrap().1).kind == state);
+    }
+
+    fn tell(&mut self, id: &str, key: &str, state: Status) {
+        self.app.terminal(id).unwrap().send(key.as_bytes()).unwrap();
+        self.reaches(id, state);
+        self.settle();
+    }
+
+    fn open_mission(&mut self) {
+        self.key(Key::E, CTRL_SHIFT);
+        self.settle();
+        assert!(self.mission_open());
+    }
+
+    fn mission_open(&self) -> bool {
+        self.texts("Mission Control").len() == 1
+    }
+
+    /// The panel of the list.
+    fn mission_panel(&self) -> Rect {
+        let title = self.texts("Mission Control")[0];
+        let panel = |(_, s): (Rect, &Shape)| match s {
+            Shape::Rect(r) if r.fill == theme::SURFACE && r.rect.contains(title) => Some(r.rect),
+            _ => None,
+        };
+        self.flat().into_iter().filter_map(panel).next_back().expect("the list is open")
+    }
+
+    /// Texts of the list with the middle of each, without what is on the canvas behind it.
+    fn listed(&self) -> Vec<(String, Pos2)> {
+        let start = self.flat().iter().rposition(|(_, s)| match s {
+            Shape::Text(t) => t.galley.text() == "Mission Control",
+            _ => false,
+        });
+        let words = |(clip, s): (Rect, &Shape)| match s {
+            Shape::Text(t) => Some((t.galley.text().to_owned(), s.visual_bounding_rect().center()))
+                .filter(|t| clip.contains(t.1)),
+            _ => None,
+        };
+        self.flat().into_iter().skip(start.expect("the list is open")).filter_map(words).collect()
+    }
+
+    /// Names of the rows from top to bottom, of these.
+    fn rows(&self, names: &[&str]) -> Vec<String> {
+        let details = self.mission_panel().bottom() - 70.0;
+        let mut rows: Vec<_> = self.listed();
+        rows.retain(|(t, at)| names.contains(&t.as_str()) && at.y < details);
+        rows.sort_by(|a, b| a.1.y.total_cmp(&b.1.y));
+        rows.into_iter().map(|r| r.0).collect()
+    }
+
+    fn row_at(&self, name: &str) -> Pos2 {
+        self.listed().into_iter().find(|t| t.0 == name).unwrap_or_else(|| panic!("no row {name}")).1
+    }
+
+    fn says(&self, what: &str) -> bool {
+        self.listed().iter().any(|t| t.0.contains(what))
+    }
+
+    /// The row that the keyboard acts on.
+    fn chosen(&self, names: &[&str]) -> String {
+        let on = |(clip, s): (Rect, &Shape)| match s {
+            Shape::Rect(r) if r.stroke.color == theme::SELECTED && r.rect.height() == 30.0 => {
+                Some(r.rect.intersect(clip))
+            }
+            _ => None,
+        };
+        let row = self.flat().into_iter().filter_map(on).next_back().expect("a chosen row");
+        let inside = |t: &(String, Pos2)| names.contains(&t.0.as_str()) && row.contains(t.1);
+        self.listed().into_iter().find(inside).expect("a name in the chosen row").0
+    }
+
+    fn choose(&mut self, name: &str, names: &[&str]) {
+        for _ in 0..names.len() + 1 {
+            if self.chosen(names) == name {
+                return;
+            }
+            self.key(Key::ArrowDown, Modifiers::NONE);
+            self.settle();
+        }
+        panic!("{name} is never chosen");
+    }
+}
+
+#[test]
+fn the_same_key_or_escape_returns_to_the_exact_view() {
+    let mut ui = Ui::new();
+    let id = ui.add("raw", &["raw"], 100.0);
+    ui.wait(&id, "raw ready");
+    ui.app.activate(Some(&id));
+    let camera = Camera { origin: point(-37.5, 21.25), zoom: 0.93 };
+    ui.app.doc.current_mut().camera = camera;
+    ui.settle();
+    let view = ui.app.view_token();
+    for (key, modifiers) in [(Key::E, CTRL_SHIFT), (Key::Escape, Modifiers::NONE)] {
+        ui.open_mission();
+        ui.text("nothing for the terminal");
+        ui.key(Key::ArrowDown, Modifiers::NONE);
+        ui.key(Key::K, CTRL);
+        ui.key(Key::P, CTRL);
+        ui.key(key, modifiers);
+        ui.settle();
+        assert!(!ui.mission_open() && !ui.app.dialog_open(), "{key:?}");
+        assert_eq!((ui.app.view_token(), ui.app.doc.current().camera), (view.clone(), camera));
+        assert_eq!(ui.app.selected(), std::slice::from_ref(&id));
+    }
+    assert!(!ui.screen(&id).contains('<') && !ui.screen(&id).contains("nothing"), "{}", ui.screen(&id));
+    ui.text("z");
+    ui.wait(&id, "<7a>");
+}
+
+#[test]
+fn the_shortcut_can_be_changed() {
+    let mut ui = Ui::new();
+    ui.app.settings.shortcuts.insert(Action::MissionControl, "F9".into());
+    ui.key(Key::E, CTRL_SHIFT);
+    ui.settle();
+    assert!(!ui.app.dialog_open());
+    ui.key(Key::F9, Modifiers::NONE);
+    ui.settle();
+    assert!(ui.mission_open() && ui.says("There is no session yet"));
+    ui.key(Key::F9, Modifiers::NONE);
+    ui.settle();
+    assert!(!ui.app.dialog_open());
+}
+
+/// Four states in two workspaces, and one that is not running.
+const NAMES: [&str; 5] = ["Release notes", "Search index", "Checkout flow", "Token refresh", "Old review"];
+
+fn five(ui: &mut Ui) -> Vec<String> {
+    let mut ids =
+        vec![ui.scene(NAMES[0], "done", Status::Finished), ui.scene(NAMES[1], "editing", Status::Working)];
+    ui.app.doc.workspaces.push(Workspace::new("Second"));
+    ui.app.doc.active = 1;
+    ids.push(ui.scene(NAMES[2], "permission", Status::Permission));
+    ids.push(ui.scene(NAMES[3], "error", Status::Error));
+    let folder = Some(ui.dir.join("billing"));
+    ids.push(ui.place(NAMES[4], Kind::Claude, folder, World::new(0.0, 900.0, 816.0, 558.0)));
+    ui.app.doc.active = 0;
+    ui.settle();
+    ids
+}
+
+#[test]
+fn every_session_of_every_workspace_has_one_row_by_need() {
+    let mut ui = Ui::new();
+    five(&mut ui);
+    ui.open_mission();
+    let order = ["Token refresh", "Checkout flow", "Release notes", "Search index", "Old review"];
+    assert_eq!(ui.rows(&NAMES), order);
+    assert_eq!(ui.chosen(&NAMES), "Token refresh");
+    let row = |ui: &Ui, name: &str| -> Vec<String> {
+        let y = ui.row_at(name).y;
+        let mut all: Vec<_> = ui.listed().into_iter().filter(|t| (t.1.y - y).abs() < 6.0).collect();
+        all.sort_by(|a, b| a.1.x.total_cmp(&b.1.x));
+        all.into_iter().map(|t| t.0).collect()
+    };
+    let checkout = row(&ui, "Checkout flow");
+    let told =
+        ["Permission", "Checkout flow", "storefront", "Permission for Bash", "Permission requested: Bash"];
+    assert_eq!(checkout[..5], told, "{checkout:?}");
+    assert!(checkout[5].ends_with('s') || checkout[5].ends_with('m'), "{checkout:?}");
+    assert!(row(&ui, "Search index").contains(&"Editing".to_owned()));
+    assert_eq!(row(&ui, "Old review"), ["Not running", "Old review", "billing"]);
+}
+
+#[test]
+fn filters_and_typing_narrow_the_list() {
+    let mut ui = Ui::new();
+    five(&mut ui);
+    ui.open_mission();
+    for (filter, rows) in [
+        ("Working", &["Search index"][..]),
+        ("Requires action", &["Token refresh", "Checkout flow"]),
+        ("Questions", &[]),
+        ("Response ready", &["Release notes"]),
+        ("Errors", &["Token refresh"]),
+        ("Unknown", &[]),
+    ] {
+        // Also a word of a row or of the details; the filters are above.
+        let at = ui.listed().into_iter().filter(|t| t.0 == filter).min_by(|a, b| a.1.y.total_cmp(&b.1.y));
+        ui.click(at.unwrap().1);
+        ui.settle();
+        assert_eq!(ui.rows(&NAMES), rows, "{filter}");
+        assert_eq!(ui.says("No session matches"), rows.is_empty(), "{filter}");
+    }
+    let all = ui.listed().into_iter().find(|t| t.0 == "All").unwrap().1;
+    ui.click(all);
+    ui.settle();
+    ui.text("STORE check");
+    ui.settle();
+    assert_eq!(ui.rows(&NAMES), ["Checkout flow"], "typing goes on after a click on a filter");
+    ui.key(Key::A, CTRL);
+    ui.text("billing");
+    ui.settle();
+    assert_eq!(ui.rows(&NAMES), ["Old review"]);
+}
+
+#[test]
+fn the_order_stays_while_the_list_is_used() {
+    let mut ui = Ui::new();
+    let names = ["First", "Second", "Third"];
+    let ids = names.map(|n| ui.obedient(n));
+    ui.tell(&ids[0], "p", Status::Permission);
+    ui.open_mission();
+    let order = ui.rows(&names);
+    assert_eq!(order, names);
+    ui.choose("Second", &names);
+    let before = ui.row_at("Third");
+    ui.frame(vec![Event::PointerMoved(before)]);
+
+    ui.tell(&ids[2], "q", Status::Question);
+    assert_eq!((ui.rows(&names), ui.row_at("Third")), (order.clone(), before), "nothing moves");
+    assert_eq!(ui.chosen(&names), "Second");
+    assert!(ui.says("New: Third, Waiting for you"));
+    assert!(ui.listed().iter().find(|t| t.0.starts_with("New:")).unwrap().1.y < ui.row_at("First").y);
+    ui.tell(&ids[0], "w", Status::Working);
+    assert_eq!(ui.rows(&names), order, "what is over stays in its place too");
+
+    ui.key(Key::F5, Modifiers::NONE);
+    ui.settle();
+    // The first works since before the second.
+    assert_eq!(ui.rows(&names), ["Third", "First", "Second"]);
+    assert_eq!(ui.chosen(&names), "Second", "the choice stays on its session");
+    assert!(!ui.says("New:"));
+}
+
+#[test]
+fn acknowledge_and_snooze_silence_and_the_state_stays() {
+    let mut ui = Ui::new();
+    let names = ["First", "Second", "Third"];
+    let ids = names.map(|n| ui.obedient(n));
+    for id in &ids {
+        ui.tell(id, "p", Status::Permission);
+    }
+    ui.open_mission();
+    let left = |ui: &Ui, i: usize| ui.app.hub().unwrap().view(&ids[i]).unwrap().snoozed;
+    ui.key(Key::K, CTRL);
+    ui.settle();
+    assert!(ui.state(&ids[0]).acknowledged);
+    assert!(ui.says("Permission for Bash, acknowledged"));
+    ui.choose("Second", &names);
+    ui.key(Key::S, CTRL);
+    let minutes = |d: Option<Duration>| d.unwrap().as_secs().div_ceil(60);
+    assert_eq!(minutes(left(&ui, 1)), 10);
+    ui.choose("Third", &names);
+    ui.key(Key::H, CTRL);
+    assert_eq!(minutes(left(&ui, 2)), 60);
+    ui.settle();
+    assert_eq!(ui.rows(&names), names);
+    for id in &ids {
+        let s = ui.state(id);
+        assert!(s.kind == Status::Permission && !s.alerting());
+    }
+    assert_eq!(ui.listed().iter().filter(|t| t.0 == "Permission").count(), 3 + 1, "and the filter");
+
+    // With the pointer, until the next request.
+    ui.app.hub().unwrap().snooze(&ids[1], 0);
+    let row = ui.row_at("Second");
+    ui.frame(vec![Event::PointerMoved(row)]);
+    ui.settle();
+    let right = ui.mission_panel().right();
+    ui.click(eframe::egui::pos2(right - 12.0 - 28.0 - 14.0, row.y));
+    ui.settle();
+    ui.click_text("Until it changes");
+    assert!(ui.mission_open() && ui.state(&ids[1]).acknowledged);
+    ui.tell(&ids[1], "w", Status::Working);
+    ui.tell(&ids[1], "p", Status::Permission);
+    assert!(ui.state(&ids[1]).alerting(), "a new request asks again");
+}
+
+#[test]
+fn another_workspace_keeps_a_way_back() {
+    let mut ui = Ui::new();
+    let ids = five(&mut ui);
+    ui.app.doc.current_mut().camera = Camera { origin: point(-10.0, 33.0), zoom: 0.4 };
+    ui.settle();
+    let home = ui.app.view_token();
+    let go = |ui: &mut Ui| {
+        ui.open_mission();
+        ui.choose("Checkout flow", &NAMES);
+        ui.key(Key::Enter, Modifiers::NONE);
+        ui.settle();
+        assert!(!ui.app.dialog_open());
+        assert_eq!((ui.app.doc.active, ui.app.selected()), (1, &ids[2..3]));
+    };
+    go(&mut ui);
+    ui.key(Key::B, CTRL_SHIFT);
+    assert_eq!(ui.app.view_token(), home);
+    go(&mut ui);
+    ui.click_text("Go back");
+    assert_eq!(ui.app.view_token(), home);
+    // After another move, back first undoes that move.
+    go(&mut ui);
+    let there = ui.app.view_token();
+    ui.app.fit_all();
+    ui.settle();
+    ui.key(Key::B, CTRL_SHIFT);
+    assert_eq!(ui.app.view_token(), there);
+    ui.key(Key::B, CTRL_SHIFT);
+    assert_eq!(ui.app.view_token(), home);
+    assert!(!ui.screen(&ids[2]).contains("<0d>"));
+}
+
+/// As when a frame was late.
+#[test]
+fn enter_goes_to_what_was_typed_in_the_same_frame() {
+    let mut ui = Ui::new();
+    let ids = ["Alpha", "Beta"].map(|n| ui.place(n, Kind::Claude, None, World::new(0.0, 0.0, 816.0, 558.0)));
+    ui.open_mission();
+    ui.frame(vec![Event::Text("beta".into()), super::press(Key::Enter, true, Modifiers::NONE)]);
+    ui.frame(vec![super::press(Key::Enter, false, Modifiers::NONE)]);
+    ui.settle();
+    assert!(!ui.app.dialog_open());
+    assert_eq!(ui.app.selected(), &ids[1..]);
+}
+
+#[test]
+fn fifteen_sessions_fit_a_small_screen() {
+    let mut ui = Ui::new();
+    ui.size = vec2(1366.0, 768.0);
+    let names: Vec<String> = (10..25).map(|n| format!("Session {n}")).collect();
+    for (i, name) in names.iter().enumerate() {
+        ui.place(name, Kind::Claude, None, World::new(i as f64 * 840.0, 0.0, 816.0, 558.0));
+    }
+    ui.open_mission();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    assert_eq!(ui.rows(&names), names);
+    let panel = ui.mission_panel();
+    assert!(ui.window().contains_rect(panel), "{panel:?}");
+    // A lower window shows fewer, and the arrows reach them all.
+    ui.size = vec2(911.0, 512.0);
+    ui.settle();
+    assert!(ui.rows(&names).len() < 15 && ui.window().contains_rect(ui.mission_panel()));
+    ui.key(Key::ArrowUp, Modifiers::NONE);
+    ui.settle();
+    assert_eq!(ui.chosen(&names), "Session 24");
+    ui.size = vec2(640.0, 420.0);
+    ui.settle();
+    assert!(ui.window().contains_rect(ui.mission_panel()), "{:?}", ui.mission_panel());
+}
+
+#[test]
+fn a_silent_session_is_never_shown_as_blocked() {
+    let mut ui = Ui::new();
+    let names = ["Quiet", "Asks"];
+    let quiet = ui.scene("Quiet", "working", Status::Working);
+    ui.scene("Asks", "permission", Status::Permission);
+    // No event and no output comes any more.
+    std::thread::sleep(Duration::from_secs(2));
+    ui.open_mission();
+    assert_eq!(ui.state(&quiet).kind, Status::Working);
+    let action = ui.listed().into_iter().find(|t| t.0 == "Requires action").unwrap().1;
+    ui.click(action);
+    ui.settle();
+    assert_eq!(ui.rows(&names), ["Asks"]);
+    assert!(!ui.listed().iter().any(|t| t.0.to_lowercase().contains("blocked")));
+}
+
+#[test]
+fn peek_shows_a_terminal_and_changes_nothing() {
+    let mut ui = Ui::new();
+    let names = ["Answered", "Typed in"];
+    let done = ui.obedient("Answered");
+    ui.tell(&done, "d", Status::Finished);
+    let raw = ui.add("Typed in", &["raw"], 9000.0);
+    ui.wait(&raw, "raw ready");
+    ui.app.activate(Some(&raw));
+    ui.settle();
+    let view = ui.app.view_token();
+    ui.open_mission();
+    let glyphs = |ui: &Ui| {
+        let panel = ui.mission_panel();
+        let text = |(clip, s): &(Rect, &Shape)| match s {
+            Shape::Mesh(m) => panel.contains_rect(*clip) && m.vertices.len() > 8,
+            _ => false,
+        };
+        ui.flat().iter().filter(|s| text(s)).count()
+    };
+    assert_eq!(glyphs(&ui), 0);
+    ui.key(Key::P, CTRL);
+    ui.settle();
+    assert_eq!(glyphs(&ui), 1);
+    assert_eq!(ui.rows(&names), names, "the list stays beside it");
+    assert_eq!((ui.app.view_token(), ui.state(&done).kind), (view.clone(), Status::Finished), "not seen");
+    ui.choose("Typed in", &names);
+    assert_eq!(glyphs(&ui), 1);
+    ui.key(Key::P, CTRL);
+    ui.settle();
+    assert_eq!(glyphs(&ui), 0);
+    ui.key(Key::Escape, Modifiers::NONE);
+    ui.settle();
+    assert_eq!(ui.app.view_token(), view);
+    assert!(!ui.screen(&raw).contains('<'), "{}", ui.screen(&raw));
+}
+
+#[test]
+fn the_inspector_opens_on_a_session_of_another_workspace() {
+    let mut ui = Ui::new();
+    let ids = five(&mut ui);
+    for open in [false, true] {
+        ui.app.doc.active = 0;
+        assert_eq!(ui.app.settings.blocks.inspector.open, open);
+        ui.open_mission();
+        ui.choose("Checkout flow", &NAMES);
+        ui.key(Key::O, CTRL);
+        ui.settle();
+        assert!(!ui.app.dialog_open() && ui.app.settings.blocks.inspector.open);
+        assert_eq!((ui.app.doc.active, ui.app.selected()), (1, &ids[2..3]));
+    }
+}
+
+#[test]
+fn a_state_that_orbit_concluded_is_marked_and_explained() {
+    let mut ui = Ui::new();
+    let id = ui.obedient("Guessed");
+    ui.tell(&id, "p", Status::Permission);
+    ui.open_mission();
+    assert!(!ui.says("inferred") && ui.says("Reported by Claude Code"));
+    // A key pressed right after the request does not count as an answer.
+    std::thread::sleep(Duration::from_millis(400));
+    ui.app.hub().unwrap().user_answered(&id);
+    ui.reaches(&id, Status::Working);
+    ui.settle();
+    assert!(ui.listed().iter().any(|t| t.0 == "(inferred)"));
+    assert!(ui.says("Orbit concluded it from other events"));
+}
+
+#[test]
+fn the_shortcuts_of_the_queue_keep_working() {
+    let mut ui = Ui::new();
+    let id = ui.scene("Asks", "permission", Status::Permission);
+    let on_card = ui.texts("Permission for Bash").len();
+    ui.open_mission();
+    ui.key(Key::U, CTRL_SHIFT);
+    ui.settle();
+    assert!(!ui.app.dialog_open());
+    assert_eq!(ui.texts("Permission for Bash").len(), on_card + 1, "the queue is open");
+    ui.key(Key::U, CTRL_SHIFT);
+    ui.open_mission();
+    ui.key(Key::J, CTRL_SHIFT);
+    ui.settle();
+    assert!(!ui.app.dialog_open());
+    assert_eq!(ui.app.selected(), [id]);
+}
+
+#[test]
+fn durations_ask_for_one_frame_per_second_and_only_while_open() {
+    let mut ui = Ui::new();
+    ui.app.settings.blocks.load.show_load = false;
+    let id = ui.scene("Asks", "permission", Status::Permission);
+    // On the canvas nothing shows its age.
+    ui.app.doc.current_mut().camera = Camera { origin: point(90_000.0, 0.0), zoom: 1.0 };
+    let rest = |ui: &mut Ui| {
+        std::thread::sleep(Duration::from_millis(1400));
+        ui.settle();
+        (0..5)
+            .map(|_| {
+                std::thread::sleep(ui.next_frame.min(Duration::from_millis(1100)));
+                ui.frame(vec![]);
+                ui.next_frame
+            })
+            .collect::<Vec<_>>()
+    };
+    let closed = rest(&mut ui);
+    assert!(closed.iter().all(|d| *d > Duration::from_secs(30)), "{closed:?}");
+    ui.open_mission();
+    let open = rest(&mut ui);
+    let near = |d: &Duration| *d > Duration::from_millis(500) && *d <= Duration::from_millis(1001);
+    assert!(open.iter().filter(|d| near(d)).count() >= 4, "{open:?}");
+    ui.key(Key::Escape, Modifiers::NONE);
+    let closed = rest(&mut ui);
+    assert!(closed.iter().all(|d| *d > Duration::from_secs(30)), "{closed:?}");
+    assert!(ui.state(&id).alerting());
+}
+
+#[test]
+fn texts_are_readable_and_tab_reaches_every_control() {
+    let mut ui = Ui::new();
+    let ids = five(&mut ui);
+    ui.app.hub().unwrap().acknowledge(&ids[2]);
+    ui.open_mission();
+    let row = ui.row_at("Checkout flow");
+    ui.frame(vec![Event::PointerMoved(row)]);
+    ui.settle();
+    let mut under: Vec<(Rect, Color32)> = Vec::new();
+    let panel = ui.mission_panel();
+    for (clip, s) in ui.flat() {
+        match s {
+            Shape::Rect(r) => under.push((r.rect.intersect(clip), r.fill)),
+            Shape::Text(t) if panel.contains(s.visual_bounding_rect().center()) => {
+                let at = s.visual_bounding_rect().center();
+                let surface =
+                    under.iter().filter(|u| u.0.contains(at)).fold(theme::CANVAS, |b, u| b.blend(u.1));
+                let format = &t.galley.job.sections[0].format;
+                let ink = t.override_text_color.unwrap_or(match format.color {
+                    Color32::PLACEHOLDER => t.fallback_color,
+                    c => c,
+                });
+                // What the backdrop covers is not in the list.
+                if clip.contains(at) && under.iter().any(|u| u.0 == panel) {
+                    let ratio = theme::contrast(surface.blend(ink), surface);
+                    assert!(ratio >= 4.5 && format.font_id.size >= 11.0, "{}: {ratio}", t.galley.text());
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut reached = 0;
+    for _ in 0..40 {
+        ui.key(Key::Tab, Modifiers::NONE);
+        let (_, control, rings) = ui.focus().expect("a control");
+        assert!(panel.contains_rect(control) && rings.iter().any(|r| control.expand(1.0).contains_rect(*r)));
+        reached += 1;
+    }
+    assert_eq!(reached, 40);
+    ui.tab_to("Release notes");
+    ui.key(Key::Enter, Modifiers::NONE);
+    ui.settle();
+    assert_eq!(ui.app.selected(), &ids[..1], "Enter opens the row with the ring");
+}
