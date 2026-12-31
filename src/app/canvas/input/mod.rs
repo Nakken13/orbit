@@ -38,6 +38,13 @@ pub(super) enum Gesture {
         frames: HashMap<String, geo::Rect>,
         before: model::Layout,
     },
+    ResizeGroup {
+        /// The group as it was.
+        was: Box<model::Group>,
+        edge: (i8, i8),
+        start: geo::Point,
+        before: model::Layout,
+    },
     Text {
         id: String,
     },
@@ -55,6 +62,7 @@ pub(super) enum Hit {
     Edge(String, (i8, i8)),
     Object(String),
     GroupTitle(String),
+    GroupEdge(String, (i8, i8)),
 }
 
 /// Side or corner of a frame under a point near its border.
@@ -81,6 +89,10 @@ fn has_edges(i: &Item<'_>, r: Rect) -> bool {
 impl App {
     pub(super) fn hit(&self, p: Pos2) -> Hit {
         let (w, screen) = (self.doc.current(), self.to_screen(self.doc.current().camera));
+        let mut groups = w.groups.iter().rev();
+        if let Some(g) = groups.clone().find(|g| self.over_others(g) && self.group_rect(g).contains(p)) {
+            return Hit::GroupTitle(g.id.clone());
+        }
         let top = w.highest(|i| {
             let r = screen(i.rect());
             (r.contains(p) || (r.expand(5.0).contains(p) && has_edges(i, r))) && !w.is_collapsed(i.group())
@@ -98,24 +110,29 @@ impl App {
                 Item::Session(_) => Hit::Body(id),
             };
         }
-        w.groups
-            .iter()
-            .rev()
-            .find(|g| self.group_title_rect(g).contains(p))
-            .map_or(Hit::Canvas, |g| Hit::GroupTitle(g.id.clone()))
+        let hit = groups.find_map(|g| {
+            let (r, title) = (screen(g.rect), self.group_title_rect(g).contains(p));
+            // From afar the title is above the frame, and reaches into the area of its edge.
+            let edge = !g.collapsed && r.size().min_elem() > 40.0 && !(title && p.y < r.top());
+            match edge_at(r, p).filter(|_| edge && r.expand(5.0).contains(p)) {
+                Some(edge) => Some(Hit::GroupEdge(g.id.clone(), edge)),
+                None => title.then(|| Hit::GroupTitle(g.id.clone())),
+            }
+        });
+        hit.unwrap_or(Hit::Canvas)
     }
 
     pub(in crate::app) fn item_under(&self, p: Pos2) -> Option<String> {
         match self.hit(p) {
             Hit::Header(id) | Hit::Body(id) | Hit::Edge(id, _) | Hit::Object(id) => Some(id),
-            Hit::GroupTitle(_) | Hit::Canvas => None,
+            Hit::GroupTitle(_) | Hit::GroupEdge(..) | Hit::Canvas => None,
         }
     }
 
     pub(super) fn open_menu_at(&mut self, p: Pos2) {
         self.canvas.menu = match self.hit(p) {
             Hit::Canvas => Menu::Canvas,
-            Hit::GroupTitle(g) => {
+            Hit::GroupTitle(g) | Hit::GroupEdge(g, _) => {
                 self.selection.clear();
                 self.selected_group = Some(g.clone());
                 Menu::Group(g)
@@ -215,9 +232,7 @@ impl App {
                 self.canvas.gesture = Gesture::Marquee { from: at, keep: self.selection.clone() };
             }
             Hit::GroupTitle(id) => {
-                self.active = None;
-                self.selection.clear();
-                self.selected_group = Some(id.clone());
+                self.select_group(&id);
                 if clicks == 2 {
                     self.fit_group(&id);
                     return;
@@ -227,6 +242,12 @@ impl App {
                 let members = w.items().filter(|i| i.group() == Some(&id));
                 let frames = members.map(|i| (i.id().to_owned(), i.rect())).collect();
                 self.begin_move(at, Held::Group(id, rect), frames);
+            }
+            Hit::GroupEdge(id, edge) => {
+                self.select_group(&id);
+                let w = self.doc.current();
+                let Some(was) = w.group(&id).cloned().map(Box::new) else { return };
+                self.canvas.gesture = Gesture::ResizeGroup { was, edge, start: at, before: w.layout() };
             }
             Hit::Edge(id, edge) => {
                 self.hold_object(&id);
@@ -298,6 +319,11 @@ impl App {
                 ui.ctx().set_cursor_icon(edge_cursor(edge));
                 Gesture::Resize { id, edge, start, frames, before }
             }
+            Gesture::ResizeGroup { was, edge, start, before } => {
+                self.doc.current_mut().resize_group(&was, edge, (at.x - start.x, at.y - start.y));
+                ui.ctx().set_cursor_icon(edge_cursor(edge));
+                Gesture::ResizeGroup { was, edge, start, before }
+            }
             Gesture::Text { id } => {
                 self.drag_text(ui, &id, p);
                 Gesture::Text { id }
@@ -327,7 +353,7 @@ impl App {
                     Held::Item(id) if !mv.moved => self.select_only(id),
                     Held::Item(_) => {
                         let w = self.doc.current_mut();
-                        mv.frames.keys().for_each(|id| w.regroup(id));
+                        w.settle(mv.frames.keys().map(String::as_str));
                     }
                     Held::Group(..) => {}
                 }
@@ -339,10 +365,13 @@ impl App {
             Gesture::Resize { id, frames, before, .. } if button == PointerButton::Primary => {
                 if self.doc.current().item(&id).map(|i| i.rect()) == frames.get(&id).copied() {
                     self.select_only(&id);
+                } else {
+                    self.doc.current_mut().grow_groups_of(frames.keys().map(String::as_str));
                 }
                 self.follow_frames(&frames, Duration::ZERO);
                 self.record(before);
             }
+            Gesture::ResizeGroup { before, .. } if button == PointerButton::Primary => self.record(before),
             Gesture::Report { id, button: b } => {
                 if let (Some((col, row, _)), Some(t)) = (self.cell_at(&id, p), self.terminal(&id))
                     && let Some(bytes) = encode_mouse(MouseEvent::Release(b), col, row, m, t.mode())
@@ -357,7 +386,9 @@ impl App {
                 }
             }
             Gesture::Pan if matches!(button, PointerButton::Middle | PointerButton::Primary) => {}
-            g @ (Gesture::Move(_) | Gesture::Resize { .. } | Gesture::Pan) => self.canvas.gesture = g,
+            g @ (Gesture::Move(_) | Gesture::Resize { .. } | Gesture::ResizeGroup { .. } | Gesture::Pan) => {
+                self.canvas.gesture = g
+            }
             _ => {}
         }
     }
@@ -370,7 +401,7 @@ impl App {
         let icon = match &hit {
             _ if self.canvas.buttons.iter().any(|r| r.contains(p)) => return,
             _ if self.canvas.tool == Tool::Pan => CursorIcon::Grab,
-            Hit::Edge(_, e) => edge_cursor(*e),
+            Hit::Edge(_, e) | Hit::GroupEdge(_, e) => edge_cursor(*e),
             Hit::Body(id) if self.detail_of(id) == Detail::Interactive && self.terminal(id).is_some() => {
                 let looking = self.canvas.peek.held();
                 if self.active.as_ref() == Some(id)

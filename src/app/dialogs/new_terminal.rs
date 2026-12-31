@@ -467,7 +467,7 @@ impl App {
         let mut near = n.near;
         if let Some(g) = n.group.as_ref().and_then(|g| w.group(g)) {
             s.group = Some(g.id.clone());
-            near = near.filter(|p| g.rect.contains(*p)).or(Some(g.rect.center()));
+            near = near.filter(|p| g.rect.contains(*p)).or(Some(g.inside().center()));
         }
         if let Some(near) = near {
             s.rect = w.free_slot(n.size.unwrap_or_else(|| self.default_size()), near);

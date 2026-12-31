@@ -4,6 +4,7 @@ pub(super) mod arrange;
 
 use std::collections::HashSet;
 
+use super::dialogs::Dialog;
 use super::{App, Start};
 use crate::geometry::{self as geo, Rect, bounds};
 use crate::model::{self, Group, Item, Session};
@@ -13,6 +14,13 @@ impl App {
     pub(super) fn select_only(&mut self, id: &str) {
         self.selection = vec![id.to_owned()];
         self.selected_group = None;
+    }
+
+    /// The canvas gets the keyboard.
+    pub(super) fn select_group(&mut self, id: &str) {
+        self.active = None;
+        self.selection.clear();
+        self.selected_group = Some(id.to_owned());
     }
 
     /// Selects copies that were just made. None of them gets the keyboard.
@@ -87,12 +95,27 @@ impl App {
             created = Some(g.id.clone());
             w.groups.push(g);
             let used: HashSet<String> = w.items().filter_map(|i| i.group().map(Into::into)).collect();
-            w.groups.retain(|g| used.contains(&g.id));
+            w.groups.retain(|g| g.sized || used.contains(&g.id));
         });
         if created.is_some() {
             self.selection.clear();
             self.selected_group = created;
         }
+    }
+
+    /// Reserves a free place near a point, with room for one terminal, and asks for its name.
+    pub(super) fn create_group(&mut self, at: geo::Point) {
+        let (width, height) = self.default_size();
+        let r = Group::frame(Rect::new(0.0, 0.0, width, height));
+        let w = self.doc.current();
+        let rect = geo::free_slot((r.w, r.h), at, &w.taken());
+        let name = model::numbered("Group", |n| w.groups.iter().any(|g| g.name == n));
+        let g = Group::empty(name, rect);
+        let (id, dialog) = (g.id.clone(), Dialog::name_group(&g));
+        self.edit_layout(|w| w.groups.push(g));
+        self.select_group(&id);
+        self.reveal_area(rect);
+        self.dialog = Some(dialog);
     }
 
     pub(super) fn ungroup(&mut self, id: &str) {
@@ -193,9 +216,13 @@ impl App {
         self.edit_layout(|w| {
             let area = w.content().unwrap_or(g.rect);
             let dx = area.right() + 2.0 * geo::GAP - g.rect.x;
-            let mut copy = Group::new(format!("{} copy", g.name), g.rect);
-            copy.rect = g.rect.translated(dx, 0.0);
-            (copy.accent, copy.dir) = (g.accent, g.dir.clone());
+            let copy = Group {
+                id: crate::platform::uuid_v4(),
+                name: format!("{} copy", g.name),
+                rect: g.rect.translated(dx, 0.0),
+                collapsed: false,
+                ..g.clone()
+            };
             let members: Vec<_> = w.members(&g.id).map(crate::model::Session::duplicate).collect();
             for mut s in members {
                 s.rect = s.rect.translated(dx, 0.0);

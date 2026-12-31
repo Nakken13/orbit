@@ -43,6 +43,18 @@ pub(super) struct CtrlClick {
     pub(super) modifiers: Modifiers,
 }
 
+impl Move {
+    /// The frame of what is held, and what changes if it is dropped here. A group joins no other.
+    pub(in crate::app::canvas) fn landing(
+        &self,
+        w: &model::Workspace,
+    ) -> Option<(geo::Rect, model::Landing)> {
+        let Held::Item(id) = &self.held else { return None };
+        let held = w.item(id).filter(|_| self.moved)?.rect();
+        Some((held, w.landing(self.frames.keys().map(String::as_str))))
+    }
+}
+
 impl App {
     /// Selects what is about to move, keeping a selection it belongs to. A terminal gets the keyboard.
     pub(super) fn grab(&mut self, id: &str) {

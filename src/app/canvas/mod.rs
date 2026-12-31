@@ -2,7 +2,7 @@
 
 mod arranging;
 mod card;
-mod frames;
+pub(super) mod frames;
 mod input;
 pub(crate) mod peek;
 
@@ -132,17 +132,7 @@ impl App {
         self.canvas.buttons.clear();
         self.canvas.editor = None;
         let now = self.now_ms();
-        let groups: Vec<_> = self.doc.current().groups.clone();
-        for g in &groups {
-            self.paint_group(&p, area, g, now);
-            // Collapsed, it stands for its sessions.
-            let r = self.screen_rect(g.shown());
-            let out = |s: &Session| self.filtered_out(&self.status(s));
-            let seen = g.collapsed && self.filter.is_some() && r.intersects(area);
-            if seen && self.doc.current().members(&g.id).all(out) {
-                p.rect_filled(r, radius::zoomed(radius::DIALOG, self.zoom()), theme::VEIL);
-            }
-        }
+        self.paint_groups(&p, area, false);
         self.find_conflicts();
         let mut shown = Vec::new();
         let pointed = self.pointed_object(ui);
@@ -168,6 +158,7 @@ impl App {
                 }
             }
         }
+        self.paint_groups(&p, area, true);
         self.end_hidden_rename();
         self.go_where_pressed(ui, &shown);
         if self.canvas.editor.is_none() {

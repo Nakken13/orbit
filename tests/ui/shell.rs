@@ -455,7 +455,9 @@ fn a_filter_dims_notes_groups_and_the_minimap_too() {
     let working = theme::alpha(theme::WORKING, 0.45);
     assert_eq!(map(&ui, working), 1);
 
-    ui.click_text("1 waiting");
+    // The first one is in the bar. The group that holds the question says it too.
+    ui.click(ui.texts("1 waiting")[0]);
+    ui.settle();
     assert!(ui.veiled(ui.rect(&text)), "the note");
     assert!(!ui.veiled(groups[0].shown()), "the group that holds the question");
     assert!(ui.veiled(groups[1].shown()), "the other group");

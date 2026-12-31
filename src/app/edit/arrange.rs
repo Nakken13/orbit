@@ -172,7 +172,7 @@ impl App {
         let mut members = Vec::new();
         for g in &w.groups {
             let (ids, rects) = in_order(w, |i| i.group() == Some(&g.id));
-            if g.collapsed || ids.is_empty() {
+            if g.collapsed || g.sized || ids.is_empty() {
                 blocks.push(Block { rects: vec![g.shown()], frame: same, shape: Shape::Fixed });
                 members.push(Err((g.id.clone(), g.shown())));
             } else {
@@ -220,11 +220,10 @@ impl App {
         put(w, &order.iter().cloned().zip(new).collect());
         let Some(g) = within else {
             // Like after a drag, each one belongs to the group it is in now.
-            order.iter().zip(&old).for_each(|(id, old)| {
-                if w.item(id).is_some_and(|i| i.rect() != *old) {
-                    w.regroup(id);
-                }
-            });
+            let moved =
+                order.iter().zip(&old).filter(|(id, old)| w.item(id).is_some_and(|i| i.rect() != **old));
+            let moved: Vec<&str> = moved.map(|(id, _)| id.as_str()).collect();
+            w.settle(moved);
             return;
         };
         let frame = |w: &Workspace| w.group(&g).map(Group::shown).unwrap_or_default();

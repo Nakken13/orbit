@@ -262,6 +262,9 @@ impl App {
         if Entry::new("Rename").show(ui).clicked() {
             self.dialog = Some(Dialog::rename_group(&g));
         }
+        if !g.collapsed && Entry::new("Background").chosen(!g.clear).show(ui).clicked() {
+            self.edit_layout(|w| w.group_mut(id).into_iter().for_each(|g| g.clear = !g.clear));
+        }
         submenu(ui, "Accent", |ui| {
             if let Some(new) = accents(ui, g.accent, ["Accent", "No accent"])
                 && let Some(g) = self.doc.current_mut().group_mut(id)
@@ -278,11 +281,12 @@ impl App {
             self.duplicate_group(&g);
         }
         ui.separator();
-        if Entry::new("Ungroup").show(ui).clicked() {
+        let empty = self.doc.current().items().all(|i| i.group() != Some(id));
+        if Entry::new(if empty { "Remove group" } else { "Ungroup" }).show(ui).clicked() {
             self.ungroup(id);
         }
-        if Entry::new("Close its terminals").show(ui).clicked() {
-            let ids = self.doc.current().members(id).map(|s| s.id.clone()).collect();
+        let ids: Vec<_> = self.doc.current().members(id).map(|s| s.id.clone()).collect();
+        if !ids.is_empty() && Entry::new("Close its terminals").show(ui).clicked() {
             self.request_close(ids);
         }
     }

@@ -51,6 +51,7 @@ pub(super) struct Offer {
 pub(super) const OFFERS: &[Offer] = &[
     Offer { label: "Note", bar: Some((Icon::Note, Action::NewNote)), make: App::create_note },
     Offer { label: "Text", bar: None, make: App::create_text },
+    Offer { label: "Empty group", bar: None, make: App::create_group },
 ];
 
 pub(super) fn face(content: &Content) -> &dyn Face {

@@ -14,7 +14,7 @@ use crate::app::dialogs::Dialog;
 use crate::app::{App, CliState};
 use crate::claude::hooks::{self, Conversation};
 use crate::geometry::{Point, Rect, free_slot};
-use crate::model::{Group, Kind, Session};
+use crate::model::{Kind, Session};
 use crate::platform::process::pid_usage;
 use crate::platform::shell::{Resolved, join_args, resolve, split_args};
 
@@ -244,7 +244,7 @@ impl App {
         };
         let w = self.doc.current();
         let entries = &d.list.entries;
-        let taken: Vec<Rect> = w.items().map(|i| i.rect()).chain(w.groups.iter().map(Group::shown)).collect();
+        let taken = w.taken();
         let wishes: Vec<_> = entries.iter().map(|e| e.at).collect();
         Now {
             of: d.list.clone(),
