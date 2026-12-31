@@ -698,10 +698,6 @@ mod actions {
         ui.app.terminal(id).unwrap().pty().pid()
     }
 
-    fn status(ui: &Ui, id: &str) -> Status {
-        ui.app.status(ui.app.doc.current().session(id).unwrap()).kind
-    }
-
     fn conversation(ui: &Ui, id: &str) -> Option<String> {
         ui.app.doc.current().session(id).unwrap().conversation.clone()
     }
@@ -770,13 +766,18 @@ mod actions {
         let old = pid(&ui, &id);
         choose(&mut ui, &id, "Restart");
         agree(&mut ui, "Restart");
-        for _ in 0..50 {
-            ui.frame(vec![]);
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        assert!(fixture_runs(old) && ui.app.terminal(&id).is_none(), "still in its grace period");
-        assert_eq!(status(&ui, &id), Status::Launching);
-        replaced(&mut ui, &id, old);
+        // In every frame, not for a given time: a busy computer may draw few of them in the grace period.
+        let mut waited = false;
+        ui.until("a new process", |a| {
+            let new = a.terminal(&id).is_some();
+            if !new {
+                assert_eq!(a.status(a.doc.current().session(&id).unwrap()).kind, Status::Launching);
+                waited |= fixture_runs(old);
+            }
+            new
+        });
+        assert!(waited, "it was in its grace period");
+        assert!(!fixture_runs(old), "the old process ended first");
         ui.wait(&id, "stubborn ready");
         let new = pid(&ui, &id);
         ui.app.on_exit(None);
