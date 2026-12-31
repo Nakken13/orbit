@@ -539,7 +539,7 @@ mod panel {
 
 /// Preparing several terminals in one dialog.
 mod entries {
-    use eframe::egui::{Key, Modifiers, Pos2, Shape, vec2};
+    use eframe::egui::{Key, Modifiers, PointerButton, Pos2, Shape, vec2};
     use orbit::model::Session;
     use orbit::settings::Action;
     use serde_json::Value;
@@ -706,6 +706,61 @@ mod entries {
         assert!(command(&mut ui).contains("--model haiku"));
         press(&mut ui, "Undo");
         assert!(!command(&mut ui).contains("--model"));
+    }
+
+    #[test]
+    fn a_place_is_changed_with_the_pointer_and_the_arrows() {
+        let mut ui = Ui::new();
+        begin(&mut ui);
+        for folder in ["web", "docs"] {
+            add(&mut ui, folder);
+        }
+        // The numbers of the places are drawn after those of the list.
+        let place = |ui: &Ui, n: &str| written(ui).into_iter().rfind(|(t, _)| t == n).unwrap().1;
+        let before = ["1", "2", "3"].map(|n| place(&ui, n));
+        ui.drag(before[0], before[2] + vec2(30.0, 0.0), PointerButton::Primary);
+        ui.settle();
+        let after = place(&ui, "1");
+        assert!(after.distance(before[0]) > 10.0, "{before:?} {after:?}");
+        ui.click(after);
+        ui.settle();
+        ui.key(Key::ArrowUp, Modifiers::NONE);
+        ui.settle();
+        assert!(place(&ui, "1").distance(after) > 3.0, "the arrow did nothing");
+        ui.key(Key::Enter, Modifiers::CTRL);
+        let all: Vec<_> = new_sessions(&ui).into_iter().map(|s| s.rect).collect();
+        assert_eq!(all.len(), 3);
+        for (i, a) in all.iter().enumerate() {
+            assert!(all[i + 1..].iter().all(|b| !a.intersects(b)), "{all:?}");
+        }
+    }
+
+    #[test]
+    fn the_dialog_for_one_terminal_hands_its_values_over() {
+        let mut ui = Ui::new();
+        begin(&mut ui);
+        ui.key(Key::Escape, Modifiers::NONE);
+        ui.show(Action::NewTerminal);
+        ui.text("checkout");
+        press(&mut ui, "Prepare several");
+        assert_eq!(ui.texts("Prepare several terminals").len(), 1);
+        ui.key(Key::Enter, Modifiers::CTRL);
+        let s = new_sessions(&ui).remove(0);
+        assert_eq!((s.name.as_str(), s.cwd), ("checkout", Some(ui.dir.join("api"))));
+    }
+
+    #[test]
+    fn a_documented_model_is_chosen_from_a_menu() {
+        let mut ui = Ui::new();
+        begin(&mut ui);
+        ui.app.doc.current_mut().sessions[0].model = Some("claude-other-1".into());
+        ui.tab_to("Default model");
+        ui.key(Key::Tab, Modifiers::NONE);
+        ui.key(Key::Enter, Modifiers::NONE);
+        ui.settle();
+        assert_eq!(ui.texts("claude-other-1 · used here").len(), 1);
+        press(&mut ui, "opus · Claude Opus");
+        assert!(command(&mut ui).contains("--model opus"));
     }
 
     #[test]

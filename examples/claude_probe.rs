@@ -15,9 +15,14 @@ fn main() {
     let bridge = std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().join("orbit-hook.exe");
     let settings = write_settings(&dir.join("runtime"), &bridge, cli.version.unwrap()).unwrap();
     let conv = Conversation::New(id.clone());
-    let mut args =
-        arguments(&Launch { settings: Some(&settings), conversation: &conv, model: None, effort: None })
-            .unwrap();
+    let mut args = arguments(&Launch {
+        settings: Some(&settings),
+        conversation: &conv,
+        model: None,
+        effort: None,
+        extra: &[],
+    })
+    .unwrap();
     if let Some(f) = std::env::args().nth(3) {
         args.extend(["--debug-file".into(), f.into()]);
     }

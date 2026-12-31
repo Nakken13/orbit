@@ -212,6 +212,8 @@ impl App {
             {
                 let c = now.places[i].center();
                 d.list.at = i;
+                // For the arrows.
+                r.request_focus();
                 d.board.held = Some(Held { entry: i, area, grip: (p.x - c.x, p.y - c.y) });
             }
         }
