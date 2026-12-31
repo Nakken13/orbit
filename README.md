@@ -33,6 +33,9 @@ without `orbit-hook.exe`, Claude sessions run but report no state.
 - **Without a mouse**: `Ctrl+Shift` with Home, End, Page Up or Page Down goes to the terminal or note on
   the left, on the right, above or below, also from a terminal in use. Your typing goes with you when the terminal
   can be read. On the canvas, arrows select, `Shift` adds and Enter types in a terminal or edits a note.
+- **Look elsewhere**: hold `Ctrl+Shift` with the pointer on a terminal, on its block in the minimap, on its row
+  in the queue or on a mark at the window edge. A panel shows it, and the wheel scrolls the panel. Your view and
+  your typing stay where they are. Settings can change the key or turn this off.
 - **Arrange**: drag a header to move, or hold `Ctrl` and drag anywhere on a terminal. Drag an
   edge to resize. Select several terminals to group, align or arrange them. Zooming never resizes
   a program; only resizing its frame does.

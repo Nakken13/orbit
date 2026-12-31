@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use eframe::egui::{Key, Pos2, pos2};
+use eframe::egui::{Key, Modifiers, Pos2, pos2};
 use orbit::app::App;
 use orbit::geometry::{Rect, point};
 use orbit::model::Session;
@@ -41,6 +41,10 @@ pub enum Step {
     Menu(Spot),
     Type(&'static str),
     Press(Key),
+    /// Keeps these modifiers down until the next one of these steps.
+    Hold(Modifiers),
+    /// Turns the wheel this many lines where the pointer is.
+    Wheel(f32),
     /// What the close button of the window asks for.
     CloseWindow,
 }

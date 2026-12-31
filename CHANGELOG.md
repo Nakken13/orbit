@@ -18,6 +18,7 @@ What changes for the user, newest first. Nothing has been released yet: Orbit is
 - Several terminals start two at a time, with their progress, the reason of each failure, cancel and retry. Settings change both limits.
 - The menu of a group starts its stopped terminals. A template that was just opened offers to start its terminals and shows their commands.
 - When the settings of Claude Code turn hooks off, the session is Unknown and says why, instead of keeping a state that nothing updates.
+- Hold Ctrl+Shift to look at the terminal under the pointer, also from the minimap, the queue and the marks at the window edge, without moving the view or the keyboard. The end of Settings, Shortcuts, has another key and can turn it off.
 - F2 renames the selected terminal or group, on the canvas.
 - Restart in the menu of a running terminal. The new process starts only when the old one has ended, and Claude resumes its conversation.
 - Duplicate with changes opens New terminal with the configuration of a terminal filled in.

@@ -104,7 +104,9 @@ Reserved in `src/settings/shortcuts.rs`. A feature moves its line to the list of
 | Neighbour left, right | Ctrl+Shift+Home, End. Not Left and Right, which select words in PowerShell |
 | Neighbour above, below | Ctrl+Shift+PageUp, PageDown |
 | Next, previous in reading order | Ctrl+Shift+Space, Backspace. A group is read to its end first |
-| Temporary preview | hold Ctrl+Shift, pointer over a session: chosen by `e03-peek` |
+| Temporary preview | hold Ctrl+Shift for 150 ms, pointer over a session. Right Ctrl or off in Settings |
 | Canvas only | V select, H pan, T terminal, C Claude, N note; arrows select, Shift+arrows add, Enter types or edits, F2 renames |
 
-Risk to check by hand: Windows can use Ctrl+Shift to change keyboard layout.
+The preview ends with the first frame after the keys are released, the window loses the focus, or another key or a button is pressed; then the keys must be held again. AltGr is Ctrl and Alt, so with Shift it does not count. The terminal in use has no preview over its own card while it can be read there.
+
+Windows can use Ctrl+Shift to change the keyboard layout (`HKCU\Keyboard Layout\Toggle`). It is off on the owner's computer (checked on 2026-12-31: all three values are 3). Where it is on, a hold without another key may also change the layout: Settings says so and offers Right Ctrl.

@@ -249,6 +249,14 @@ impl Window {
                 self.events.push(press(true));
                 self.next([Task::Input(press(false))]);
             }
+            Step::Hold(modifiers) => self.events.push(Event::ModifiersChanged(modifiers)),
+            Step::Wheel(lines) => self.events.push(Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Line,
+                delta: vec2(0.0, lines),
+                modifiers: Modifiers::NONE,
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
+            }),
             Step::CloseWindow => self.close = true,
         }
         ctx.request_repaint();

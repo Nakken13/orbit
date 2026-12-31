@@ -1,5 +1,6 @@
 //! Sessions on the canvas, at different distances and in different states.
 
+use eframe::egui::Modifiers;
 use orbit::app::status::Kind as Status;
 use orbit::geometry::{Camera, Rect, point};
 use orbit::settings::Action;
@@ -242,6 +243,37 @@ pub const SCENES: &[Scene] = &[
         ..SCENE
     },
     Scene {
+        // The first terminal keeps the keyboard while the pointer is on another card.
+        name: "peek",
+        build: ten,
+        show: |_| {
+            let first = Step::run(|s| {
+                camera(s, -60.0, -160.0, 0.45);
+                s.activate(0);
+            });
+            peek(vec![first, Step::Still], Spot::Session(1, 0.5, 0.6))
+        },
+        undo: released,
+        focused: true,
+        ..SCENE
+    },
+    Scene {
+        name: "peek-queue",
+        build: ten,
+        show: |_| peek(fit_then(Action::Queue), Spot::Text("Token refresh")),
+        undo: || released().into_iter().chain([Step::run(|s| s.app.trigger(Action::Queue))]).collect(),
+        focused: true,
+        ..SCENE
+    },
+    Scene {
+        name: "peek-stopped",
+        build: |s| grid(s, &CARDS, 5),
+        show: |_| peek(fit_then(Action::FitAll), Spot::Session(18, 0.5, 0.6)),
+        undo: released,
+        focused: true,
+        ..SCENE
+    },
+    Scene {
         name: "queue",
         build: ten,
         show: |_| fit_then(Action::Queue),
@@ -295,6 +327,15 @@ pub const SCENES: &[Scene] = &[
     },
     Scene { name: "cards", build: cards, show: |_| seen(15), focused: true, ..SCENE },
 ];
+
+fn peek(mut before: Vec<Step>, at: Spot) -> Vec<Step> {
+    before.extend([Step::Hold(Modifiers::CTRL | Modifiers::SHIFT), Step::Point(at)]);
+    before
+}
+
+fn released() -> Vec<Step> {
+    vec![Step::Hold(Modifiers::NONE)]
+}
 
 fn smallest(zoom: f64) -> Vec<Step> {
     vec![Step::run(move |s| {
