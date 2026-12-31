@@ -68,6 +68,21 @@ actions! {
     Settings Everywhere "Settings" "Ctrl+Shift+Comma",
     Undo Everywhere "Undo layout change" "Ctrl+Z",
     Redo Everywhere "Redo layout change" "Ctrl+Y",
+    GoLeft Everywhere "Go to left neighbour" "Ctrl+Shift+Home",
+    GoRight Everywhere "Go to right neighbour" "Ctrl+Shift+End",
+    GoUp Everywhere "Go to neighbour above" "Ctrl+Shift+PageUp",
+    GoDown Everywhere "Go to neighbour below" "Ctrl+Shift+PageDown",
+    GoNext Everywhere "Go to next in reading order" "Ctrl+Shift+Space",
+    GoPrevious Everywhere "Go to previous in reading order" "Ctrl+Shift+Backspace",
+    SelectLeft Canvas "Select to the left" "ArrowLeft",
+    SelectRight Canvas "Select to the right" "ArrowRight",
+    SelectUp Canvas "Select above" "ArrowUp",
+    SelectDown Canvas "Select below" "ArrowDown",
+    AddLeft Canvas "Add left to selection" "Shift+ArrowLeft",
+    AddRight Canvas "Add right to selection" "Shift+ArrowRight",
+    AddUp Canvas "Add above to selection" "Shift+ArrowUp",
+    AddDown Canvas "Add below to selection" "Shift+ArrowDown",
+    OpenSelected Canvas "Type in or edit selection" "Enter",
 }
 
 /// Defaults kept free for features that do not exist yet. A feature moves its line to the list above.
@@ -78,19 +93,11 @@ const RESERVED: &[(&str, Context, &str)] = &[
     ("Prompt library", Context::Everywhere, "Ctrl+Shift+P"),
     ("Timeline", Context::Everywhere, "Ctrl+Shift+T"),
     ("Distraction-free", Context::Everywhere, "Ctrl+Shift+X"),
-    ("Neighbour left", Context::Everywhere, "Ctrl+Shift+Home"),
-    ("Neighbour right", Context::Everywhere, "Ctrl+Shift+End"),
-    ("Neighbour above", Context::Everywhere, "Ctrl+Shift+PageUp"),
-    ("Neighbour below", Context::Everywhere, "Ctrl+Shift+PageDown"),
     ("Select", Context::Canvas, "V"),
     ("Pan", Context::Canvas, "H"),
     ("New shell", Context::Canvas, "T"),
     ("New Claude session", Context::Canvas, "C"),
     ("New note", Context::Canvas, "N"),
-    ("Selection left", Context::Canvas, "ArrowLeft"),
-    ("Selection right", Context::Canvas, "ArrowRight"),
-    ("Selection up", Context::Canvas, "ArrowUp"),
-    ("Selection down", Context::Canvas, "ArrowDown"),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

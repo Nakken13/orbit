@@ -30,6 +30,9 @@ without `orbit-hook.exe`, Claude sessions run but report no state.
   to remove it.
 - **Move around**: wheel or middle-drag pans, `Ctrl`+wheel zooms at the cursor. Over the active
   terminal, the wheel scrolls its history.
+- **Without a mouse**: `Ctrl+Shift` with Home, End, Page Up or Page Down goes to the terminal or note on
+  the left, on the right, above or below, also while you type. Your typing goes with you when the terminal
+  can be read. On the canvas, arrows select, `Shift` adds and Enter types in a terminal or edits a note.
 - **Arrange**: drag a header to move, or hold `Ctrl` and drag anywhere on a terminal. Drag an
   edge to resize. Select several terminals to group, align or arrange them. Zooming never resizes
   a program; only resizing its frame does.
@@ -58,6 +61,10 @@ without `orbit-hook.exe`, Claude sessions run but report no state.
 | Previous view / next view | Ctrl+Shift+B / Ctrl+Shift+Y |
 | Fit all / fit selection | Ctrl+0 / Ctrl+Shift+L |
 | Focus terminal | Ctrl+Shift+Enter |
+| Go to the neighbour left / right / above / below | Ctrl+Shift+Home / End / Page Up / Page Down |
+| Go to the next / previous in reading order | Ctrl+Shift+Space / Backspace |
+| Select the nearest one / add it | Arrows / Shift+arrows, on the canvas only |
+| Type in the selected terminal or edit the selected note | Enter, on the canvas only |
 | Zoom in / out | Ctrl+Shift+Up / Ctrl+Shift+Down |
 | Group / arrange / duplicate | Ctrl+Shift+G / A / D |
 | Rename the selected terminal or group | F2, on the canvas only |

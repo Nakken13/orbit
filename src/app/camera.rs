@@ -147,8 +147,13 @@ impl App {
         self.give_keyboard(id);
         self.doc.current_mut().raise(id);
         self.fly_to(Camera::fitting(rect, self.free_view(), 1.25));
-        // The camera was already there, or jumped: no end of a flight will judge this card again. It
-        // counts as new, and the canvas does not get what is typed before the next frame.
+        self.judge_in_place(id);
+    }
+
+    /// The camera was already there, or jumped: no end of a flight will judge the card of a terminal that
+    /// just got the keyboard. It counts as new, and the canvas does not get what is typed before the next
+    /// frame.
+    pub(super) fn judge_in_place(&mut self, id: &str) {
         if self.flight.is_none()
             && let Some(l) = self.live.get_mut(id)
             && l.detail != Some(geo::Detail::Interactive)
@@ -184,6 +189,15 @@ impl App {
         if let Some(r) = self.doc.current().item(id).map(|i| i.rect()) {
             self.reveal_area(r);
         }
+    }
+
+    /// The nearest view, from where the camera goes, that shows all of an area.
+    pub(super) fn view_showing(&self, r: geo::Rect) -> Camera {
+        self.heading().showing(r, self.free_view())
+    }
+
+    pub(super) fn bring_into_view(&mut self, r: geo::Rect) {
+        self.fly_to(self.view_showing(r));
     }
 
     /// Moves the camera only when the area is not comfortably visible.

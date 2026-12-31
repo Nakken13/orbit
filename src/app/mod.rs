@@ -29,7 +29,7 @@ use eframe::egui::{self, Context, Vec2, ViewportCommand};
 
 use crate::claude::hooks::Cli;
 use crate::claude::server::Hub;
-use crate::geometry::{self as geo, Camera, Detail};
+use crate::geometry::{self as geo, Camera, Detail, Direction};
 use crate::git::GitCache;
 use crate::model::{Document, History};
 use crate::persist::{self, Saved, Writer};
@@ -39,6 +39,7 @@ use crate::terminal::render::{Glyphs, MeshCache, advance_ratio, cell_size};
 use crate::terminal::{NEVER, Terminal, Waker};
 use crate::theme;
 use camera::{Flight, Trail, Way};
+use canvas::Step;
 use chrome::notices::{Notice, Notices};
 use dialogs::Dialog;
 use restore::{Offer, Opening, Restored};
@@ -482,6 +483,21 @@ impl App {
                     self.focus_session(&id);
                 }
             }
+            Action::GoLeft => self.go(Step::To(Direction::Left)),
+            Action::GoRight => self.go(Step::To(Direction::Right)),
+            Action::GoUp => self.go(Step::To(Direction::Up)),
+            Action::GoDown => self.go(Step::To(Direction::Down)),
+            Action::GoNext => self.go(Step::Next),
+            Action::GoPrevious => self.go(Step::Previous),
+            Action::SelectLeft => self.select_toward(Direction::Left, false),
+            Action::SelectRight => self.select_toward(Direction::Right, false),
+            Action::SelectUp => self.select_toward(Direction::Up, false),
+            Action::SelectDown => self.select_toward(Direction::Down, false),
+            Action::AddLeft => self.select_toward(Direction::Left, true),
+            Action::AddRight => self.select_toward(Direction::Right, true),
+            Action::AddUp => self.select_toward(Direction::Up, true),
+            Action::AddDown => self.select_toward(Direction::Down, true),
+            Action::OpenSelected => self.open_selected(),
             Action::ZoomIn => self.zoom_by(1.25),
             Action::ZoomOut => self.zoom_by(0.8),
             Action::Group => self.group_selection(),

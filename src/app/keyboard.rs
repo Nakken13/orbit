@@ -6,7 +6,7 @@ use eframe::egui::{self, Event, ImeEvent, Key, Modifiers};
 
 use super::App;
 use super::status::Kind;
-use crate::geometry::{Detail, detail};
+use crate::geometry::{Camera, Detail, detail};
 use crate::settings::{Action, Owner};
 use crate::terminal::input::{Peer, encode_key};
 
@@ -89,6 +89,16 @@ impl App {
         }
     }
 
+    /// Takes the keyboard from any terminal, object, control or panel and leaves it to the canvas.
+    pub(super) fn free_keyboard(&mut self) {
+        self.end_edit();
+        self.active = None;
+        self.inspector.keys = PanelKeys::default();
+        if self.dialog.is_none() {
+            self.ctx.memory_mut(|m| m.stop_text_input());
+        }
+    }
+
     /// A press in the panel takes the keyboard from the terminal, one elsewhere takes it from the panel.
     pub(super) fn follow_panel(&mut self, ctx: &egui::Context, panel: &egui::Response) {
         if self.dialog.is_some() {
@@ -127,7 +137,10 @@ impl App {
 
     /// Whether this terminal can be typed in where the camera is, or where it is going.
     pub(super) fn readable_ahead(&self, id: &str) -> bool {
-        let camera = self.heading();
+        self.readable_from(id, self.heading())
+    }
+
+    pub(super) fn readable_from(&self, id: &str, camera: Camera) -> bool {
         self.doc.current().session(id).is_some_and(|s| {
             let readable = self.settings.blocks.readable.pixels();
             camera.visible(self.view.w, self.view.h).intersects(&s.rect)

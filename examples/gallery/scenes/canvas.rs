@@ -127,6 +127,29 @@ pub const SCENES: &[Scene] = &[
     },
     Scene { name: "focus", build: four, show: |_| vec![Step::run(|s| s.focus(3))], ..SCENE },
     Scene {
+        // The camera went no further than the second terminal needs, and the keyboard went with it.
+        name: "neighbour",
+        build: four,
+        show: |_| {
+            let mut steps = vec![Step::run(|s| s.focus(0)), Step::Still];
+            steps.extend([Step::run(|s| s.app.trigger(Action::GoRight)), Step::Still]);
+            steps
+        },
+        ..SCENE
+    },
+    Scene {
+        name: "neighbours-added",
+        build: four,
+        show: |_| {
+            vec![Step::run(|s| {
+                s.app.fit_all();
+                s.app.select(s.ids[..1].to_vec());
+                [Action::AddRight, Action::AddDown].into_iter().for_each(|a| s.app.trigger(a));
+            })]
+        },
+        ..SCENE
+    },
+    Scene {
         // Both buttons of the history are in use.
         name: "back",
         build: four,

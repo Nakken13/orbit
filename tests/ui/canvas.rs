@@ -1,5 +1,6 @@
 //! Camera, frames and gestures on the canvas.
 
+mod keyboard;
 pub mod objects;
 
 use std::time::Duration;

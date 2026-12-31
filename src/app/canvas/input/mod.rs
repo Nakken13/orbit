@@ -1,6 +1,7 @@
 //! Pointer input on the canvas: hit testing and gestures.
 
 mod layout;
+mod navigate;
 mod terminal;
 
 use std::collections::{HashMap, HashSet};
@@ -16,6 +17,7 @@ use crate::geometry::{self as geo, Detail};
 use crate::model::{self, Item};
 use crate::terminal::input::{MouseEvent, encode_mouse};
 use layout::{CtrlClick, Held, Move};
+pub(in crate::app) use navigate::Step;
 
 #[derive(Default)]
 pub(super) enum Gesture {

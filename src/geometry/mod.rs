@@ -3,12 +3,14 @@
 
 mod arrange;
 mod detail;
+mod neighbour;
 mod snap;
 
 use serde::{Deserialize, Serialize};
 
 pub use arrange::{Arrange, GAP, arrange, free_slot};
 pub use detail::{Card, Detail, Readable, detail};
+pub use neighbour::{Direction, neighbour, reading_order};
 pub use snap::{Guide, snap};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -113,6 +115,26 @@ impl Camera {
         let (c, v) = (target.center(), view.center());
         Self { origin: point(c.x - v.x / zoom, c.y - v.y / zoom), zoom }
     }
+    /// This camera, moved as little as shows all of `target` in `view`. It zooms out only for a target that
+    /// is larger than the view.
+    pub fn showing(self, target: Rect, view: Rect) -> Self {
+        let (s, mut to) = (self.rect_to_screen(target), self);
+        // A rounding error is no reason to move.
+        if s.w > view.w + 1.0 || s.h > view.h + 1.0 {
+            return Self::fitting(target, view, self.zoom);
+        }
+        let by = |lo: f64, hi: f64, from: f64, end: f64| {
+            if lo < from - 1.0 {
+                from - lo
+            } else if hi > end + 1.0 {
+                end - hi
+            } else {
+                0.0
+            }
+        };
+        to.pan(by(s.x, s.right(), view.x, view.right()), by(s.y, s.bottom(), view.y, view.bottom()));
+        to
+    }
     /// Like [`Self::fitting`] without zoom limits, for maps of the whole workspace.
     pub fn fitting_free(target: Rect, view: Rect) -> Self {
         let zoom = (view.w / target.w.max(1.0)).min(view.h / target.h.max(1.0));
@@ -198,5 +220,22 @@ mod tests {
         let view = Rect::new(20.0, 60.0, 1200.0, 700.0);
         let s = Camera::fitting(target, view, 1.0).rect_to_screen(target);
         assert!(s.x >= 19.9 && s.right() <= 1220.1 && s.y >= 59.9 && s.bottom() <= 760.1);
+    }
+    #[test]
+    fn showing_moves_no_more_than_needed() {
+        let view = Rect::new(24.0, 64.0, 1000.0, 600.0);
+        let c = Camera { origin: point(100.0, 50.0), zoom: 0.5 };
+        let at = |x, y| c.showing(Rect::new(x, y, 760.0, 460.0), view);
+        assert_eq!(at(400.0, 400.0), c, "in view already");
+        let right = at(3000.0, 400.0);
+        let s = right.rect_to_screen(Rect::new(3000.0, 400.0, 760.0, 460.0));
+        assert!((s.right() - view.right()).abs() < 1e-6 && right.origin.y == c.origin.y && right.zoom == 0.5);
+        let s = at(-900.0, -900.0).rect_to_screen(Rect::new(-900.0, -900.0, 760.0, 460.0));
+        assert!((s.x - view.x).abs() < 1e-6 && (s.y - view.y).abs() < 1e-6);
+        // Larger than the view.
+        let wide = Rect::new(0.0, 0.0, 4000.0, 300.0);
+        let to = c.showing(wide, view);
+        assert!(to.zoom < 0.5 && (to.rect_to_screen(wide).w - view.w).abs() < 1e-6);
+        assert_eq!(to.showing(wide, view), to);
     }
 }

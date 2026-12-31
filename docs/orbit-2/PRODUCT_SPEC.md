@@ -71,6 +71,8 @@ Each action has a context in `src/settings/shortcuts.rs`:
 
 Every action acts on the canvas, so two actions never share a combination, whatever their contexts. A combination chosen by the user wins over a default: the action whose default it was has no shortcut, and Settings names the action that has it.
 
+Going to a neighbour or to the next one in reading order gives a terminal the keyboard, if it runs and can be read in the view that the camera goes to. Otherwise it is only selected and the canvas has the keyboard. Arrows only select. The camera makes the smallest move that shows the target, and zooms out only for one that is larger than the view. With nothing selected, the first step takes what is nearest to the middle of the view. Collapsed groups are left out.
+
 Taken in 0.1 with Ctrl+Shift: A B C D F G H J K M N U V W, comma, Enter, Up, Down.
 
 ### Keys used by programs
@@ -101,7 +103,8 @@ Reserved in `src/settings/shortcuts.rs`. A feature moves its line to the list of
 | Distraction-free | Ctrl+Shift+X |
 | Neighbour left, right | Ctrl+Shift+Home, End. Not Left and Right, which select words in PowerShell |
 | Neighbour above, below | Ctrl+Shift+PageUp, PageDown |
+| Next, previous in reading order | Ctrl+Shift+Space, Backspace. A group is read to its end first |
 | Temporary preview | hold Ctrl+Shift, pointer over a session: chosen by `e03-peek` |
-| Canvas only | V select, H pan, T terminal, C Claude, N note, arrows; F2 rename exists |
+| Canvas only | V select, H pan, T terminal, C Claude, N note; arrows select, Shift+arrows add, Enter types or edits, F2 renames |
 
 Risk to check by hand: Windows can use Ctrl+Shift to change keyboard layout.
