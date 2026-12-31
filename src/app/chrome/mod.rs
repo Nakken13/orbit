@@ -48,7 +48,7 @@ impl App {
         self.notice_bar(ctx);
     }
 
-    fn tip(&self, a: Action) -> String {
+    pub(super) fn tip(&self, a: Action) -> String {
         match self.settings.shortcut(a) {
             Some(s) => format!("{} ({s})", a.label()),
             None => a.label().to_owned(),

@@ -12,6 +12,7 @@ use super::App;
 use super::controls::context_menu;
 use super::widgets::next_age;
 use crate::geometry::{self as geo, point};
+use crate::git::conflicts::Conflicts;
 use crate::model::Session;
 use crate::terminal::NEVER;
 use crate::theme;
@@ -25,6 +26,8 @@ pub struct State {
     buttons: Vec<Rect>,
     /// Cell last reported to a program that tracks pointer motion.
     reported: Option<(usize, usize)>,
+    rename: card::Rename,
+    conflicts: Conflicts,
     pub menu: Menu,
 }
 
@@ -82,7 +85,7 @@ impl App {
         for g in &groups {
             self.paint_group(&p, area, g, now);
         }
-        let sharing = self.shared_worktrees();
+        self.find_conflicts();
         // Cloning a few small records keeps drawing free to update runtime state.
         let sessions: Vec<Session> = {
             let w = self.doc.current();
@@ -98,9 +101,10 @@ impl App {
             let r = self.screen_rect(s.rect);
             if r.expand(12.0).intersects(area) {
                 shown.push(s.id.clone());
-                self.paint_session(ui, &p, area, s, r, &status, now, sharing.contains_key(&s.id));
+                self.paint_session(ui, &p, area, s, r, &status, now);
             }
         }
+        self.end_hidden_rename();
         for (id, l) in &mut self.live {
             if !shown.contains(id) {
                 if let Some(t) = &l.term {
