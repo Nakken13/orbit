@@ -25,9 +25,12 @@ without `orbit-hook.exe`, Claude sessions run but report no state.
 
 ## Use
 
+- **First start**: an empty workspace tells which Claude Code was found, and offers a Claude session, a plain
+  terminal or several sessions. Settings, Shortcuts shows the first gestures again.
 - **New terminal**: `+ New`. Choose Claude Code, PowerShell, Command Prompt or a custom program.
   The star next to the folder keeps it as a favorite, one click away next time. Right-click a favorite
-  to remove it.
+  to remove it. Orbit suggests the folder of the terminal in use, else a recent folder or a favorite. A
+  Claude session needs a folder; other terminals start in your user folder without one.
 - **Move around**: wheel or middle-drag pans, `Ctrl`+wheel zooms at the cursor. Over the active
   terminal, the wheel scrolls its history.
 - **Without a mouse**: `Ctrl+Shift` with Home, End, Page Up or Page Down goes to the terminal or note on

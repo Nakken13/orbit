@@ -8,6 +8,7 @@ use orbit::model::{Document, Kind, Session};
 use orbit::persist;
 use orbit::platform::uuid_v4;
 use orbit::recovery::{LastState, Memory, now};
+use orbit::settings::{Action, Settings};
 
 use super::{SCENE, Scene, on_screen, stopped};
 use crate::stage::{Spot, Step};
@@ -15,7 +16,43 @@ use crate::stage::{Spot, Step};
 const LAYOUT: &str = include_str!("../../../tests/persistence/workspaces.v1.json");
 
 pub const SCENES: &[Scene] = &[
-    Scene { name: "empty", shows: "Open your first terminal", ..SCENE },
+    Scene { name: "empty", shows: "Claude Code 2.1.356 found", ..SCENE },
+    Scene {
+        name: "empty-old",
+        files: |dir| claude(dir, Some("2.1.100")),
+        shows: "Claude Code 2.1.100",
+        ..SCENE
+    },
+    Scene {
+        name: "empty-unknown",
+        files: |dir| claude(dir, Some("hello")),
+        shows: "Claude Code did not tell",
+        ..SCENE
+    },
+    Scene {
+        name: "empty-missing",
+        files: |dir| claude(dir, None),
+        shows: "Claude Code was not found",
+        ..SCENE
+    },
+    Scene { name: "empty-later", files: known_user, shows: "Open a terminal", ..SCENE },
+    Scene {
+        name: "gestures",
+        files: known_user,
+        show: |_| ask_for_gestures(),
+        undo: first_shortcut,
+        shows: "Got it",
+        ..SCENE
+    },
+    Scene {
+        name: "gestures-over",
+        files: known_user,
+        build: |s| stopped(s, 4, 2),
+        show: |_| ask_for_gestures(),
+        undo: first_shortcut,
+        shows: "Got it",
+        ..SCENE
+    },
     Scene {
         name: "restore",
         build: |s| {
@@ -81,6 +118,43 @@ pub const SCENES: &[Scene] = &[
         ..SCENE
     },
 ];
+
+/// Claude Code is a program that says this version, or is not there.
+fn claude(dir: &std::path::Path, version: Option<&str>) -> Option<std::fs::File> {
+    let file = dir.join("claude.cmd");
+    if let Some(version) = version {
+        std::fs::write(&file, format!("@echo {version}\r\n")).unwrap();
+    }
+    let settings = Settings { claude_path: Some(file.display().to_string()), ..Settings::default() };
+    std::fs::write(dir.join("settings.json"), persist::encode(&settings).unwrap()).unwrap();
+    None
+}
+
+/// Someone who has used Orbit before.
+fn known_user(dir: &std::path::Path) -> Option<std::fs::File> {
+    std::fs::write(dir.join("workspaces.json"), persist::encode(&Document::default()).unwrap()).unwrap();
+    None
+}
+
+fn ask_for_gestures() -> Vec<Step> {
+    let mut steps = shortcuts();
+    steps.extend([Step::Point(Spot::Text("New terminal")), Step::Wheel(-200.0), Step::Rest(800)]);
+    steps.push(Step::Click(Spot::Text("Show the first gestures")));
+    steps
+}
+
+fn shortcuts() -> Vec<Step> {
+    let mut steps = on_screen(Step::run(|s| s.app.trigger(Action::Settings)));
+    steps.push(Step::Click(Spot::Text("Shortcuts")));
+    steps
+}
+
+/// The list keeps its place for the next capture, which looks for its first row.
+fn first_shortcut() -> Vec<Step> {
+    let mut steps = shortcuts();
+    steps.extend([Step::Point(Spot::Text("Look while holding")), Step::Wheel(200.0), Step::Rest(800)]);
+    steps
+}
 
 /// Twelve sessions in three projects, left as they were on other days. With what Orbit remembers of them, or
 /// without, as after an update.
