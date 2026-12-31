@@ -1,5 +1,7 @@
 //! Persistent workspace document. Holds launch configuration and layout, never terminal content.
 
+mod template;
+
 use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
 
@@ -10,6 +12,8 @@ use crate::geometry::{Camera, Point, Rect, bounds, free_slot, stretch};
 use crate::objects::Object;
 use crate::persist::{Saved, Step};
 use crate::platform::{is_uuid, uuid_v4};
+
+pub use template::{Folders, Imported, Keep, MAX_FILE, Template};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -554,44 +558,6 @@ impl Workspace {
             }
             o.group.take_if(|g| !groups.contains(g));
         }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Template {
-    pub name: String,
-    pub sessions: Vec<Session>,
-    pub groups: Vec<Group>,
-    #[serde(default)]
-    pub objects: Vec<Object>,
-}
-
-impl Template {
-    /// Launch configurations and layout, without conversations or environment.
-    pub fn capture(name: impl Into<String>, w: &Workspace) -> Self {
-        let strip = |s: &Session| Session { conversation: None, env: BTreeMap::new(), ..s.clone() };
-        Self {
-            name: name.into(),
-            sessions: w.sessions.iter().map(strip).collect(),
-            groups: w.groups.clone(),
-            objects: w.objects.clone(),
-        }
-    }
-
-    /// New workspace with fresh identities. Nothing is started.
-    pub fn instantiate(&self) -> Workspace {
-        let mut w = Workspace::new(self.name.clone());
-        let ids: BTreeMap<&str, String> = self.groups.iter().map(|g| (g.id.as_str(), uuid_v4())).collect();
-        w.groups =
-            self.groups.iter().map(|g| Group { id: ids[g.id.as_str()].clone(), ..g.clone() }).collect();
-        let group = |old: &Option<String>| old.as_deref().and_then(|g| ids.get(g).cloned());
-        w.sessions = self
-            .sessions
-            .iter()
-            .map(|s| Session { group: group(&s.group), order: s.order, ..s.duplicate() })
-            .collect();
-        w.objects = self.objects.iter().map(|o| Object { group: group(&o.group), ..o.duplicate() }).collect();
-        w
     }
 }
 
