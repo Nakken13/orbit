@@ -9,7 +9,7 @@ use orbit::persist;
 use orbit::settings::Action;
 
 use super::super::canvas::objects::note;
-use super::super::{Ui, tool};
+use super::super::{CTRL, Ui, fixture, tool};
 
 const FIRST: &str = "Open your first terminal";
 const GESTURES: [&str; 3] = ["Move around", "Zoom at the pointer", "Move a terminal"];
@@ -124,6 +124,42 @@ fn without_claude_plain_terminals_work_and_its_place_can_be_set() {
 }
 
 #[test]
+fn the_location_that_was_typed_is_used_without_another_click() {
+    let mut ui = without_claude();
+    // 1366x768 at 150%, where the field is far down the page.
+    ui.size = vec2(911.0, 512.0);
+    ui.click_text("Set its location");
+    assert_eq!(ui.texts("Location").len(), 1, "in view");
+    // The field has the keyboard.
+    ui.key(Key::A, CTRL);
+    ui.text(&fixture());
+    ui.click_text("Done");
+    ui.wait_text("Claude Code 2.1.356 found");
+}
+
+#[test]
+fn several_plain_terminals_need_no_folder_either() {
+    let mut ui = without_claude();
+    ui.app.settings.default_kind = tool(&["raw"]);
+    ui.click_text("Several sessions");
+    assert!(ui.texts("Choose a folder").is_empty());
+    ui.key(Key::Enter, CTRL);
+    ui.until("the terminal", |a| !a.doc.current().sessions.is_empty());
+    let s = &ui.app.doc.current().sessions[0];
+    assert_eq!(s.cwd, std::env::var_os("USERPROFILE").map(PathBuf::from));
+    let id = s.id.clone();
+    ui.wait(&id, "raw ready");
+}
+
+#[test]
+fn a_terminal_without_a_folder_gets_the_name_that_was_suggested() {
+    let mut ui = Ui::new();
+    ui.app.settings.default_kind = Kind::PowerShell;
+    ui.show(Action::NewShell);
+    assert_eq!(ui.texts("PowerShell").len(), 2, "the type and the name");
+}
+
+#[test]
 fn a_new_user_reaches_a_claude_session_in_two_clicks_and_a_folder() {
     let mut ui = Ui::new();
     ui.wait_text("found");
@@ -221,13 +257,16 @@ fn settings_show_the_gestures_again_until_they_are_dismissed() {
 
 #[test]
 fn the_first_screen_fits_the_smallest_window() {
-    let mut ui = without_claude();
-    ui.size = vec2(640.0, 420.0);
-    ui.settle();
-    let screen = ui.bar("empty");
-    for bar in ["identity", "tools", "toolbar"] {
-        assert!(!screen.intersects(ui.bar(bar)), "{bar}: {screen:?}");
+    let mut old = claude_that_says("", "2.1.100");
+    old.wait_text("too old");
+    for mut ui in [without_claude(), old] {
+        ui.size = vec2(640.0, 420.0);
+        ui.settle();
+        let screen = ui.bar("empty");
+        for bar in ["identity", "tools", "toolbar"] {
+            assert!(!screen.intersects(ui.bar(bar)), "{bar}: {screen:?}");
+        }
+        assert!(ui.window().contains_rect(screen), "{screen:?}");
+        assert!(shows_gestures(&ui));
     }
-    assert!(ui.window().contains_rect(screen), "{screen:?}");
-    assert!(shows_gestures(&ui));
 }

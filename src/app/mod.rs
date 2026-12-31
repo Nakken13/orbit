@@ -102,6 +102,7 @@ enum Msg {
     SaveFailed(&'static str, Option<PathBuf>, String),
 }
 
+const CLAUDE_MISSING: &str = "Claude Code was not found";
 const NO_CLAUDE: &str = "Claude Code was not found. Set its location in Settings.";
 
 enum CliState {
@@ -186,6 +187,10 @@ pub struct App {
     load: Option<Monitor>,
     cli: CliState,
     searches: u64,
+    /// The location in the settings when the last search began.
+    searched: Option<String>,
+    /// The settings open for the location of Claude Code, whose field takes the keyboard.
+    locating: bool,
     waiting_for_cli: Vec<(String, Start)>,
     launch: composer::Launch,
     tx: Sender<Msg>,
@@ -307,6 +312,8 @@ impl App {
             hub,
             cli: CliState::Searching,
             searches: 0,
+            searched: None,
+            locating: false,
             waiting_for_cli: Vec::new(),
             launch: composer::Launch::default(),
             tx,
@@ -434,6 +441,7 @@ impl App {
         let search = self.searches;
         let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
         let custom = self.settings.claude_path.clone();
+        self.searched.clone_from(&custom);
         std::thread::spawn(move || {
             let _ = tx.send(Msg::Cli(search, Cli::discover(custom.as_deref())));
             ctx.request_repaint();

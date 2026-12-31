@@ -6,7 +6,7 @@ use super::{compact, drawn, floating};
 use crate::app::controls::Button;
 use crate::app::dialogs::{Dialog, Tab};
 use crate::app::widgets::{hint, panel, text};
-use crate::app::{App, CliState};
+use crate::app::{App, CLAUDE_MISSING, CliState};
 use crate::claude::hooks::MIN_INTEGRATED;
 use crate::icons::{self, Icon};
 use crate::settings::Action;
@@ -98,7 +98,7 @@ impl App {
         let bright = |main: bool, label| if main { Button::main(label) } else { Button::new(label) };
         let starts = [
             (
-                bright(!missing, "Claude session").blocked(missing.then_some("Claude Code was not found")),
+                bright(!missing, "Claude session").blocked(missing.then_some(CLAUDE_MISSING)),
                 Action::NewClaude,
             ),
             (bright(missing, "Plain terminal"), Action::NewShell),
@@ -121,7 +121,7 @@ impl App {
         let (words, ink, remedy): (String, Color32, _) = match &self.cli {
             CliState::Searching => ("Looking for Claude Code".into(), theme::SECONDARY, None),
             CliState::Missing => {
-                ("Claude Code was not found. Shells still work.".into(), theme::WAITING, Some(Remedy::Locate))
+                (format!("{CLAUDE_MISSING}. Shells still work."), theme::WAITING, Some(Remedy::Locate))
             }
             CliState::Found(cli) => match cli.version {
                 Some(v) if cli.integrated() => (format!("Claude Code {v} found"), theme::SECONDARY, None),
@@ -143,6 +143,7 @@ impl App {
         match remedy {
             Some(Remedy::Locate) if Button::new("Set its location").show(ui).clicked() => {
                 self.dialog = Some(Dialog::Settings(Tab::General));
+                self.locating = true;
             }
             Some(Remedy::Check) if Button::new("Check again").show(ui).clicked() => self.find_cli(),
             _ => {}

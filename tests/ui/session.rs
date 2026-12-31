@@ -920,6 +920,18 @@ mod actions {
     }
 
     #[test]
+    fn a_shell_without_a_folder_that_becomes_a_claude_session_needs_one() {
+        let mut ui = Ui::new();
+        let id = ui.place("source", Kind::Cmd, None, PLACE);
+        ui.app.doc.current_mut().camera = Camera::default();
+        choose(&mut ui, &id, "Duplicate with changes");
+        ui.click_text("Claude Code");
+        ui.click_text("Open");
+        assert_eq!(ui.texts("Choose a folder").len(), 1);
+        assert_eq!(ui.app.doc.current().sessions.len(), 1);
+    }
+
+    #[test]
     fn a_closed_terminal_can_be_reopened_with_a_new_process() {
         let mut ui = Ui::new();
         let id = ui.add("server", &["echo", "S"], 100.0);

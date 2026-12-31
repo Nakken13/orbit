@@ -98,6 +98,9 @@ impl App {
         }
         // The settings would cover them.
         if done || dismissed || asked {
+            if self.settings.claude_path != self.searched {
+                self.find_cli();
+            }
             self.diagnostics = None;
             return Outcome::Close;
         }
@@ -134,7 +137,10 @@ impl App {
         let mut path = self.settings.claude_path.clone().unwrap_or_default();
         let mut retry = false;
         field(ui, "Location", |ui| {
-            Field::new(&mut path).hint("Found automatically").path().width(300.0).show(ui);
+            let r = Field::new(&mut path).hint("Found automatically").path().width(300.0).show(ui);
+            if std::mem::take(&mut self.locating) {
+                r.request_focus();
+            }
             retry = Button::new("Check").show(ui).clicked();
         });
         self.settings.claude_path = Some(path).filter(|p| !p.trim().is_empty());

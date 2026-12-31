@@ -12,7 +12,7 @@ mod texts;
 
 use std::time::{Duration, Instant};
 
-pub(super) use entry::{Entry, Type};
+pub(super) use entry::{Entry, Type, folder_hint, home_of};
 pub(super) use texts::section as texts;
 
 use super::status::Kind;
