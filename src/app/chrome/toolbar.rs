@@ -1,8 +1,8 @@
 //! Fixed tools at the top right, and the bar at the bottom: what can be made, or done with the selection.
 
-use eframe::egui::{Align2, Context, Id, Rect, Response, RichText, Ui, Vec2, vec2};
+use eframe::egui::{Align2, Context, Rect, Response, RichText, Ui, Vec2, vec2};
 
-use super::{area, compact, divider, strip};
+use super::{area, compact, divider, drawn, strip};
 use crate::app::canvas::{Menu, Tool};
 use crate::app::controls::{Button, icon_button, icon_label_button, menu};
 use crate::app::objects::OFFERS;
@@ -30,7 +30,7 @@ impl App {
         let selected = !self.selection.is_empty() || group.is_some();
         // Only the main action keeps its word.
         let small = compact(ctx);
-        let top = || ctx.memory(|m| m.area_rect(Id::unique("toolbar"))).map(|r| r.top());
+        let top = || drawn(ctx, "toolbar").map(|r| r.top());
         let last = top();
         strip(ctx, "toolbar", Align2::CENTER_BOTTOM, self.toolbar_offset(ctx), 1.0, |ui| {
             // Whoever moves the view must see it, and how to stop.
@@ -42,10 +42,7 @@ impl App {
                 self.create_tools(ui, small);
                 return;
             }
-            let tip = self.tip(Action::NewTerminal);
-            if button(ui, Icon::Plus, (!small).then_some("New"), &tip).clicked() {
-                self.actions.push(Action::NewTerminal);
-            }
+            self.action_button(ui, Icon::Plus, (!small).then_some("New"), Action::NewTerminal);
             divider(ui);
             match group {
                 Some(g) => self.group_tools(ui, &g),
@@ -87,15 +84,14 @@ impl App {
     }
 
     fn create_tools(&mut self, ui: &mut Ui, small: bool) {
-        if button(ui, Icon::Shell, Some("Terminal"), &self.tip(Action::NewShell)).clicked() {
-            self.actions.push(Action::NewShell);
+        self.action_button(ui, Icon::Shell, Some("Terminal"), Action::NewShell);
+        let word = |label| (!small).then_some(label);
+        if !matches!(self.cli, CliState::Missing) {
+            self.action_button(ui, Icon::Claude, word("Claude"), Action::NewClaude);
         }
-        let claude = (Icon::Claude, "Claude", Action::NewClaude);
-        let claude = (!matches!(self.cli, CliState::Missing)).then_some(claude);
-        let objects = OFFERS.iter().filter_map(|o| o.bar.map(|(icon, action)| (icon, o.label, action)));
-        for (icon, label, action) in claude.into_iter().chain(objects) {
-            if button(ui, icon, (!small).then_some(label), &self.tip(action)).clicked() {
-                self.actions.push(action);
+        for o in OFFERS {
+            if let Some((icon, action)) = o.bar {
+                self.action_button(ui, icon, word(o.label), action);
             }
         }
         if OFFERS.iter().any(|o| o.bar.is_none()) {
@@ -106,20 +102,21 @@ impl App {
 
     /// The main action of what is selected, then what every kind can do.
     fn selection_tools(&mut self, ui: &mut Ui, small: bool) {
-        let ids = self.selection.clone();
-        let one = if let [id] = ids.as_slice() { Some(id.clone()) } else { None };
-        let folder = one.as_ref().and_then(|id| self.doc.current().session(id)).map(|s| s.cwd.is_some());
+        let count = self.selection.len();
+        let one = self.selection.first().filter(|_| count == 1).cloned();
+        let session = one.as_ref().and_then(|id| self.doc.current().session(id));
+        let (terminal, folder) = (session.is_some(), session.is_some_and(|s| s.cwd.is_some()));
         match &one {
             None => {
                 ui.add_space(space::S);
-                let count = if small { ids.len().to_string() } else { format!("{} selected", ids.len()) };
-                ui.label(RichText::new(count).color(theme::SECONDARY));
+                let words = if small { count.to_string() } else { format!("{count} selected") };
+                ui.label(RichText::new(words).color(theme::SECONDARY));
                 ui.add_space(space::XS);
                 let tip = self.tip(Action::Arrange);
                 let r = Button::labeled(Icon::Grid, theme::TEXT, "Arrange", &tip).opens().show(ui);
                 menu(&r, |ui| self.arrange_menu(ui));
             }
-            Some(id) if folder.is_some() => {
+            Some(id) if terminal => {
                 if button(ui, Icon::Fit, Some("Focus"), &self.tip(Action::FocusTerminal)).clicked() {
                     self.focus_session(id);
                 }
@@ -132,16 +129,13 @@ impl App {
             }
             Some(_) => {}
         }
-        if icon_button(ui, Icon::Group, &self.tip(Action::Group)).clicked() {
-            self.group_selection();
-        }
+        self.action_button(ui, Icon::Group, None, Action::Group);
         // More has it too, but there is no More for several.
-        let duplicate = !small || one.is_none();
-        if duplicate && icon_button(ui, Icon::Copy, &self.tip(Action::Duplicate)).clicked() {
-            self.duplicate(&ids);
+        if !small || one.is_none() {
+            self.action_button(ui, Icon::Copy, None, Action::Duplicate);
         }
         if let Some(id) = &one {
-            if folder == Some(true) && icon_button(ui, Icon::Folder, "Open folder").clicked() {
+            if folder && icon_button(ui, Icon::Folder, "Open folder").clicked() {
                 self.open_folder(id);
             }
             let r = icon_button(ui, Icon::More, "More actions");
@@ -149,15 +143,20 @@ impl App {
                 self.canvas.menu = self.menu_of(id.clone());
             }
             menu(&r, |ui| self.context_menu(ui));
-        }
-        let tip = self.tip(Action::CloseTerminal);
-        let close = if one.is_none() {
-            icon_label_button(ui, Icon::Close, theme::SECONDARY, &ids.len().to_string(), &tip)
+            self.action_button(ui, Icon::Close, None, Action::CloseTerminal);
         } else {
-            icon_button(ui, Icon::Close, &tip)
-        };
-        if close.clicked() {
-            self.request_close(ids);
+            let tip = self.tip(Action::CloseTerminal);
+            let close = icon_label_button(ui, Icon::Close, theme::SECONDARY, &count.to_string(), &tip);
+            if close.clicked() {
+                self.actions.push(Action::CloseTerminal);
+            }
+        }
+    }
+
+    /// Button of an action that has a shortcut or could have one.
+    fn action_button(&mut self, ui: &mut Ui, icon: Icon, label: Option<&str>, action: Action) {
+        if button(ui, icon, label, &self.tip(action)).clicked() {
+            self.actions.push(action);
         }
     }
 

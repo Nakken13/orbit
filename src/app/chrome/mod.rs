@@ -36,6 +36,11 @@ fn area(ctx: &Context, id: &str, align: Align2) -> Option<Rect> {
     Some(align.align_size_within_rect(last.size(), ctx.content_rect().shrink(bar::EDGE)))
 }
 
+/// Where a bar was drawn last, which may not be its usual place.
+fn drawn(ctx: &Context, id: &str) -> Option<Rect> {
+    ctx.memory(|m| m.area_rect(Id::unique(id)))
+}
+
 /// A bar of controls in one row.
 fn strip(ctx: &Context, id: &str, align: Align2, offset: Vec2, opacity: f32, content: impl FnOnce(&mut Ui)) {
     let last = area(ctx, id, align);
@@ -113,8 +118,7 @@ impl App {
     /// Strength of a bar. One over the line where the user types lets it through, until the pointer comes
     /// to use the bar.
     fn opacity(&self, ctx: &Context, id: &str) -> f32 {
-        let id = Id::unique(id);
-        let Some(bar) = ctx.memory(|m| m.area_rect(id)) else { return 1.0 };
+        let Some(bar) = drawn(ctx, id) else { return 1.0 };
         let used = ctx.pointer_latest_pos().is_some_and(|p| bar.contains(p));
         if !used && self.typed_under(bar).is_some() { FADED } else { 1.0 }
     }

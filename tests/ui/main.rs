@@ -266,14 +266,20 @@ impl Ui {
     }
 
     fn tab_to(&mut self, label: &str) {
+        self.tab_until(label, |ui| {
+            let at = ui.texts(label);
+            ui.focus().is_some_and(|(_, control, _)| at.iter().any(|p| control.contains(*p)))
+        });
+    }
+
+    fn tab_until(&mut self, what: &str, found: impl Fn(&Self) -> bool) {
         for _ in 0..60 {
             self.key(Key::Tab, Modifiers::NONE);
-            let at = self.texts(label);
-            if self.focus().is_some_and(|(_, control, _)| at.iter().any(|p| control.contains(*p))) {
+            if found(self) {
                 return;
             }
         }
-        panic!("Tab does not reach {label}");
+        panic!("Tab does not reach {what}");
     }
 
     fn show(&mut self, action: Action) {

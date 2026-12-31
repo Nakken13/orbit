@@ -100,6 +100,8 @@ enum Msg {
     SaveFailed(&'static str, Option<PathBuf>, String),
 }
 
+const NO_CLAUDE: &str = "Claude Code was not found. Set its location in Settings.";
+
 enum CliState {
     Searching,
     Found(Cli),

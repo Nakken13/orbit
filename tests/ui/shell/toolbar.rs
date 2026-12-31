@@ -293,11 +293,8 @@ fn toolbar_off_its_place_is_clear_of_notices() {
     let mut ui = Ui::new();
     let id = ui.add("raw", &["raw"], 100.0);
     ui.wait(&id, "raw ready");
-    ui.app.activate(Some(&id));
-    ui.settle();
-    let r = ui.rect(&id);
     ui.app.info("Saved");
-    ui.look((r.x + 100.0, r.y + HEADER + PAD + 17.0), (800.0, 970.0));
+    typed_under(&mut ui, &id);
     let (bar, notices) = (ui.bar("toolbar"), ui.bar("notices"));
     assert!(bar.bottom() < 950.0 && !bar.intersects(notices), "{bar:?} {notices:?}");
 }
@@ -309,13 +306,8 @@ fn toolbar_is_used_with_the_keyboard_alone() {
     ui.settle();
     let bar = |ui: &Ui| ui.focus().is_some_and(|(_, at, _)| ui.bar("toolbar").contains_rect(at));
     let reach = |ui: &mut Ui, name: &str| {
-        for _ in 0..60 {
-            ui.key(Key::Tab, NONE);
-            if bar(ui) && ui.told.as_ref().and_then(|i| i.label.as_deref()) == Some(name) {
-                return;
-            }
-        }
-        panic!("Tab does not reach {name}");
+        let named = |ui: &Ui| ui.told.as_ref().and_then(|i| i.label.as_deref()) == Some(name);
+        ui.tab_until(name, |ui| bar(ui) && named(ui));
     };
     reach(&mut ui, "Pan (H)");
     ui.key(Key::Enter, NONE);

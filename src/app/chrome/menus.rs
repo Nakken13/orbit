@@ -5,8 +5,8 @@ use eframe::egui::Ui;
 use crate::app::canvas::Menu;
 use crate::app::controls::{Entry, accents, submenu};
 use crate::app::dialogs::Dialog;
-use crate::app::objects::OFFERS;
-use crate::app::{App, CliState, Live, Start};
+use crate::app::objects::{OFFERS, Offer};
+use crate::app::{App, CliState, Live, NO_CLAUDE, Start};
 use crate::geometry::{self as geo, Arrange};
 use crate::model::Kind;
 use crate::settings::Action;
@@ -55,7 +55,11 @@ impl App {
         if Entry::new("Claude").blocked(missing).show(ui).clicked() {
             self.new_claude(at);
         }
-        for offer in OFFERS {
+        self.offers(ui, at, |_| true);
+    }
+
+    fn offers(&mut self, ui: &mut Ui, at: geo::Point, which: fn(&Offer) -> bool) {
+        for offer in OFFERS.iter().filter(|o| which(o)) {
             if Entry::new(offer.label).show(ui).clicked() {
                 (offer.make)(self, at);
             }
@@ -69,7 +73,7 @@ impl App {
 
     pub(in crate::app) fn new_claude(&mut self, at: geo::Point) {
         if matches!(self.cli, CliState::Missing) {
-            self.info("Claude Code was not found. Set its location in Settings.");
+            self.info(NO_CLAUDE);
         } else {
             self.open_new_at(at, Kind::Claude);
         }
@@ -78,11 +82,7 @@ impl App {
     /// What can be made and has no place of its own in the toolbar.
     pub(super) fn more_to_create(&mut self, ui: &mut Ui) {
         ui.set_min_width(140.0);
-        for offer in OFFERS.iter().filter(|o| o.bar.is_none()) {
-            if Entry::new(offer.label).show(ui).clicked() {
-                (offer.make)(self, self.view_middle());
-            }
-        }
+        self.offers(ui, self.view_middle(), |o| o.bar.is_none());
     }
 
     pub(super) fn arrange_menu(&mut self, ui: &mut Ui) {

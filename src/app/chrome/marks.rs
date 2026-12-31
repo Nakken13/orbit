@@ -2,7 +2,7 @@
 
 use eframe::egui::{self, Align2, Area, Context, Id, Order, Rect, Sense, StrokeKind, Vec2, pos2, vec2};
 
-use super::area;
+use super::{area, drawn};
 use crate::app::App;
 use crate::app::controls::fill;
 use crate::app::status::Attention;
@@ -35,7 +35,7 @@ impl App {
         let clear = |r: Rect| r.expand2(vec2(MERGED / 2.0, half) + Vec2::splat(space::XS));
         let panel = panel.map(clear);
         // The toolbar, where it goes when the user types under it. Elsewhere no mark reaches it.
-        let toolbar = ctx.memory(|m| m.area_rect(Id::unique("toolbar"))).map(clear);
+        let toolbar = drawn(ctx, "toolbar").map(clear);
         // Nearby marks merge; the most urgent one names the mark.
         let mut marks: Vec<(egui::Pos2, &Attention, usize)> = Vec::new();
         for a in queue.iter().filter(|a| a.workspace == self.doc.active && a.status.strong()) {

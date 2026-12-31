@@ -11,7 +11,7 @@ use crate::app::controls::{
     menu, scroll, segmented,
 };
 use crate::app::widgets::{hint, note};
-use crate::app::{App, CliState, Live, Msg, Start, composer};
+use crate::app::{App, CliState, Live, Msg, NO_CLAUDE, Start, composer};
 use crate::claude::hooks::EFFORTS;
 use crate::geometry as geo;
 use crate::icons::Icon;
@@ -326,10 +326,7 @@ impl App {
             }
             if n.choice == Choice::Claude {
                 if matches!(self.cli, CliState::Missing) {
-                    ui.label(
-                        RichText::new("Claude Code was not found. Set its location in Settings.")
-                            .color(theme::WAITING),
-                    );
+                    ui.label(RichText::new(NO_CLAUDE).color(theme::WAITING));
                 }
                 field(ui, "Conversation", |ui| {
                     let ways = [(Begin::New, "New"), (Begin::Pick, "Choose existing")];

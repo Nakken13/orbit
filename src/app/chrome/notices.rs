@@ -10,6 +10,7 @@ use eframe::egui::{
     Vec2, pos2, vec2,
 };
 
+use super::drawn;
 use crate::app::controls::{Button, icon_button};
 use crate::app::widgets::panel;
 use crate::app::{App, HEADER, PAD};
@@ -141,7 +142,7 @@ impl Notices {
     /// The usual place, or the other one when something of `taken` is there. Fewer notices when
     /// neither has the room, and the usual place when even one has none: that one is in the window.
     /// `rows` starts with the newest.
-    fn place(&self, window: Rect, top: f32, taken: &[Rect], rows: &[Row], margin: Vec2) -> Place {
+    fn place(&self, window: Rect, top: f32, taken: &[Option<Rect>], rows: &[Row], margin: Vec2) -> Place {
         let at = |shown: usize, at_top: bool| {
             let rows = &rows[..shown];
             let more = if self.list.len() > shown { MORE + space::XS } else { 0.0 };
@@ -154,14 +155,15 @@ impl Notices {
             Place { rect, at_top, shown }
         };
         let good = |p: &Place| {
-            window.contains_rect(p.rect) && !taken.iter().any(|t| t.intersects(p.rect.expand(space::XS)))
+            window.contains_rect(p.rect)
+                && !taken.iter().flatten().any(|t| t.intersects(p.rect.expand(space::XS)))
         };
         let mut all = (1..=rows.len()).rev().flat_map(|n| [at(n, self.at_top), at(n, !self.at_top)]);
         all.find(good).unwrap_or_else(|| at(1, false))
     }
 
     /// Returns what the user chose to do about one of them.
-    fn show(&mut self, ctx: &Context, top: f32, taken: &[Rect]) -> Option<Remedy> {
+    fn show(&mut self, ctx: &Context, top: f32, taken: &[Option<Rect>]) -> Option<Remedy> {
         let left = self.pass(ctx.input(|i| i.time));
         if self.list.is_empty() {
             (self.at_top, self.held) = (false, false);
@@ -304,12 +306,10 @@ impl App {
         // Under what is open there.
         let open = [("queue", self.queue_open), ("find", self.find.is_some())];
         let open = open.into_iter().filter(|(_, open)| *open);
-        let bottoms =
-            open.filter_map(|(id, _)| ctx.memory(|m| m.area_rect(Id::unique(id)))).map(|r| r.bottom());
+        let bottoms = open.filter_map(|(id, _)| drawn(ctx, id)).map(|r| r.bottom());
         let top = bottoms.fold(bar::EDGE + bar::HEIGHT, f32::max) + space::M;
         // The toolbar may have moved off that line, to where the notices usually are.
-        let toolbar = ctx.memory(|m| m.area_rect(Id::unique("toolbar")));
-        let taken: Vec<Rect> = line.into_iter().chain(toolbar).collect();
+        let taken = [line, drawn(ctx, "toolbar")];
         if let Some(remedy) = self.notices.show(ctx, top, &taken) {
             remedy(self);
         }

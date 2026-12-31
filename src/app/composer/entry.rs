@@ -368,7 +368,7 @@ pub fn problems(entries: &[Entry], known: &Known<'_>) -> Vec<Vec<Problem>> {
         let kind = e.kind();
         let programs = kind.programs();
         let program = if claude {
-            let words = "Claude Code was not found. Set its location in Settings.";
+            let words = crate::app::NO_CLAUDE;
             known.claude_missing.then(|| words.to_owned())
         } else if programs == [""] {
             Some("Enter a program to run".to_owned())
