@@ -223,7 +223,7 @@ impl Window {
                 }
                 None => return wait(step, format!("{spot:?}")),
             },
-            Step::Click(spot) | Step::Menu(spot) => {
+            Step::Click(spot) | Step::Double(spot) | Step::Menu(spot) => {
                 let Some(pos) = self.aim(spot) else { return wait(step, format!("{spot:?}")) };
                 let menu = matches!(step, Step::Menu(_));
                 let button = if menu { PointerButton::Secondary } else { PointerButton::Primary };
@@ -233,7 +233,12 @@ impl Window {
                 };
                 let moved = Task::Input(Event::PointerMoved(pos));
                 // Never close enough in time to an earlier click to count as a double click.
-                self.next([rest(420), moved, press(true), press(false), Task::Input(Event::PointerGone)]);
+                let mut tasks = vec![rest(420), moved, press(true), press(false)];
+                if matches!(step, Step::Double(_)) {
+                    tasks.extend([press(true), press(false)]);
+                }
+                tasks.push(Task::Input(Event::PointerGone));
+                self.next(tasks);
             }
             Step::Type(text) => self.events.push(Event::Text(text.into())),
             Step::Press(key) => {

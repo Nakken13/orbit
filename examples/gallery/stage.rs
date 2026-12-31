@@ -34,7 +34,9 @@ pub enum Step {
     Point(Spot),
     /// Clicks, then takes the pointer away.
     Click(Spot),
-    /// Same with the secondary button.
+    /// Clicks twice, as fast as a double click.
+    Double(Spot),
+    /// Same as a click with the secondary button.
     Menu(Spot),
     Type(&'static str),
     Press(Key),

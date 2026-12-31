@@ -38,11 +38,20 @@ pub struct Plan {
     pub churn: Option<Duration>,
     /// Types keys and times their echo.
     pub types: bool,
+    /// Drags 200 of 1000 objects.
+    pub drags: bool,
     pub minimized: bool,
 }
 
-const IDLE: Plan =
-    Plan { name: "idle", play: Play::Scene, view: View::Near, churn: None, types: false, minimized: false };
+const IDLE: Plan = Plan {
+    name: "idle",
+    play: Play::Scene,
+    view: View::Near,
+    churn: None,
+    types: false,
+    drags: false,
+    minimized: false,
+};
 
 const PLANS: &[Plan] = &[
     IDLE,
@@ -53,6 +62,7 @@ const PLANS: &[Plan] = &[
     Plan { name: "overview", view: View::Far, ..IDLE },
     Plan { name: "camera", play: Play::Tick, view: View::Moving, ..IDLE },
     Plan { name: "latency", play: Play::Raw, view: View::Close, types: true, ..IDLE },
+    Plan { name: "drag", play: Play::Tick, drags: true, ..IDLE },
     Plan { name: "churn", churn: Some(Duration::from_millis(500)), ..IDLE },
     Plan { name: "minimized", play: Play::Tick, minimized: true, ..IDLE },
     Plan { name: "claude", play: Play::Claude, ..IDLE },
