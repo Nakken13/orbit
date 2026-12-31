@@ -45,6 +45,8 @@ struct Ui {
     next_frame: Duration,
     /// Whether the last frame asked to end the composition of the input method.
     interrupts_composition: bool,
+    /// What a screen reader was told about the control that got the keyboard last.
+    told: Option<egui::WidgetInfo>,
 }
 
 fn fixture() -> String {
@@ -104,6 +106,7 @@ impl Ui {
             size: vec2(1600.0, 1000.0),
             next_frame: Duration::ZERO,
             interrupts_composition: false,
+            told: None,
         };
         ui.frame(vec![]);
         ui
@@ -151,6 +154,11 @@ impl Ui {
         output.textures_delta.clear();
         self.interrupts_composition =
             output.platform_output.ime.is_some_and(|i| i.should_interrupt_composition);
+        for e in output.platform_output.events {
+            if let egui::output::OutputEvent::FocusGained(info) = e {
+                self.told = Some(info);
+            }
+        }
         for c in output.platform_output.commands {
             if let egui::OutputCommand::CopyText(text) = c {
                 self.app.test_clipboard = Some(text);

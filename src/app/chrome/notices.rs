@@ -138,10 +138,10 @@ impl Notices {
         Row { words, times, size }
     }
 
-    /// The usual place, or the other one when the line of the cursor is there. Fewer notices when
+    /// The usual place, or the other one when something of `taken` is there. Fewer notices when
     /// neither has the room, and the usual place when even one has none: that one is in the window.
     /// `rows` starts with the newest.
-    fn place(&self, window: Rect, top: f32, line: Option<Rect>, rows: &[Row], margin: Vec2) -> Place {
+    fn place(&self, window: Rect, top: f32, taken: &[Rect], rows: &[Row], margin: Vec2) -> Place {
         let at = |shown: usize, at_top: bool| {
             let rows = &rows[..shown];
             let more = if self.list.len() > shown { MORE + space::XS } else { 0.0 };
@@ -154,14 +154,14 @@ impl Notices {
             Place { rect, at_top, shown }
         };
         let good = |p: &Place| {
-            window.contains_rect(p.rect) && line.is_none_or(|l| !l.intersects(p.rect.expand(space::XS)))
+            window.contains_rect(p.rect) && !taken.iter().any(|t| t.intersects(p.rect.expand(space::XS)))
         };
         let mut all = (1..=rows.len()).rev().flat_map(|n| [at(n, self.at_top), at(n, !self.at_top)]);
         all.find(good).unwrap_or_else(|| at(1, false))
     }
 
     /// Returns what the user chose to do about one of them.
-    fn show(&mut self, ctx: &Context, top: f32, line: Option<Rect>) -> Option<Remedy> {
+    fn show(&mut self, ctx: &Context, top: f32, taken: &[Rect]) -> Option<Remedy> {
         let left = self.pass(ctx.input(|i| i.time));
         if self.list.is_empty() {
             (self.at_top, self.held) = (false, false);
@@ -174,7 +174,7 @@ impl Notices {
         let room = window.width() - 2.0 * bar::EDGE - margin.x;
         let newest = self.list.iter().rev().take(MOST);
         let rows: Vec<Row> = newest.map(|n| Self::measure(n, &p, room)).collect();
-        let place = self.place(window, top, line, &rows, margin);
+        let place = self.place(window, top, taken, &rows, margin);
         self.at_top = place.at_top;
 
         let more = self.list.len() - place.shown;
@@ -307,7 +307,10 @@ impl App {
         let bottoms =
             open.filter_map(|(id, _)| ctx.memory(|m| m.area_rect(Id::unique(id)))).map(|r| r.bottom());
         let top = bottoms.fold(bar::EDGE + bar::HEIGHT, f32::max) + space::M;
-        if let Some(remedy) = self.notices.show(ctx, top, line) {
+        // The toolbar may have moved off that line, to where the notices usually are.
+        let toolbar = ctx.memory(|m| m.area_rect(Id::unique("toolbar")));
+        let taken: Vec<Rect> = line.into_iter().chain(toolbar).collect();
+        if let Some(remedy) = self.notices.show(ctx, top, &taken) {
             remedy(self);
         }
     }

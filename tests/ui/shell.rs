@@ -1,6 +1,7 @@
 //! The bars around the canvas: their places, attention counts and queue, minimap, marks at the edges.
 
 mod compact;
+mod toolbar;
 
 use std::time::{Duration, Instant};
 
@@ -194,7 +195,7 @@ fn each_bar_has_its_place() {
     for part in ["100%", "CPU", "RAM", "GPU"] {
         assert!(corner.contains(ui.texts(part)[0]), "{part}");
     }
-    assert!(ui.bar("toolbar").contains(ui.texts("New terminal")[0]));
+    assert!(ui.bar("toolbar").contains(ui.texts("Terminal")[0]));
     assert!(
         ["navigation", "load"].iter().all(|b| ui.area(Order::Middle, Id::unique(b)).is_none()),
         "one place for each job"
@@ -228,7 +229,7 @@ fn a_new_terminal_is_one_click_away_with_and_without_a_selection() {
     let mut ui = Ui::new();
     let id = ui.add("one", &["idle"], 100.0);
     ui.app.select(vec![]);
-    ui.click_text("New terminal");
+    ui.click_text("Terminal");
     assert!(ui.app.dialog_open());
     ui.key(Key::Escape, Modifiers::NONE);
     ui.app.select(vec![id]);
@@ -275,8 +276,11 @@ fn bars_never_overlap() {
         for selected in [vec![], ids[..1].to_vec(), ids.clone()] {
             let n = selected.len();
             ui.app.select(selected);
-            ui.settle();
-            ui.assert_bars_apart(&format!("at {size:?}, {n} selected"));
+            for tool in [Action::Pan, Action::Select] {
+                ui.app.trigger(tool);
+                ui.settle();
+                ui.assert_bars_apart(&format!("at {size:?}, {n} selected, {tool:?}"));
+            }
         }
         let bar = ui.bar("attention");
         let shown = ui.texts(&count.to_string()).into_iter().filter(|p| bar.contains(*p)).count();

@@ -5,10 +5,18 @@ use eframe::egui::Ui;
 use crate::app::canvas::Menu;
 use crate::app::controls::{Entry, accents, submenu};
 use crate::app::dialogs::Dialog;
+use crate::app::objects::OFFERS;
 use crate::app::{App, CliState, Live, Start};
 use crate::geometry::{self as geo, Arrange};
 use crate::model::Kind;
 use crate::settings::Action;
+
+const LAYOUTS: [(&str, Arrange); 4] = [
+    ("Balanced", Arrange::Balanced),
+    ("Grid", Arrange::Grid),
+    ("Row", Arrange::Horizontal),
+    ("Column", Arrange::Vertical),
+];
 
 impl App {
     pub(in crate::app) fn context_menu(&mut self, ui: &mut Ui) {
@@ -41,18 +49,49 @@ impl App {
             terminal.request_focus();
         }
         if terminal.clicked() {
-            let kind = Some(self.settings.default_kind.clone()).filter(|k| !k.is_claude());
-            self.open_new_at(at, kind.unwrap_or(Kind::PowerShell));
+            self.new_shell(at);
         }
         let missing = matches!(self.cli, CliState::Missing).then_some("Claude Code was not found");
         if Entry::new("Claude").blocked(missing).show(ui).clicked() {
+            self.new_claude(at);
+        }
+        for offer in OFFERS {
+            if Entry::new(offer.label).show(ui).clicked() {
+                (offer.make)(self, at);
+            }
+        }
+    }
+
+    pub(in crate::app) fn new_shell(&mut self, at: geo::Point) {
+        let kind = Some(self.settings.default_kind.clone()).filter(|k| !k.is_claude());
+        self.open_new_at(at, kind.unwrap_or(Kind::PowerShell));
+    }
+
+    pub(in crate::app) fn new_claude(&mut self, at: geo::Point) {
+        if matches!(self.cli, CliState::Missing) {
+            self.info("Claude Code was not found. Set its location in Settings.");
+        } else {
             self.open_new_at(at, Kind::Claude);
         }
-        if Entry::new("Note").show(ui).clicked() {
-            self.create_note(at);
+    }
+
+    /// What can be made and has no place of its own in the toolbar.
+    pub(super) fn more_to_create(&mut self, ui: &mut Ui) {
+        ui.set_min_width(140.0);
+        for offer in OFFERS.iter().filter(|o| o.bar.is_none()) {
+            if Entry::new(offer.label).show(ui).clicked() {
+                (offer.make)(self, self.view_middle());
+            }
         }
-        if Entry::new("Text").show(ui).clicked() {
-            self.create_text(at);
+    }
+
+    pub(super) fn arrange_menu(&mut self, ui: &mut Ui) {
+        ui.set_min_width(140.0);
+        for (label, how) in LAYOUTS {
+            let keys = self.settings.shortcut(Action::Arrange).filter(|_| how == Arrange::Balanced);
+            if Entry::new(label).shortcut(keys.map(|s| s.to_string())).show(ui).clicked() {
+                self.arrange(how);
+            }
         }
     }
 
@@ -69,12 +108,7 @@ impl App {
         self.item(ui, Action::FitAll);
         self.item(ui, Action::FitSelection);
         submenu(ui, "Arrange all", |ui| {
-            for (l, how) in [
-                ("Balanced", Arrange::Balanced),
-                ("Grid", Arrange::Grid),
-                ("Row", Arrange::Horizontal),
-                ("Column", Arrange::Vertical),
-            ] {
+            for (l, how) in LAYOUTS {
                 if Entry::new(l).show(ui).clicked() {
                     self.selection.clear();
                     self.selected_group = None;

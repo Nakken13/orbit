@@ -51,10 +51,12 @@ impl Ui {
         self.settle();
     }
 
-    /// Puts the camera so that this point of the canvas is at this place in the window.
-    fn look(&mut self, world: (f64, f64), at: (f32, f32)) {
+    /// Puts the camera so that this point of the canvas is at this place in the window. Bars make room for a
+    /// line only while the camera rests, and it counts as moving for a moment after Orbit has opened.
+    pub(super) fn look(&mut self, world: (f64, f64), at: (f32, f32)) {
         let origin = point(world.0 - f64::from(at.0), world.1 - f64::from(at.1));
         self.app.doc.current_mut().camera = Camera { origin, zoom: 1.0 };
+        self.until("the camera to rest", |a| !a.camera_flying());
         self.settle();
     }
 }
@@ -221,16 +223,14 @@ fn a_bar_over_the_line_typed_in_lets_it_through() {
     let r = ui.rect(&id);
     // Between the first line and the second one: the program wrote only one.
     let line = r.y + HEADER + PAD + 17.0;
-    ui.look((r.x + 100.0, line), (800.0, 970.0));
-    assert!(!solid(&ui, "toolbar") && solid(&ui, "tools"));
-    ui.frame(vec![Event::PointerMoved(ui.bar("toolbar").center())]);
-    ui.settle();
-    assert!(solid(&ui, "toolbar"), "to be used");
-    ui.frame(vec![Event::PointerMoved(pos2(300.0, 300.0))]);
-    ui.look((r.x + 100.0, r.bottom() - 30.0), (800.0, 970.0));
-    assert!(solid(&ui, "toolbar"), "only the line that is typed in counts");
     ui.look((r.x + 100.0, line), (150.0, 31.0));
-    assert!(!solid(&ui, "identity"));
+    assert!(!solid(&ui, "identity") && solid(&ui, "toolbar"));
+    ui.frame(vec![Event::PointerMoved(ui.bar("identity").center())]);
+    ui.settle();
+    assert!(solid(&ui, "identity"), "to be used");
+    ui.frame(vec![Event::PointerMoved(pos2(300.0, 300.0))]);
+    ui.look((r.x + 100.0, r.bottom() - 30.0), (150.0, 31.0));
+    assert!(solid(&ui, "identity"), "only the line that is typed in counts");
     ui.look((r.x + 100.0, line), (800.0, 31.0));
     assert!(solid(&ui, "attention"), "what needs the user is always seen");
 }

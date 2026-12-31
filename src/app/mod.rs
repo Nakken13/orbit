@@ -381,6 +381,12 @@ impl App {
         self.active = None;
     }
 
+    /// Of the canvas on the screen, for the gallery.
+    #[doc(hidden)]
+    pub fn view_height(&self) -> f64 {
+        self.view.h
+    }
+
     /// The session or object under a point of the window.
     #[doc(hidden)]
     pub fn under(&self, at: egui::Pos2) -> Option<String> {
@@ -484,6 +490,13 @@ impl App {
         match action {
             Action::NewTerminal => self.open_new(None),
             Action::Compose => self.compose(None),
+            Action::NewShell => self.new_shell(self.view_middle()),
+            Action::NewClaude => self.new_claude(self.view_middle()),
+            Action::Select => self.canvas.tool = canvas::Tool::Select,
+            Action::Pan => {
+                self.active = None;
+                self.canvas.tool = canvas::Tool::Pan;
+            }
             Action::NewNote => self.create_note(self.view_middle()),
             Action::Palette => self.dialog = Some(Dialog::palette(false)),
             Action::SearchSessions => self.dialog = Some(Dialog::palette(true)),

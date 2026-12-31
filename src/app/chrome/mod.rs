@@ -99,24 +99,32 @@ impl App {
         geo::Rect::new(left, top, (right - left).max(100.0), (bottom - top).max(100.0))
     }
 
+    /// The line where the user types, when it is under this bar.
+    fn typed_under(&self, bar: Rect) -> Option<Rect> {
+        let session = self.active.as_ref().and_then(|a| self.doc.current().session(a));
+        let near = session.is_some_and(|s| self.screen_rect(s.rect).intersects(bar));
+        if !near || self.camera_flying() {
+            return None;
+        }
+        // Reading it locks the terminal.
+        self.cursor_line().filter(|line| line.intersects(bar))
+    }
+
     /// Strength of a bar. One over the line where the user types lets it through, until the pointer comes
     /// to use the bar.
     fn opacity(&self, ctx: &Context, id: &str) -> f32 {
         let id = Id::unique(id);
         let Some(bar) = ctx.memory(|m| m.area_rect(id)) else { return 1.0 };
         let used = ctx.pointer_latest_pos().is_some_and(|p| bar.contains(p));
-        let session = self.active.as_ref().and_then(|a| self.doc.current().session(a));
-        let near = session.is_some_and(|s| self.screen_rect(s.rect).intersects(bar));
-        if used || !near || self.camera_flying() {
-            return 1.0;
-        }
-        // Reading it locks the terminal.
-        let covers = self.cursor_line().is_some_and(|line| line.intersects(bar));
-        if covers { FADED } else { 1.0 }
+        if !used && self.typed_under(bar).is_some() { FADED } else { 1.0 }
     }
 
     pub(super) fn tip(&self, a: Action) -> String {
-        let label = self.label(a);
+        self.tip_as(self.label(a), a)
+    }
+
+    /// Tooltip of a button that does this action under another name.
+    fn tip_as(&self, label: &str, a: Action) -> String {
         self.settings.shortcut(a).map_or_else(|| label.to_owned(), |s| format!("{label} ({s})"))
     }
 

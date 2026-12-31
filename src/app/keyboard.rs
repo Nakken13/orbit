@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 use eframe::egui::{self, Event, ImeEvent, Key, Modifiers};
 
 use super::App;
+use super::canvas::Tool;
 use super::status::Kind;
 use crate::geometry::{Camera, Detail, detail};
 use crate::settings::{Action, Owner};
@@ -81,9 +82,10 @@ impl App {
     }
 
     /// Takes the keyboard from any control, menu or object and gives it to this terminal, once it can be
-    /// read.
+    /// read. The pointer is for that terminal too, and no longer moves the view.
     pub(super) fn give_keyboard(&mut self, id: &str) {
         self.end_edit();
+        self.canvas.tool = Tool::Select;
         self.active = Some(id.to_owned());
         self.leave_controls();
     }
@@ -342,13 +344,15 @@ impl App {
         input.events = kept;
     }
 
-    /// Closes the topmost of Orbit's own transient surfaces. Tells whether there was one.
+    /// Closes the topmost of Orbit's own transient surfaces, or leaves the tool that moves the view. Tells
+    /// whether there was one.
     fn dismiss(&mut self) -> bool {
         self.find.take().is_some()
             || std::mem::take(&mut self.queue_open)
             || std::mem::take(&mut self.launch.open)
             || std::mem::take(&mut self.reopen.open)
             || self.filter.take().is_some()
+            || std::mem::take(&mut self.canvas.tool) == Tool::Pan
     }
 
     /// Consumes an event for terminal `id`, or hands it back when it is not keyboard input.
