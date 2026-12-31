@@ -585,6 +585,22 @@ fn a_silent_session_is_never_shown_as_blocked() {
     assert!(!ui.listed().iter().any(|t| t.0.to_lowercase().contains("blocked")));
 }
 
+/// The terminal in use counts as seen, but not while the list covers it.
+#[test]
+fn a_response_behind_the_list_is_not_seen_yet() {
+    let mut ui = Ui::new();
+    let id = ui.obedient("Busy");
+    ui.app.focus_session(&id);
+    ui.settle();
+    ui.open_mission();
+    ui.tell(&id, "d", Status::Finished);
+    ui.settle();
+    assert_eq!(ui.state(&id).kind, Status::Finished);
+    assert!(ui.says("New: Busy, Response ready"));
+    ui.key(Key::Escape, Modifiers::NONE);
+    ui.reaches(&id, Status::Idle);
+}
+
 #[test]
 fn peek_shows_a_terminal_and_changes_nothing() {
     let mut ui = Ui::new();
