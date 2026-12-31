@@ -274,10 +274,11 @@ impl App {
                     }
                     continue;
                 }
-                // A menu and a panel that has the keyboard are above the others.
-                let above = egui::Popup::is_any_open(ctx) || self.inspector.keys.holds;
+                // What is typed in, a menu and a panel that has the keyboard are above the others.
+                let above =
+                    target.is_some() || field || egui::Popup::is_any_open(ctx) || self.inspector.keys.holds;
                 let escape = *key == Key::Escape && *modifiers == Modifiers::NONE && first.is_none();
-                if escape && !typing && !above && self.dismiss() {
+                if escape && !above && self.dismiss() {
                     self.keys_down.insert(place, Taker::Shortcut);
                     continue;
                 }
