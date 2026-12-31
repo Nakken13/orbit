@@ -718,8 +718,7 @@ impl eframe::App for App {
             }
         };
         wait(live.iter().map(|t| &**t).collect(), Duration::from_secs(3));
-        // A program that appeared meanwhile, for a terminal that was already closed.
-        self.receive();
+        self.receive_late(Duration::from_secs(3));
         // Their grace period is longer, and began when each was closed.
         let closing = self.closing.iter().map(|e| &*e.term).collect();
         wait(closing, CLOSE_GRACE + Duration::from_millis(500));

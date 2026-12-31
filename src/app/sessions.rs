@@ -259,6 +259,16 @@ impl App {
         }
     }
 
+    /// Waits for programs that are being created for closed sessions: they would outlive Orbit.
+    pub(super) fn receive_late(&mut self, limit: Duration) {
+        let end = Instant::now() + limit;
+        self.receive();
+        while !self.again.late.is_empty() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(10));
+            self.receive();
+        }
+    }
+
     fn last_program_stays(&self, id: &str) -> bool {
         let ending = |e: &Ending| e.session == id && e.term.pty().is_running();
         self.again.late.iter().any(|l| l.0 == id) || self.closing.iter().any(ending)

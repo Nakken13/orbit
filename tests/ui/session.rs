@@ -990,6 +990,20 @@ mod actions {
     }
 
     #[test]
+    fn quitting_at_once_leaves_no_program_that_was_still_being_created() {
+        let mut ui = Ui::new();
+        let dir = ui.dir.join("work");
+        std::fs::create_dir(&dir).unwrap();
+        let s = Session::new("stubborn", tool(&["stubborn"]), Some(dir.clone()), PLACE);
+        ui.app.add_session(s.clone(), Start::Fresh);
+        ui.app.discard(&s.id);
+        ui.app.on_exit(None);
+        // Were it still being created, it would have the folder by then.
+        std::thread::sleep(Duration::from_secs(1));
+        assert!(std::fs::remove_dir(&dir).is_ok(), "Windows keeps the folder of a running program");
+    }
+
+    #[test]
     fn restart_waits_for_the_program_behind_a_batch_file() {
         let mut ui = Ui::new();
         let file = ui.dir.join("wrapper.cmd");
@@ -1038,9 +1052,15 @@ mod actions {
         std::fs::write(dir.join(".claude/settings.json"), r#"{"disableAllHooks": true}"#).unwrap();
         let id = ui.app.add_session(Session::new("agent", Kind::Claude, Some(dir), PLACE), Start::Fresh);
         ui.until("the state", |a| a.status(a.doc.current().session(&id).unwrap()).kind == Status::Unknown);
-        ui.app.select(vec![id]);
+        ui.app.select(vec![id.clone()]);
         ui.show(Action::CloseTerminal);
         assert_eq!(ui.texts("Orbit does not know its conversation").len(), 1);
+        ui.key(Key::Escape, Modifiers::NONE);
+        ui.app.terminal(&id).unwrap().pty().kill_tree();
+        ui.until("the end", |a| !a.terminal(&id).unwrap().pty().is_running());
+        ui.app.activate(None);
+        choose_on_canvas(&mut ui, "Close ended terminals");
+        assert_eq!(ui.texts("Orbit does not know its conversation").len(), 1, "nor once it has ended");
     }
 
     #[test]

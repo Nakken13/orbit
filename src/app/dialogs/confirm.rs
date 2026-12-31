@@ -1,12 +1,16 @@
 //! Questions before closing, ending, deleting or quitting.
 
+use std::sync::Arc;
+
 use eframe::egui::{Context, RichText, Sense, Ui, Vec2, ViewportCommand};
 
 use super::{Outcome, modal, title};
 use crate::app::controls::{Button, actions, safe};
-use crate::app::status::{Kind as Status, count};
+use crate::app::status::count;
 use crate::app::widgets::hint;
 use crate::app::{App, Live};
+use crate::claude::server::Hub;
+use crate::claude::state::AgentState;
 use crate::icons;
 use crate::model::{Kind, Session};
 use crate::theme::{self, icon};
@@ -60,11 +64,12 @@ impl App {
     /// What the end of a session loses, or keeps. `None` when its program has ended and leaves nothing.
     fn loss(&self, s: &Session) -> Option<&'static str> {
         if s.kind.is_claude() {
-            return Some(match (&s.conversation, self.status(s).kind) {
-                (Some(_), _) => "Its conversation can be resumed",
-                // Without hooks it may have a long one.
-                (None, Status::Unknown) => "Orbit does not know its conversation",
-                (None, _) => "It has no conversation to resume yet",
+            // Without hooks it may have a long one, also once it has ended.
+            let known = |h: &Arc<Hub>| h.view(&s.id).is_none_or(|v| v.snapshot.state != AgentState::Unknown);
+            return Some(match &s.conversation {
+                Some(_) => "Its conversation can be resumed",
+                None if self.hub.as_ref().is_some_and(known) => "It has no conversation to resume yet",
+                None => "Orbit does not know its conversation",
             });
         }
         let live = self.live.get(&s.id).filter(|l| l.running())?;
