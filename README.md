@@ -49,7 +49,10 @@ without `orbit-hook.exe`, Claude sessions run but report no state.
   events, folder, branch, conversation, model and processes. Click a value to copy it.
 - **Corner panel**: minimap, zoom, and CPU, memory and GPU use of the computer, at the bottom right. Hide the
   minimap or the load in Settings.
-- **Closing** a running terminal asks first, then lets the program exit before ending it.
+- **Closing** a running terminal asks first and says what is lost, then lets the program exit before ending
+  it. Reopen brings the terminal back until you quit Orbit, with a new process.
+- **Restarting**, from the menu of a terminal, waits for the old process to end. Claude resumes its
+  conversation, everything else runs its command again.
 - **Reopening** Orbit restores the layout. Nothing starts until you click Start or Resume, unless
   you enable starting every terminal in Settings.
 - **Starting several**: a group, a template or a whole workspace starts two terminals at a time. A line

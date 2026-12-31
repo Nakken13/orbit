@@ -677,3 +677,313 @@ mod inspector {
         assert!(!shows(&ui, "Usage") && !shows(&ui, "Changes"), "{:?}", lines(&ui));
     }
 }
+
+mod actions {
+    use std::time::Duration;
+
+    use eframe::App as _;
+    use eframe::egui::{Key, Modifiers};
+    use orbit::app::Start;
+    use orbit::app::status::Kind as Status;
+    use orbit::claude::feed::{Cursor, EventKind};
+    use orbit::geometry::{Camera, Rect};
+    use orbit::model::{Group, Kind, Session, Workspace};
+    use orbit::settings::Action;
+
+    use super::super::{Ui, fixture_runs, tool};
+
+    const PLACE: Rect = Rect { x: 100.0, y: 100.0, w: 816.0, h: 558.0 };
+
+    fn pid(ui: &Ui, id: &str) -> u32 {
+        ui.app.terminal(id).unwrap().pty().pid()
+    }
+
+    fn status(ui: &Ui, id: &str) -> Status {
+        ui.app.status(ui.app.doc.current().session(id).unwrap()).kind
+    }
+
+    fn conversation(ui: &Ui, id: &str) -> Option<String> {
+        ui.app.doc.current().session(id).unwrap().conversation.clone()
+    }
+
+    fn choose(ui: &mut Ui, id: &str, entry: &str) {
+        ui.settle();
+        ui.menu_at(ui.at(id, 0.5, 0.5));
+        ui.click_text(entry);
+    }
+
+    fn choose_on_canvas(ui: &mut Ui, entry: &str) {
+        ui.settle();
+        ui.menu_at(eframe::egui::pos2(1200.0, 800.0));
+        ui.click_text(entry);
+    }
+
+    /// The button of the question that is open.
+    fn agree(ui: &mut Ui, button: &str) {
+        ui.tab_to(button);
+        ui.key(Key::Enter, Modifiers::NONE);
+        assert!(!ui.app.dialog_open());
+    }
+
+    /// A new process is there. Fails if the one before still runs at that moment.
+    fn replaced(ui: &mut Ui, id: &str, old: u32) {
+        ui.until("a new process", |a| a.terminal(id).is_some_and(|t| t.pty().pid() != old));
+        assert!(!fixture_runs(old), "the old process ended first");
+    }
+
+    /// The fixture as Claude Code. It remembers its conversations in a folder, so that it refuses to
+    /// resume an unknown one and to begin a known one.
+    fn claude(ui: &mut Ui, name: &str, scene: &str) -> String {
+        let mut s = Session::new(name, Kind::Claude, None, PLACE);
+        s.env.insert("ORBIT_FIXTURE_SCENE".into(), scene.into());
+        let home = ui.dir.join("conversations").display().to_string();
+        s.env.insert("ORBIT_FIXTURE_HOME".into(), home);
+        let id = ui.app.add_session(s, Start::Fresh);
+        ui.app.doc.current_mut().camera = Camera::default();
+        id
+    }
+
+    #[test]
+    fn restart_asks_then_runs_the_same_program_again() {
+        let mut ui = Ui::new();
+        let id = ui.add("server", &["echo", "S"], 100.0);
+        ui.wait(&id, "echo S ready");
+        let old = pid(&ui, &id);
+        choose(&mut ui, &id, "Restart");
+        assert_eq!(ui.texts("Restart server?").len(), 1);
+        ui.key(Key::Enter, Modifiers::NONE);
+        ui.settle();
+        assert_eq!((ui.app.dialog_open(), pid(&ui, &id)), (false, old), "Enter loses nothing");
+
+        choose(&mut ui, &id, "Restart");
+        agree(&mut ui, "Restart");
+        replaced(&mut ui, &id, old);
+        ui.wait(&id, "echo S ready");
+        assert_eq!(ui.app.doc.current().sessions.len(), 1);
+    }
+
+    #[test]
+    fn restart_waits_for_a_program_that_refuses_to_close() {
+        let mut ui = Ui::new();
+        let id = ui.add("stubborn", &["stubborn"], 100.0);
+        ui.wait(&id, "stubborn ready");
+        let old = pid(&ui, &id);
+        choose(&mut ui, &id, "Restart");
+        agree(&mut ui, "Restart");
+        for _ in 0..50 {
+            ui.frame(vec![]);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(pid(&ui, &id), old, "still in its grace period");
+        assert_eq!(status(&ui, &id), Status::Launching);
+        replaced(&mut ui, &id, old);
+        ui.wait(&id, "stubborn ready");
+        let new = pid(&ui, &id);
+        ui.app.on_exit(None);
+        assert!(!fixture_runs(new), "nothing stays behind");
+    }
+
+    #[test]
+    fn a_terminal_closed_or_left_during_its_restart_does_not_come_back() {
+        let mut ui = Ui::new();
+        let ids =
+            ["first", "second"].map(|n| ui.add(n, &["stubborn"], if n == "first" { 100.0 } else { 600.0 }));
+        let old = ids.each_ref().map(|id| {
+            ui.wait(id, "stubborn ready");
+            choose(&mut ui, id, "Restart");
+            agree(&mut ui, "Restart");
+            pid(&ui, id)
+        });
+        ui.app.select(vec![ids[0].clone()]);
+        ui.show(Action::CloseTerminal);
+        agree(&mut ui, "Close");
+        ui.app.on_exit(None);
+        assert!(!old.into_iter().any(fixture_runs));
+        ui.frame(vec![]);
+        assert!(ids.iter().all(|id| ui.app.terminal(id).is_none()));
+    }
+
+    #[test]
+    fn restarting_claude_resumes_its_conversation() {
+        let mut ui = Ui::new();
+        let id = claude(&mut ui, "agent", "done");
+        ui.until("a conversation", |a| a.doc.current().session(&id).unwrap().conversation.is_some());
+        let (old, talk) = (pid(&ui, &id), conversation(&ui, &id));
+        choose(&mut ui, &id, "Restart");
+        assert_eq!(ui.texts("conversation can be resumed").len(), 1);
+        agree(&mut ui, "Restart");
+        replaced(&mut ui, &id, old);
+        // The fixture ends at once with an unknown identifier, or with a known one that is not resumed.
+        ui.until("an event of the new process", |a| {
+            let view = a.hub().unwrap().view(&id).unwrap();
+            view.snapshot.session == talk && view.snapshot.detail.last.is_some()
+        });
+        assert!(ui.app.terminal(&id).unwrap().pty().is_running());
+        assert_eq!(conversation(&ui, &id), talk);
+    }
+
+    #[test]
+    fn a_crash_of_claude_is_told_at_once() {
+        let mut ui = Ui::new();
+        let mut cursor = Cursor::default();
+        let mut s = Session::new("agent", Kind::Claude, None, PLACE);
+        s.env.insert("ORBIT_FIXTURE_SCRIPT".into(), "killed".into());
+        let id = ui.app.add_session(s, Start::Fresh);
+        let mut told = Vec::new();
+        ui.until("the end in the feed", |a| {
+            let read = a.hub().unwrap().feed.read(&mut cursor, Duration::ZERO);
+            told.extend(read.reports.into_iter().filter(|r| r.terminal == id).map(|r| r.event.kind));
+            told.contains(&EventKind::Exited)
+        });
+        ui.until("the end", |a| a.status(a.doc.current().session(&id).unwrap()).kind == Status::Exited);
+        assert!(conversation(&ui, &id).is_some(), "it can be resumed");
+    }
+
+    #[test]
+    fn ended_terminals_are_listed_then_closed_together() {
+        let mut ui = Ui::new();
+        let ended = [ui.add("build", &["exit", "3"], 100.0), ui.add("lint", &["exit"], 500.0)];
+        let runs = ui.add("server", &["echo", "S"], 900.0);
+        let stopped = ui.place("restored", tool(&["echo", "R"]), None, Rect { y: 600.0, ..PLACE });
+        ui.wait(&runs, "echo S ready");
+        for id in &ended {
+            ui.until("the end", |a| a.terminal(id).is_some_and(|t| !t.pty().is_running()));
+        }
+        choose_on_canvas(&mut ui, "Close ended terminals");
+        assert_eq!(ui.texts("Close 2 ended terminals?").len(), 1);
+        // On the canvas and in the question.
+        assert!(ui.texts("build").len() > 1 && ui.texts("lint").len() > 1);
+        assert_eq!(ui.app.doc.current().sessions.len(), 4, "nothing goes before the answer");
+        // One of them has a program again: it is no longer concerned.
+        ui.app.start(&ended[1], Start::Fresh);
+        ui.settle();
+        assert_eq!(ui.texts("Close build?").len(), 1);
+        agree(&mut ui, "Close");
+        let left: Vec<_> = ui.app.doc.current().sessions.iter().map(|s| s.id.clone()).collect();
+        assert_eq!(left, [ended[1].clone(), runs, stopped]);
+    }
+
+    #[test]
+    fn duplicate_with_changes_fills_the_dialog_in() {
+        let mut ui = Ui::new();
+        let dir = ui.dir.clone();
+        let id = ui.place("api 2", tool(&["echo", "D"]), Some(dir.clone()), PLACE);
+        let group = Group::new("Services", PLACE);
+        let w = ui.app.doc.current_mut();
+        w.camera = Camera::default();
+        let s = w.sessions.iter_mut().find(|s| s.id == id).unwrap();
+        (s.group, s.conversation) = (Some(group.id.clone()), Some("not copied".into()));
+        s.env.insert("MODE".into(), "test".into());
+        w.groups.push(group);
+        choose(&mut ui, &id, "Duplicate with changes");
+        assert!(ui.app.dialog_open());
+        assert_eq!(ui.app.doc.current().sessions.len(), 1, "nothing starts before the answer");
+        assert_eq!(ui.texts("MODE=test").len(), 1, "what is copied is in view");
+        ui.key(Key::A, super::super::CTRL);
+        ui.text("worker");
+        ui.click_text("Open");
+        let [old, new] = ui.app.doc.current().sessions.as_slice() else { panic!("one copy") };
+        assert_eq!(old.name, "api 2");
+        assert_eq!((new.name.as_str(), &new.kind, &new.cwd), ("worker", &old.kind, &Some(dir)));
+        assert_eq!((&new.group, &new.env, &new.conversation), (&old.group, &old.env, &None));
+        assert_eq!((new.rect.w, new.rect.h), (old.rect.w, old.rect.h));
+        let new = new.id.clone();
+        ui.wait(&new, "echo D ready");
+    }
+
+    #[test]
+    fn duplicate_with_changes_keeps_model_effort_and_first_command() {
+        let mut ui = Ui::new();
+        for kind in [Kind::Claude, Kind::Cmd] {
+            let id = ui.place("source", kind.clone(), None, PLACE);
+            let w = ui.app.doc.current_mut();
+            w.camera = Camera::default();
+            let s = w.sessions.iter_mut().find(|s| s.id == id).unwrap();
+            if kind.is_claude() {
+                (s.model, s.effort) = (Some("opus".into()), Some("high".into()));
+            } else {
+                s.startup = Some("echo first".into());
+            }
+            choose(&mut ui, &id, "Duplicate with changes");
+            ui.click_text("Open");
+            let [old, new] = ui.app.doc.current().sessions.as_slice() else { panic!("one copy") };
+            assert_eq!((&new.kind, &new.model, &new.effort), (&old.kind, &old.model, &old.effort));
+            assert_eq!((&new.startup, &new.cwd), (&old.startup, &old.cwd));
+            let ids = [old.id.clone(), new.id.clone()];
+            ui.until("the copy to start", |a| a.terminal(&ids[1]).is_some());
+            ids.iter().for_each(|id| ui.app.discard(id));
+        }
+    }
+
+    #[test]
+    fn a_closed_terminal_can_be_reopened_with_a_new_process() {
+        let mut ui = Ui::new();
+        let id = ui.add("server", &["echo", "S"], 100.0);
+        ui.wait(&id, "echo S ready");
+        let (old, rect) = (pid(&ui, &id), ui.rect(&id));
+        ui.app.select(vec![id.clone()]);
+        ui.show(Action::CloseTerminal);
+        agree(&mut ui, "Close");
+        assert!(ui.app.doc.current().sessions.is_empty());
+        assert_eq!(ui.texts("Reopening starts a new process").len(), 1);
+        ui.app.doc.workspaces.push(Workspace::new("Second"));
+        ui.app.doc.active = 1;
+        choose_on_canvas(&mut ui, "Reopen closed terminal");
+        assert_eq!(ui.app.doc.active, 0, "it comes back where it was");
+        assert_eq!(ui.texts("server is open again, with a new process").len(), 1);
+        replaced(&mut ui, &id, old);
+        ui.wait(&id, "echo S ready");
+        assert_eq!((ui.rect(&id), ui.app.doc.current().sessions.len()), (rect, 1));
+    }
+
+    #[test]
+    fn a_reopened_conversation_waits_for_the_process_that_had_it() {
+        let mut ui = Ui::new();
+        let id = ui.add("stubborn", &["stubborn"], 100.0);
+        ui.wait(&id, "stubborn ready");
+        let old = pid(&ui, &id);
+        ui.app.select(vec![id.clone()]);
+        ui.show(Action::CloseTerminal);
+        agree(&mut ui, "Close");
+        ui.settle();
+        // The button is at the right of the words, which begin in the same way.
+        let button = ui.texts("Reopen").into_iter().max_by(|a, b| a.x.total_cmp(&b.x)).unwrap();
+        ui.click(button);
+        assert_eq!((pid(&ui, &id), status(&ui, &id)), (old, Status::Launching));
+        replaced(&mut ui, &id, old);
+    }
+
+    #[test]
+    fn the_question_says_what_is_lost() {
+        let mut ui = Ui::new();
+        let talks = claude(&mut ui, "talks", "done");
+        ui.until("a conversation", |a| a.doc.current().session(&talks).unwrap().conversation.is_some());
+        let silent = claude(&mut ui, "silent", "ready");
+        ui.until("it to be ready", |a| {
+            a.status(a.doc.current().session(&silent).unwrap()).kind == Status::Ready
+        });
+        let shell = |ui: &mut Ui, command: Option<String>| {
+            let mut s = Session::new("shell", Kind::Cmd, None, PLACE);
+            s.startup = command;
+            ui.app.add_session(s, Start::Fresh)
+        };
+        let empty = shell(&mut ui, None);
+        let busy = shell(&mut ui, Some(format!("\"{}\" echo B", super::super::fixture())));
+        ui.wait(&busy, "echo B ready");
+        ui.until("the prompt", |a| a.terminal(&empty).is_some_and(|t| t.screen_text().contains('>')));
+        let program = ui.add("program", &["raw"], 100.0);
+        ui.wait(&program, "raw ready");
+        for (id, words) in [
+            (talks, "Its conversation can be resumed"),
+            (silent, "It has no conversation to resume yet"),
+            (empty, "No program is running in it"),
+            (busy, "A command is running in it"),
+            (program, "Its program is running"),
+        ] {
+            ui.app.select(vec![id]);
+            ui.show(Action::CloseTerminal);
+            assert_eq!(ui.texts(words).len(), 1, "{words}");
+            ui.key(Key::Escape, Modifiers::NONE);
+        }
+    }
+}

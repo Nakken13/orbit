@@ -6,9 +6,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
+use super::chrome::notices::Notice;
 use super::dialogs::Dialog;
 use super::status::{self, Attention, Kind as StatusKind, Status};
 use super::{App, CLOSE_GRACE, CliState, DEFAULT_GRID, HEADER, Live, Msg, PAD, Start};
+use crate::claude::bridge::ENV_TOKEN;
 use crate::claude::hooks::{self, Conversation};
 use crate::claude::policy::Locations;
 use crate::claude::state::AgentState;
@@ -16,10 +18,27 @@ use crate::geometry::{self as geo, Detail, free_slot};
 use crate::model::{self, Kind, Session};
 use crate::platform::shell::resolve;
 use crate::pty;
-use crate::terminal::render::MeshCache;
 use crate::terminal::{GridSize, Terminal, Waker};
 
 const NO_FOLDER: &str = "This terminal has no folder to open";
+/// Closed terminals that can be reopened.
+const KEPT: usize = 20;
+
+/// Programs that start again, now or when the user asks. Never saved: environment values may be secret.
+#[derive(Default)]
+pub(super) struct Again {
+    /// Sessions whose program was asked to exit, with its run. The next one starts when it has ended.
+    restarts: Vec<(String, u64)>,
+    /// From the oldest.
+    closed: Vec<Closed>,
+}
+
+struct Closed {
+    session: Session,
+    workspace: String,
+    /// Its program, which may still be ending.
+    pid: Option<u32>,
+}
 
 impl App {
     /// Logical grid for a frame of this world size. Independent of camera and display scale.
@@ -69,20 +88,7 @@ impl App {
         let grid = self.grid_for(&session.rect);
         self.runs += 1;
         let run = self.runs;
-        self.live.insert(
-            id.to_owned(),
-            Live {
-                run,
-                term: None,
-                failure: None,
-                mesh: MeshCache::default(),
-                detail: None,
-                epoch: 0,
-                pulse: None,
-                wheel: 0.0,
-                last_resize: Instant::now(),
-            },
-        );
+        self.live.insert(id.to_owned(), Live::new(run));
         if session.kind.is_claude() && matches!(self.cli, CliState::Searching) {
             self.waiting_for_cli.push((id.to_owned(), how));
             return;
@@ -101,7 +107,13 @@ impl App {
         // Process creation can take long on a busy machine; the window must not wait for it.
         std::thread::spawn(move || {
             let exit = waker.clone();
+            // With its token: a program that was replaced may end after the next one started.
+            let told = hub.clone().zip(command.env.get(ENV_TOKEN).cloned().flatten());
+            let terminal = id.clone();
             let result = Terminal::spawn(&command, grid, scrollback, waker, move |_| {
+                if let Some((hub, token)) = told {
+                    hub.exited(&terminal, &token);
+                }
                 exit.wake(Duration::ZERO);
             })
             .map(Box::new)
@@ -213,6 +225,97 @@ impl App {
         self.touch();
     }
 
+    /// Asks the program to exit, as closing does, and starts the session again once it has ended. A Claude
+    /// session goes on with its conversation if it has one.
+    pub(super) fn restart(&mut self, id: &str) {
+        match self.live.get(id) {
+            Some(Live { term: Some(t), run, .. }) if t.pty().is_running() => {
+                t.pty().close(CLOSE_GRACE);
+                self.again.restarts.retain(|(other, _)| other != id);
+                self.again.restarts.push((id.to_owned(), *run));
+            }
+            Some(l) if l.coming() => {}
+            _ => self.start(id, Start::Resume),
+        }
+    }
+
+    /// Whether its program was asked to exit and another one will follow.
+    fn restarting(&self, id: &str, live: &Live) -> bool {
+        self.again.restarts.iter().any(|(other, run)| other == id && *run == live.run)
+    }
+
+    /// The end of a program draws a frame, so nothing has to be asked for here.
+    pub(super) fn step_restarts(&mut self) {
+        for (id, run) in std::mem::take(&mut self.again.restarts) {
+            // Closed, or started in another way.
+            let Some(live) = self.live.get(&id).filter(|l| l.run == run) else { continue };
+            if live.running() {
+                self.again.restarts.push((id, run));
+            } else {
+                self.start(&id, Start::Resume);
+            }
+        }
+    }
+
+    /// Terminals of this workspace whose program has ended. Those that were not started since Orbit
+    /// opened are not among them.
+    pub(super) fn ended(&self) -> Vec<String> {
+        let ended = |s: &&Session| self.status(s).kind == StatusKind::Exited;
+        self.doc.current().sessions.iter().filter(ended).map(|s| s.id.clone()).collect()
+    }
+
+    /// Deletes sessions and objects, and offers to reopen the sessions.
+    pub(super) fn close_items(&mut self, ids: &[String]) {
+        let w = self.doc.current();
+        let sessions = ids.iter().filter_map(|id| w.session(id));
+        let closed: Vec<_> = sessions
+            .map(|s| Closed {
+                session: s.clone(),
+                workspace: w.id.clone(),
+                pid: self.terminal(&s.id).map(|t| t.pty().pid()),
+            })
+            .collect();
+        self.delete(ids);
+        let what = match closed.as_slice() {
+            [] => return,
+            [one] => one.session.name.clone(),
+            all => status::count(all.len(), "terminal"),
+        };
+        let ids: Vec<_> = closed.iter().map(|c| c.session.id.clone()).collect();
+        self.again.closed.extend(closed);
+        let old = self.again.closed.len().saturating_sub(KEPT);
+        self.again.closed.drain(..old);
+        let process = if ids.len() == 1 { "a new process" } else { "new processes" };
+        let notice = Notice::info(format!("Closed {what}. Reopening starts {process}"));
+        self.notify(notice.offer("Reopen", move |app| ids.iter().for_each(|id| app.reopen(id))));
+    }
+
+    pub(super) fn last_closed(&self) -> Option<String> {
+        self.again.closed.last().map(|c| c.session.id.clone())
+    }
+
+    /// Brings a closed terminal back where it was, with a new process.
+    pub(super) fn reopen(&mut self, id: &str) {
+        let Some(i) = self.again.closed.iter().position(|c| c.session.id == id) else { return };
+        let Closed { mut session, workspace, pid } = self.again.closed.remove(i);
+        if let Some(i) = self.doc.workspaces.iter().position(|w| w.id == workspace) {
+            self.switch_workspace(i);
+        }
+        session.group.take_if(|g| self.doc.current().group(g).is_none());
+        // Two processes must not have one conversation.
+        if let Some(i) = self.closing.iter().position(|t| Some(t.pty().pid()) == pid) {
+            self.runs += 1;
+            let live = Live { term: Some(self.closing.swap_remove(i)), ..Live::new(self.runs) };
+            self.live.insert(id.to_owned(), live);
+            self.again.restarts.push((id.to_owned(), self.runs));
+        }
+        let resumes = session.kind.is_claude() && session.conversation.is_some();
+        let talk = if resumes { " and the same conversation" } else { "" };
+        let words = format!("{} is open again, with a new process{talk}", session.name);
+        self.add_session(session, Start::Resume);
+        self.info(words);
+    }
+
     pub(super) fn running_count(&self) -> usize {
         self.live.values().filter(|l| l.running()).count()
     }
@@ -229,6 +332,9 @@ impl App {
         };
         if let Some(code) = term.pty().exit_code() {
             return Status::exited(code as i32);
+        }
+        if self.restarting(&s.id, live) {
+            return Status::plain(StatusKind::Launching, "Waiting for the last process to end");
         }
         match self.hub.as_ref().and_then(|h| h.view(&s.id)) {
             Some(v) => Status::from_agent(&v),
@@ -283,7 +389,7 @@ impl App {
         if ids.iter().any(|i| self.live.get(i).is_some_and(Live::running)) {
             self.dialog = Some(Dialog::Close(ids));
         } else {
-            self.delete(&ids);
+            self.close_items(&ids);
         }
     }
 

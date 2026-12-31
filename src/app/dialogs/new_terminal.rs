@@ -37,6 +37,7 @@ pub struct New {
     group: Option<String>,
     /// Where the user wants it, if they have pointed somewhere.
     near: Option<geo::Point>,
+    size: Option<(f64, f64)>,
     program: String,
     args: String,
     startup: String,
@@ -98,6 +99,7 @@ impl App {
             folder: dir.display().to_string(),
             group,
             near: None,
+            size: None,
             program,
             args,
             startup: String::new(),
@@ -111,6 +113,25 @@ impl App {
             unasked: false,
         })));
         self.check_favorites();
+    }
+
+    /// Filled in with the configuration of a session, without its conversation.
+    pub(in crate::app) fn open_new_like(&mut self, s: &Session) {
+        let w = self.doc.current();
+        let group = s.group.clone().filter(|g| w.group(g).is_some());
+        let base = s.name.trim_end_matches(|c: char| c.is_ascii_digit()).trim_end();
+        let name = w.unique_name(if base.is_empty() { "Terminal" } else { base });
+        self.open_new_in(s.cwd.clone().unwrap_or_default(), s.kind.clone(), group);
+        let Some(Dialog::New(n)) = &mut self.dialog else { return };
+        n.name = name;
+        n.near = Some(s.rect.center());
+        n.size = Some((s.rect.w, s.rect.h));
+        n.startup = s.startup.clone().unwrap_or_default();
+        n.model = s.model.clone().unwrap_or_default();
+        n.effort = EFFORTS.into_iter().find(|e| Some(*e) == s.effort.as_deref());
+        n.env = s.env.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join("\n");
+        // What is copied must be in view.
+        n.more = [&n.startup, &n.model, &n.env].iter().any(|v| !v.is_empty()) || n.effort.is_some();
     }
 
     /// Looks for the favorite folders in the background: a network drive can take seconds to answer.
@@ -400,7 +421,7 @@ impl App {
             near = near.filter(|p| g.rect.contains(*p)).or(Some(g.rect.center()));
         }
         if let Some(near) = near {
-            s.rect = w.free_slot(self.default_size(), near);
+            s.rect = w.free_slot(n.size.unwrap_or_else(|| self.default_size()), near);
         }
         Ok(s)
     }
