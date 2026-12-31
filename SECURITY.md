@@ -11,7 +11,7 @@
 
 ## Local data
 
-`%APPDATA%\Orbit` holds workspaces and settings in clear text, including the commands you configure. Copies stay beside them: the last three saves (`*.bak1.json` to `*.bak3.json`), and files kept before an upgrade or a repair (`*.v1.json`, `*.corrupt-*.json`, `*.kept-*.json`), which Orbit never deletes. What you write or paste in a note is saved in clear text too, also in the copies, and deleting the note does not remove it from them. Terminal content, input typed in a terminal and environment values are not saved. Do not put secrets in the arguments of a terminal.
+`%APPDATA%\Orbit` holds workspaces and settings in clear text, including the commands you configure, and the last state and last use of each terminal. Copies stay beside them: the last three saves (`*.bak1.json` to `*.bak3.json`), and files kept before an upgrade or a repair (`*.v1.json`, `*.corrupt-*.json`, `*.kept-*.json`), which Orbit never deletes. What you write or paste in a note is saved in clear text too, also in the copies, and deleting the note does not remove it from them. Terminal content, input typed in a terminal and environment values are not saved. Do not put secrets in the arguments of a terminal.
 
 ## Reporting a problem
 

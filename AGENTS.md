@@ -19,6 +19,7 @@ src/launch.rs   queue of sessions to start, limits, checks before a start
 src/model.rs    workspaces, groups, templates, layout history
 src/objects/    canvas objects beside terminals: saved data
 src/persist.rs  versioned JSON, atomic replacement
+src/recovery.rs what to reopen: last state, last use, last choice
 src/timeline.rs history of events: JSON lines per month, limits, pages
 src/prompts.rs  prompts: saved data, variables, Markdown import and export
 src/usage/      token counts read from Claude Code transcripts, off by default

@@ -10,6 +10,7 @@ mod keyboard;
 mod look;
 mod mission;
 mod notes;
+mod restore;
 mod session;
 mod shell;
 

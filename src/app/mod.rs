@@ -35,6 +35,7 @@ use crate::git::GitCache;
 use crate::model::{Document, History};
 use crate::persist::{self, Saved, Writer};
 use crate::platform::load::Monitor;
+use crate::recovery::Memory;
 use crate::settings::{Action, Settings};
 use crate::terminal::render::{Glyphs, MeshCache, advance_ratio, cell_size};
 use crate::terminal::{NEVER, Terminal, Waker};
@@ -163,6 +164,7 @@ pub struct App {
     held: Vec<&'static str>,
     /// Damaged files, not written before the user has answered.
     offers: Vec<Offer>,
+    reopen: restore::Reopen,
     saver: Sender<Save>,
     save_thread: Option<std::thread::JoinHandle<()>>,
     dirty_since: Option<Instant>,
@@ -264,6 +266,7 @@ impl App {
         let mut opening = Opening::default();
         let settings: Settings = opening.load(&dir, Restored::Settings).unwrap_or_default();
         let doc: Document = opening.load(&dir, Restored::Document).unwrap_or_default();
+        let reopen = restore::Reopen::new(opening.load_memory(&dir), &doc);
         let Opening { mut problems, offers, held, read_only } = opening;
         ctx.set_fonts(theme::fonts(settings.font_family.as_deref()));
         theme::apply(ctx);
@@ -319,6 +322,7 @@ impl App {
             actions: Vec::new(),
             dialog: (!offers.is_empty()).then_some(Dialog::Restore),
             offers,
+            reopen,
             find: None,
             queue_open: false,
             filter: None,
@@ -465,6 +469,7 @@ impl App {
         match declined {
             Some(copy) => drop(self.saver.send(Save { file, change: Change::Declined(copy) })),
             None if file == Document::FILE => self.save_document(),
+            None if file == Memory::FILE => self.save_memory(),
             None => self.save(&self.settings),
         }
     }
@@ -566,6 +571,7 @@ impl App {
                                 t.resize(g);
                             }
                             l.term = Some(t);
+                            self.reopen.launched(&id);
                         }
                         Err(e) => l.failure = Some(e),
                     }
@@ -602,6 +608,7 @@ impl App {
         self.track_sessions(focused);
         self.step_waiting();
         self.step_launch();
+        self.remember_sessions(focused);
         self.closing.retain(sessions::Ending::stays);
     }
 
@@ -705,7 +712,12 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
+        // A first answer may have come since the last frame: its conversation can be resumed.
+        self.track_sessions(false);
         self.save_document();
+        // Before the programs end: their last state is the one that the user left.
+        self.remember_sessions(false);
+        self.save_memory();
         self.live.retain(|_, l| l.waits.is_none());
         self.end_launch();
         // Closing the channel ends the saver after its last write.
@@ -735,7 +747,8 @@ impl eframe::App for App {
 fn start_saver(dir: PathBuf, tx: Sender<Msg>, ctx: Context) -> (Sender<Save>, std::thread::JoinHandle<()>) {
     let (saver, requests) = channel::<Save>();
     let thread = std::thread::spawn(move || {
-        let mut writers = [Writer::new::<Document>(&dir), Writer::new::<Settings>(&dir)];
+        let mut writers =
+            [Writer::new::<Document>(&dir), Writer::new::<Settings>(&dir), Writer::new::<Memory>(&dir)];
         while let Ok(first) = requests.recv() {
             let batch: Vec<_> = std::iter::once(first).chain(requests.try_iter()).collect();
             for (i, Save { file, change }) in batch.iter().enumerate() {

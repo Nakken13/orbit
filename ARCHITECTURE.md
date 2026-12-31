@@ -14,6 +14,7 @@
 | `src/usage/` | Token counts from Claude Code transcripts: one line (`transcript`), all files (`index`), thread (`mod`) |
 | `src/git.rs`, `src/git/` | Repository metadata and worktrees. `trust`: rules judged from files. `checked`: the check before every question to Git. `run`: Git with a limit on time and output. `untracked`: files Git does not know. `query`: changes, diff, log, branches. `watch`: one thread that keeps the answers on screen up to date. `conflicts`: which sessions share a tree, and whether both edit. The same file is never claimed: file names do not cross the hook pipe |
 | `src/launch.rs` | Launch queue: whose turn it is, limits, checks before a start. Knows neither window nor processes |
+| `src/recovery.rs` | What to reopen: last state and use of each session, the last choice, grouping by folder |
 | `src/geometry/` | World rectangles and camera (`mod`), level of `detail`, `arrange`, `snap`, the next frame in a direction or in reading order (`neighbour`) |
 | `src/settings.rs` | Preferences |
 | `src/settings/shortcuts.rs` | Actions with their context and default shortcut, reserved defaults, conflicts |
@@ -154,6 +155,17 @@ limits are applied at start, then with the first event of each day and whenever 
 trust the clock: one set far ahead makes everything too old.
 
 The window does not start it yet: that comes with the view that can clear it and turn it off.
+
+### Reopening
+
+`recovery.rs` keeps in `reopen.json` the last state of each session, when it was last used, and which ones the user
+chose to reopen. It is a `Saved` document apart from the workspaces because it changes with every change of state.
+Losing it loses no work, so a damaged one is replaced without a question. It is written at a change of
+state and before the programs end on exit; the time of a session that is only being used waits for one of those.
+While the workspaces cannot be saved it is not written either, because their sessions would look deleted.
+
+`src/app/restore.rs` offers the sessions that were loaded and have not run since. They start through the launch
+queue. No process of an earlier run is ever found again.
 
 ### Prompts
 
