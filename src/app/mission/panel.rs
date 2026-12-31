@@ -16,7 +16,7 @@ use crate::app::widgets::{line, measure, panel, sign, text};
 use crate::claude::feed::{Event, EventKind};
 use crate::icons::Icon;
 use crate::settings::Action;
-use crate::terminal::render::{CursorLook, Spec, cell_size, last_content_row};
+use crate::terminal::render::{CursorLook, Geometry, Spec, build, cell_size, excerpt};
 use crate::theme::{self, border, icon, radius, size, space};
 
 const WIDEST: f32 = 1160.0;
@@ -211,7 +211,7 @@ impl App {
         (act, hovered)
     }
 
-    /// The newest lines of a terminal, at a size that can be read. It takes no input, and the program does
+    /// The last useful lines of a terminal, at a size that can be read. It takes no input, and the program does
     /// not learn of it.
     fn mission_peek(&mut self, ui: &Ui, m: &mut Mission, e: Option<&Entry>, rect: Rect) {
         let edge = line(ui.ctx(), border::NORMAL, theme::BORDER);
@@ -226,12 +226,6 @@ impl App {
             text(ui.painter(), pos2(left, rect.center().y), &words, font, theme::SECONDARY, inner.width());
             return;
         };
-        // The cache does not know one terminal from another.
-        let shown = Some((e.id.clone(), run));
-        if m.peeked != shown {
-            m.mesh.clear();
-            m.peeked = shown;
-        }
         // The canvas has just put it to rest if it is out of view there.
         term.set_cadence(PEEK_CADENCE);
         let ppp = ui.ctx().pixels_per_point();
@@ -240,10 +234,18 @@ impl App {
         let cell = cell_size(size::SMALL.points(), self.ratio);
         let rows = ((inner.height() / cell.y) as usize).clamp(1, grid.rows.into());
         let cols = ((inner.width() / cell.x).ceil() as usize).clamp(1, grid.cols.into());
-        let mut spec = Spec::new(cell, self.ratio, ppp, rows, cols, CursorLook::None);
-        spec.first = (term.with(|t| last_content_row(t)) + 1).saturating_sub(rows);
+        let spec = Spec::new(cell, self.ratio, ppp, rows, cols, CursorLook::None);
         let origin = pos2(snap(inner.left()), snap(inner.top()));
-        let mesh = m.mesh.get(origin, term.generation(), spec, false, &mut self.glyphs, &self.ctx, term);
+        let key = (run, term.generation(), self.glyphs.epoch(), spec);
+        let kept = m.peeked.take().filter(|p| p.0 == key);
+        let (_, geometry) = m.peeked.insert(kept.unwrap_or_else(|| {
+            let mesh = term.with(|t| {
+                let lines = excerpt(t.grid(), rows, cols, usize::MAX);
+                build(t, lines, &spec, &mut self.glyphs, &self.ctx)
+            });
+            (key, Geometry::new(mesh))
+        }));
+        let mesh = geometry.at(origin, 1.0);
         ui.painter().with_clip_rect(inner.intersect(ui.clip_rect())).add(Shape::Mesh(mesh));
     }
 

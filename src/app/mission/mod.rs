@@ -14,7 +14,7 @@ use super::chrome::notices::Notice;
 use super::controls::{is_enter, refocus};
 use super::dialogs::{Dialog, Outcome};
 use crate::settings::{Action, Shortcut};
-use crate::terminal::render::MeshCache;
+use crate::terminal::render::{Geometry, Spec};
 use list::{Entry, List};
 
 const TEN_MINUTES: Duration = Duration::from_secs(600);
@@ -36,9 +36,8 @@ const fn ctrl(key: Key) -> Shortcut {
 pub struct Mission {
     list: List,
     peek: bool,
-    /// The terminal that is drawn in the peek, and which of its starts.
-    peeked: Option<(String, u64)>,
-    mesh: MeshCache,
+    /// What the peek shows, with all that it depends on: run and content of the terminal, glyphs and size.
+    peeked: Option<((u64, u64, u64, Spec), Geometry)>,
     /// The pointer moved after the last arrow, so the details are about the row under it.
     pointed: bool,
     /// The row whose snooze menu was opened last.
