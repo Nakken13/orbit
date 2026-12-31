@@ -84,6 +84,8 @@ impl App {
                         return;
                     }
                     let ids = self.selection.clone();
+                    let w = self.doc.current();
+                    let terminals = ids.iter().filter(|id| w.session(id).is_some()).count();
                     if n > 1 {
                         ui.add_space(space::S);
                         ui.label(RichText::new(format!("{n} selected")).color(theme::SECONDARY));
@@ -97,26 +99,33 @@ impl App {
                         if icon_button(ui, Icon::Rows, "Arrange in a column").clicked() {
                             self.arrange(Arrange::Vertical);
                         }
-                    } else if icon_button(ui, Icon::Fit, &self.tip(Action::FocusTerminal)).clicked() {
+                    } else if terminals == 1
+                        && icon_button(ui, Icon::Fit, &self.tip(Action::FocusTerminal)).clicked()
+                    {
                         self.focus_session(&ids[0]);
                     }
                     if icon_button(ui, Icon::Group, &self.tip(Action::Group)).clicked() {
                         self.group_selection();
                     }
-                    if icon_button(ui, Icon::Plus, &self.tip(Action::Duplicate)).clicked() {
+                    let names = if terminals == n {
+                        ["Duplicate terminal", "Close terminal"]
+                    } else {
+                        ["Duplicate", "Delete"]
+                    };
+                    if icon_button(ui, Icon::Plus, &self.tip_as(names[0], Action::Duplicate)).clicked() {
                         self.duplicate(&ids);
                     }
                     if n == 1 {
-                        if icon_button(ui, Icon::Folder, "Open folder").clicked() {
+                        if terminals == 1 && icon_button(ui, Icon::Folder, "Open folder").clicked() {
                             self.open_folder(&ids[0]);
                         }
                         let r = icon_button(ui, Icon::More, "More actions");
                         if r.clicked() {
-                            self.canvas.menu = Menu::Session(ids[0].clone());
+                            self.canvas.menu = self.menu_of(ids[0].clone());
                         }
                         menu(&r, |ui| self.context_menu(ui));
                     }
-                    if icon_button(ui, Icon::Close, &self.tip(Action::CloseTerminal)).clicked() {
+                    if icon_button(ui, Icon::Close, &self.tip_as(names[1], Action::CloseTerminal)).clicked() {
                         self.request_close(ids);
                     }
                 });

@@ -28,7 +28,7 @@ impl App {
         self.attention_bar(ctx, &queue);
         self.top_right(ctx);
         self.navigation(ctx);
-        if self.settings.show_minimap && !self.doc.current().sessions.is_empty() {
+        if self.settings.show_minimap && !self.doc.current().is_empty() {
             self.minimap(ctx);
         }
         // The selection toolbar needs the room in a narrow window.
@@ -42,16 +42,18 @@ impl App {
         if self.queue_open {
             self.queue_panel(ctx, &queue);
         }
-        if self.doc.current().sessions.is_empty() && self.dialog.is_none() {
+        if self.doc.current().is_empty() && self.dialog.is_none() {
             self.empty_state(ctx);
         }
         self.notice_bar(ctx);
     }
 
     fn tip(&self, a: Action) -> String {
-        match self.settings.shortcut(a) {
-            Some(s) => format!("{} ({s})", a.label()),
-            None => a.label().to_owned(),
-        }
+        self.tip_as(a.label(), a)
+    }
+
+    /// For an action that has another name in this place.
+    fn tip_as(&self, label: &str, a: Action) -> String {
+        self.settings.shortcut(a).map_or_else(|| label.to_owned(), |s| format!("{label} ({s})"))
     }
 }

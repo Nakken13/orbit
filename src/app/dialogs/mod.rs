@@ -1,6 +1,6 @@
 //! Modal dialogs: which one is open, and their shared parts.
 
-mod confirm;
+pub(super) mod confirm;
 mod diagnostics;
 mod find;
 mod name;

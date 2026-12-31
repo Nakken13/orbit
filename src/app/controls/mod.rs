@@ -25,7 +25,7 @@ pub use choice::{checkbox, segmented, swatch, tabs};
 pub use field::{Field, dropdown};
 pub use form::{LABEL, actions, answer, autofocus, field, let_go, option, refocus, safe, was_enter};
 pub use list::{row, scroll};
-pub use menu::{Entry, context_menu, menu, submenu};
+pub use menu::{Entry, context_menu, menu, menu_at, submenu};
 
 /// Why a control cannot be used now, shown in its tooltip. There is no other way to disable one.
 pub type Blocked<'a> = Option<&'a str>;

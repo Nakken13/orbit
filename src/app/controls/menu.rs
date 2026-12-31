@@ -2,7 +2,8 @@
 
 use eframe::egui::containers::menu::{MenuState, SubMenu};
 use eframe::egui::{
-    Id, Key, Modifiers, Popup, Rect, Response, Role, Ui, UiKind, Vec2, WidgetInfo, pos2, vec2,
+    Id, Key, Modifiers, Popup, Pos2, Rect, Response, Role, SetOpenCommand, Ui, UiKind, Vec2, WidgetInfo,
+    pos2, vec2,
 };
 
 use super::{Blocked, Kind, Look, State, by_key, explain, place};
@@ -130,6 +131,16 @@ pub fn menu(button: &Response, content: impl FnOnce(&mut Ui)) {
 /// Menu of a right click.
 pub fn context_menu(r: &Response, content: impl FnOnce(&mut Ui)) {
     open(Popup::context_menu(r), r, || r.ctx.memory_mut(|m| m.stop_text_input()), content);
+}
+
+/// Menu at a place, opened `now` or left as it is. Tells whether it is open.
+pub fn menu_at(r: &Response, at: Pos2, now: bool, content: impl FnOnce(&mut Ui)) -> bool {
+    let id = r.id.with("menu at");
+    let command = now.then_some(SetOpenCommand::Bool(true));
+    let popup = Popup::menu(r).id(id).open_memory(command).at_position(at);
+    // An entry that starts an edit has given the keyboard away already.
+    open(popup, r, || {}, content);
+    Popup::is_id_open(&r.ctx, id)
 }
 
 /// Entry with a menu of its own beside it.

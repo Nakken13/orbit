@@ -1,14 +1,16 @@
-//! Group frames, and what a gesture draws over the canvas.
+//! Frames of groups and objects, and what a gesture draws over the canvas.
 
-use eframe::egui::{Align2, Painter, Rect, StrokeKind, Vec2, pos2, vec2};
+use eframe::egui::{Align2, Painter, Rect, StrokeKind, Ui, Vec2, pos2, vec2};
 
-use super::input::Gesture;
+use super::input::{Gesture, Hit};
 use crate::app::App;
+use crate::app::objects::face;
 use crate::app::status::{Kind as StatusKind, count};
 use crate::app::widgets::{line, measure, text};
 use crate::geometry::{Guide, point};
 use crate::icons;
 use crate::model::{self, GROUP_TITLE, Session};
+use crate::objects::Object;
 use crate::theme::{self, border, icon, radius, size, space};
 
 impl App {
@@ -62,7 +64,12 @@ impl App {
         counts.sort_by_key(|c| c.0.priority().unwrap_or(9));
         let used = text(p, pos2(x, y), &g.name, font, theme::TEXT, r.width() * 0.6 - space::S);
         let small = theme::ui_font(size::zoomed(size::SMALL, z));
-        let count = count(members.len(), "terminal");
+        let objects = w.objects.iter().filter(|o| o.group.as_ref() == Some(&g.id)).count();
+        let count = match (members.len(), objects) {
+            (n, 0) => count(n, "terminal"),
+            (0, n) => count(n, "object"),
+            (n, m) => format!("{}, {}", count(n, "terminal"), count(m, "object")),
+        };
         let mut left = if g.collapsed {
             x
         } else {
@@ -90,6 +97,36 @@ impl App {
         if g.collapsed && left < x + 1.0 {
             // The stronger tint of a collapsed group leaves too little contrast for the muted color.
             text(p, pos2(x, y), &count, small, theme::SECONDARY, r.width() - 2.0 * space::M);
+        }
+    }
+
+    /// The object under the pointer, when no window covers it.
+    pub(super) fn pointed_object(&self, ui: &Ui) -> Option<String> {
+        let at = ui.input(|i| i.pointer.latest_pos())?;
+        if ui.ctx().layer_id_at(at) != Some(ui.layer_id()) {
+            return None;
+        }
+        match self.hit(at) {
+            Hit::Object(id) | Hit::Edge(id, _) => Some(id),
+            _ => None,
+        }
+    }
+
+    pub(super) fn paint_object(&mut self, ui: &mut Ui, p: &Painter, o: &Object, pointed: bool) {
+        let (r, z) = (self.screen_rect(o.rect), self.zoom());
+        let radius = radius::zoomed(radius::PANEL, z);
+        p.rect_filled(r, radius, theme::RAISED);
+        if self.editing.as_ref().is_some_and(|e| e.id == o.id) {
+            self.canvas.editor = Some(r);
+            self.show_editor(ui, r, z);
+        } else {
+            face(&o.content).paint(p, r, z);
+        }
+        let color = if pointed { theme::BORDER_HOVER } else { theme::BORDER };
+        p.rect_stroke(r, radius, line(p.ctx(), border::NORMAL, color), StrokeKind::Inside);
+        if self.selection.contains(&o.id) {
+            let ring = line(p.ctx(), border::STATE, theme::SELECTED);
+            p.rect_stroke(r.expand(space::XS), radius + space::XS, ring, StrokeKind::Inside);
         }
     }
 

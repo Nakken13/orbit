@@ -1,11 +1,11 @@
-//! Context menus of the canvas, terminals and groups.
+//! Context menus of the canvas, terminals, objects and groups.
 
 use eframe::egui::Ui;
 
 use crate::app::canvas::Menu;
 use crate::app::controls::{Entry, submenu, swatch};
 use crate::app::dialogs::Dialog;
-use crate::app::{App, Live, Start};
+use crate::app::{App, CliState, Live, Start};
 use crate::geometry::{self as geo, Arrange};
 use crate::model::Kind;
 use crate::settings::Action;
@@ -17,19 +17,50 @@ impl App {
         match self.canvas.menu.clone() {
             Menu::Canvas => self.canvas_menu(ui),
             Menu::Session(id) => self.session_menu(ui, &id),
+            Menu::Object(id) => self.object_menu(ui, &id),
             Menu::Group(id) => self.group_menu(ui, &id),
         }
     }
 
     fn item(&mut self, ui: &mut Ui, a: Action) {
+        self.item_as(ui, a.label(), a);
+    }
+
+    /// For an action that has another name in this place.
+    fn item_as(&mut self, ui: &mut Ui, label: &str, a: Action) {
         let shortcut = self.settings.shortcut(a).map(|s| s.to_string());
-        if Entry::new(a.label()).shortcut(shortcut).show(ui).clicked() {
+        if Entry::new(label).shortcut(shortcut).show(ui).clicked() {
             self.actions.push(a);
+        }
+    }
+
+    /// What can be made at a place. The first entry has the keyboard when the menu `opens`.
+    pub(in crate::app) fn create_menu(&mut self, ui: &mut Ui, at: geo::Point, opens: bool) {
+        ui.set_min_width(140.0);
+        let terminal = Entry::new("Terminal").show(ui);
+        if opens {
+            terminal.request_focus();
+        }
+        if terminal.clicked() {
+            let kind = Some(self.settings.default_kind.clone()).filter(|k| !k.is_claude());
+            self.open_new_at(at, kind.unwrap_or(Kind::PowerShell));
+        }
+        let missing = matches!(self.cli, CliState::Missing).then_some("Claude Code was not found");
+        if Entry::new("Claude").blocked(missing).show(ui).clicked() {
+            self.open_new_at(at, Kind::Claude);
+        }
+        if Entry::new("Note").show(ui).clicked() {
+            self.create_note(at);
         }
     }
 
     fn canvas_menu(&mut self, ui: &mut Ui) {
         self.item(ui, Action::NewTerminal);
+        // Not the action, which would paste into a terminal that is still active.
+        let shortcut = self.settings.shortcut(Action::Paste).map(|s| s.to_string());
+        if Entry::new("Paste").shortcut(shortcut).show(ui).clicked() {
+            self.paste_objects();
+        }
         self.item(ui, Action::FitAll);
         self.item(ui, Action::FitSelection);
         submenu(ui, "Arrange all", |ui| {
@@ -92,33 +123,7 @@ impl App {
                 }
             });
         }
-        submenu(ui, "Layout", |ui| {
-            if Entry::new("Bring to front").show(ui).clicked() {
-                self.doc.current_mut().raise(id);
-                self.touch();
-            }
-            if Entry::new("Send to back").show(ui).clicked() {
-                self.doc.current_mut().lower(id);
-                self.touch();
-            }
-            if self.selection.len() > 1 {
-                ui.separator();
-                type Align = fn(&mut geo::Rect, &geo::Rect);
-                let options: [(&str, Align); 6] = [
-                    ("Align left", |r, b| r.x = b.x),
-                    ("Align centre", |r, b| r.x = b.center().x - r.w / 2.0),
-                    ("Align right", |r, b| r.x = b.right() - r.w),
-                    ("Align top", |r, b| r.y = b.y),
-                    ("Align middle", |r, b| r.y = b.center().y - r.h / 2.0),
-                    ("Align bottom", |r, b| r.y = b.bottom() - r.h),
-                ];
-                for (l, f) in options {
-                    if Entry::new(l).show(ui).clicked() {
-                        self.align(f);
-                    }
-                }
-            }
-        });
+        submenu(ui, "Layout", |ui| self.height_and_alignment(ui, id));
         self.item(ui, Action::Group);
         ui.separator();
         if s.kind.is_claude() && !running {
@@ -136,6 +141,45 @@ impl App {
             self.dialog = Some(Dialog::Kill(id.to_owned()));
         }
         self.item(ui, Action::CloseTerminal);
+    }
+
+    fn object_menu(&mut self, ui: &mut Ui, id: &str) {
+        if self.can_edit(id) && Entry::new("Edit").show(ui).clicked() {
+            self.begin_edit(id);
+        }
+        self.item(ui, Action::Copy);
+        self.item_as(ui, "Duplicate", Action::Duplicate);
+        self.item(ui, Action::Group);
+        ui.separator();
+        self.height_and_alignment(ui, id);
+        ui.separator();
+        self.item_as(ui, "Delete", Action::CloseTerminal);
+    }
+
+    fn height_and_alignment(&mut self, ui: &mut Ui, id: &str) {
+        for (label, front) in [("Bring to front", true), ("Send to back", false)] {
+            if Entry::new(label).show(ui).clicked() {
+                self.restack(id, front);
+            }
+        }
+        if self.selection.len() < 2 {
+            return;
+        }
+        ui.separator();
+        type Align = fn(&mut geo::Rect, &geo::Rect);
+        let options: [(&str, Align); 6] = [
+            ("Align left", |r, b| r.x = b.x),
+            ("Align centre", |r, b| r.x = b.center().x - r.w / 2.0),
+            ("Align right", |r, b| r.x = b.right() - r.w),
+            ("Align top", |r, b| r.y = b.y),
+            ("Align middle", |r, b| r.y = b.center().y - r.h / 2.0),
+            ("Align bottom", |r, b| r.y = b.bottom() - r.h),
+        ];
+        for (l, f) in options {
+            if Entry::new(l).show(ui).clicked() {
+                self.align(f);
+            }
+        }
     }
 
     fn group_menu(&mut self, ui: &mut Ui, id: &str) {
@@ -188,13 +232,7 @@ impl App {
         }
         ui.separator();
         if Entry::new("Ungroup").show(ui).clicked() {
-            self.edit_layout(|w| {
-                for s in w.sessions.iter_mut().filter(|s| s.group.as_deref() == Some(id)) {
-                    s.group = None;
-                }
-                w.groups.retain(|g| g.id != id);
-            });
-            self.selected_group = None;
+            self.ungroup(id);
         }
         if Entry::new("Close its terminals").show(ui).clicked() {
             let ids = self.doc.current().members(id).map(|s| s.id.clone()).collect();

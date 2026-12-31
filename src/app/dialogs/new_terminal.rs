@@ -35,6 +35,8 @@ pub struct New {
     name: String,
     pub(super) folder: String,
     group: Option<String>,
+    /// Where the user wants it, if they have pointed somewhere.
+    near: Option<geo::Point>,
     program: String,
     args: String,
     startup: String,
@@ -53,6 +55,17 @@ const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
 impl App {
     pub(in crate::app) fn open_new(&mut self, group: Option<String>) {
+        self.open_new_of(self.settings.default_kind.clone(), group);
+    }
+
+    pub(in crate::app) fn open_new_at(&mut self, at: geo::Point, kind: Kind) {
+        self.open_new_of(kind, None);
+        if let Some(Dialog::New(n)) = &mut self.dialog {
+            n.near = Some(at);
+        }
+    }
+
+    fn open_new_of(&mut self, kind: Kind, group: Option<String>) {
         let w = self.doc.current();
         // The folder of the terminal in use is the most likely one.
         let near = self
@@ -67,7 +80,6 @@ impl App {
             .or(near)
             .or_else(|| w.sessions.last().and_then(|s| s.cwd.clone()))
             .or_else(|| std::env::var_os("USERPROFILE").map(PathBuf::from));
-        let kind = self.settings.default_kind.clone();
         self.open_new_in(dir.unwrap_or_default(), kind, group);
     }
 
@@ -90,6 +102,7 @@ impl App {
             name: String::new(),
             folder: dir.display().to_string(),
             group,
+            near: None,
             program,
             args,
             startup: String::new(),
@@ -386,10 +399,14 @@ impl App {
                 .ok_or("Write environment values as NAME=value")?;
             s.env.insert(k.trim().to_owned(), v.to_owned());
         }
+        let mut near = n.near;
         if let Some(g) = n.group.as_ref().and_then(|g| w.group(g)) {
             s.group = Some(g.id.clone());
-            let taken: Vec<_> = w.sessions.iter().map(|s| s.rect).collect();
-            s.rect = geo::free_slot(self.default_size(), g.rect.center(), &taken);
+            near = Some(g.rect.center());
+        }
+        if let Some(near) = near {
+            let taken: Vec<_> = w.items().map(|i| i.rect()).collect();
+            s.rect = geo::free_slot(self.default_size(), near, &taken);
         }
         Ok(s)
     }

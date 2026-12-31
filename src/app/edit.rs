@@ -1,8 +1,11 @@
 //! Edits of the layout, with undo.
 
+use std::collections::{HashMap, HashSet};
+
 use super::{App, Start};
-use crate::geometry::{self as geo, bounds, free_slot};
-use crate::model::{self, Group, Session};
+use crate::geometry::{self as geo, Rect, bounds, free_slot};
+use crate::model::{self, Group, Item, Session, Workspace};
+use crate::objects::Object;
 
 impl App {
     pub(super) fn select_only(&mut self, id: &str) {
@@ -24,71 +27,86 @@ impl App {
         self.touch();
     }
 
+    /// The terminal in use, or the first one that is selected.
+    pub(super) fn chosen_terminal(&self) -> Option<String> {
+        let w = self.doc.current();
+        let selected = self.selection.iter().find(|id| w.session(id).is_some());
+        self.active.as_ref().or(selected).cloned()
+    }
+
+    /// Places the selected group or items, or the whole workspace when fewer than two are selected.
     pub(super) fn arrange(&mut self, how: geo::Arrange) {
         let aspect = self.view.w / self.view.h.max(1.0);
-        let (selection, group) = (self.selection.clone(), self.selected_group.clone());
+        let group = self.selected_group.clone().filter(|g| self.doc.current().group(g).is_some());
+        if group.is_none() && self.selection.len() < 2 {
+            self.edit_layout(|w| arrange_workspace(w, how, aspect));
+            self.fit_all();
+            return;
+        }
+        let selection: HashSet<String> = self.selection.iter().cloned().collect();
         self.edit_layout(|w| {
-            let mut ids: Vec<String> = match &group {
-                Some(g) => w.members(g).map(|s| s.id.clone()).collect(),
-                None if selection.len() > 1 => selection,
-                // Whole workspace: groups move as blocks, everything else individually.
-                None => Vec::new(),
-            };
-            if ids.is_empty() {
-                arrange_workspace(w, how, aspect);
-                return;
-            }
-            // Reading order keeps the arrangement predictable.
-            ids.sort_by(|a, b| {
-                let key =
-                    |i: &String| w.session(i).map_or((0.0, 0.0), |s| ((s.rect.y / 80.0).round(), s.rect.x));
-                key(a).partial_cmp(&key(b)).unwrap_or(std::cmp::Ordering::Equal)
+            let chosen = w.items().filter(|i| match &group {
+                Some(g) => i.group() == Some(g),
+                None => selection.contains(i.id()),
             });
-            let rects: Vec<_> = ids.iter().filter_map(|i| w.session(i)).map(|s| s.rect).collect();
-            for (id, r) in ids.iter().zip(geo::arrange(&rects, how, aspect)) {
-                if let Some(s) = w.session_mut(id) {
-                    s.rect = r;
+            let mut frames: Vec<_> = chosen.map(|i| (i.id().to_owned(), i.rect())).collect();
+            // Reading order keeps the arrangement predictable.
+            let key = |r: &Rect| ((r.y / 80.0).round(), r.x);
+            frames.sort_by(|a, b| key(&a.1).partial_cmp(&key(&b.1)).unwrap_or(std::cmp::Ordering::Equal));
+            let (ids, rects): (Vec<_>, Vec<_>) = frames.into_iter().unzip();
+            let placed: HashMap<_, _> = ids.into_iter().zip(geo::arrange(&rects, how, aspect)).collect();
+            for (id, rect, _) in w.frames_mut() {
+                if let Some(r) = placed.get(id) {
+                    *rect = *r;
                 }
             }
             if let Some(g) = &group {
                 w.fit_group(g);
             }
         });
-        if self.selection.len() < 2 && self.selected_group.is_none() {
-            self.fit_all();
-        }
     }
 
-    pub(super) fn align(&mut self, f: impl Fn(&mut geo::Rect, &geo::Rect)) {
-        let ids = self.selection.clone();
+    pub(super) fn align(&mut self, f: impl Fn(&mut Rect, &Rect)) {
+        let ids: HashSet<String> = self.selection.iter().cloned().collect();
         self.edit_layout(|w| {
-            let Some(b) = bounds(ids.iter().filter_map(|i| w.session(i)).map(|s| s.rect)) else { return };
-            for i in &ids {
-                if let Some(s) = w.session_mut(i) {
-                    f(&mut s.rect, &b);
-                }
+            let chosen = w.items().filter(|i| ids.contains(i.id()));
+            let Some(b) = bounds(chosen.map(|i| i.rect())) else { return };
+            for (_, rect, _) in w.frames_mut().filter(|(id, ..)| ids.contains(*id)) {
+                f(rect, &b);
             }
         });
     }
 
+    /// Moves `id`, and the selection when it is part of it, over or under everything else.
+    pub(super) fn restack(&mut self, id: &str, front: bool) {
+        let all = self.held_with(id);
+        let w = self.doc.current_mut();
+        let ids: Vec<_> =
+            w.stack().iter().map(|i| i.id().to_owned()).filter(|i| all.contains_key(i)).collect();
+        // The last one ends up furthest, which keeps their own order.
+        if front {
+            ids.iter().for_each(|id| w.raise(id));
+        } else {
+            ids.iter().rev().for_each(|id| w.lower(id));
+        }
+        self.touch();
+    }
+
     pub(super) fn group_selection(&mut self) {
-        let ids = self.selection.clone();
+        let ids: HashSet<String> = self.selection.iter().cloned().collect();
         let mut created = None;
         self.edit_layout(|w| {
-            let members = ids.iter().filter_map(|i| w.session(i));
-            let project = members.clone().find_map(Session::project);
-            if let Some(b) = bounds(members.map(|s| s.rect)) {
-                let g = model::Group::new(project.unwrap_or_else(|| "Group".into()), b);
-                for i in &ids {
-                    if let Some(s) = w.session_mut(i) {
-                        s.group = Some(g.id.clone());
-                    }
-                }
-                created = Some(g.id.clone());
-                w.groups.push(g);
-                let used: Vec<String> = w.sessions.iter().filter_map(|s| s.group.clone()).collect();
-                w.groups.retain(|g| used.contains(&g.id));
+            let project = w.sessions.iter().filter(|s| ids.contains(&s.id)).find_map(Session::project);
+            let chosen = w.items().filter(|i| ids.contains(i.id()));
+            let Some(b) = bounds(chosen.map(|i| i.rect())) else { return };
+            let g = Group::new(project.unwrap_or_else(|| "Group".into()), b);
+            for (_, _, group) in w.frames_mut().filter(|(id, ..)| ids.contains(*id)) {
+                *group = Some(g.id.clone());
             }
+            created = Some(g.id.clone());
+            w.groups.push(g);
+            let used: HashSet<String> = w.items().filter_map(|i| i.group().map(Into::into)).collect();
+            w.groups.retain(|g| used.contains(&g.id));
         });
         if created.is_some() {
             self.selection.clear();
@@ -96,29 +114,80 @@ impl App {
         }
     }
 
-    pub(super) fn duplicate(&mut self, ids: &[String]) {
-        let mut last = None;
-        for id in ids {
-            let Some(s) = self.doc.current().session(id) else { continue };
-            let mut copy = s.duplicate();
-            let base = copy.name.trim_end_matches(|c: char| c.is_ascii_digit()).trim_end().to_owned();
-            copy.name = self.doc.current().unique_name(if base.is_empty() { "Terminal" } else { &base });
-            let taken: Vec<_> = self.doc.current().sessions.iter().map(|s| s.rect).collect();
-            copy.rect = free_slot((s.rect.w, s.rect.h), s.rect.center(), &taken);
-            let (id, group) = (copy.id.clone(), copy.group.clone());
-            self.doc.current_mut().sessions.push(copy);
-            self.start(&id, Start::Fresh);
-            if let Some(g) = group {
-                self.doc.current_mut().fit_group(&g);
+    pub(super) fn ungroup(&mut self, id: &str) {
+        self.edit_layout(|w| {
+            for (_, _, group) in w.frames_mut() {
+                group.take_if(|g| g == id);
             }
-            last = Some(id);
+            w.groups.retain(|g| g.id != id);
+        });
+        self.selected_group = None;
+    }
+
+    /// Copies sessions and objects to the nearest free place, arranged as they are. The new sessions
+    /// are started. Undo removes the new objects only: it never ends a program.
+    pub(super) fn duplicate(&mut self, ids: &[String]) {
+        let w = self.doc.current();
+        let chosen: Vec<_> = w.stack().into_iter().filter(|i| ids.iter().any(|id| id == i.id())).collect();
+        let Some(area) = bounds(chosen.iter().map(Item::rect)) else { return };
+        let taken: Vec<_> = w.items().map(|i| i.rect()).collect();
+        let to = free_slot((area.w, area.h), area.center(), &taken);
+        let (dx, dy) = (to.x - area.x, to.y - area.y);
+        let mut sessions = Vec::new();
+        let mut objects = Vec::new();
+        for i in chosen {
+            match i {
+                Item::Session(s) => {
+                    sessions.push(Session { rect: s.rect.translated(dx, dy), ..s.duplicate() })
+                }
+                Item::Object(o) => objects.push(Object { rect: o.rect.translated(dx, dy), ..o.duplicate() }),
+            }
+        }
+        let keyboard = sessions.last().filter(|_| objects.is_empty()).map(|s| s.id.clone());
+        let copies = sessions.iter().map(|s| &s.id).chain(objects.iter().map(|o| &o.id)).cloned().collect();
+        for mut copy in sessions {
+            let w = self.doc.current_mut();
+            let base = copy.name.trim_end_matches(|c: char| c.is_ascii_digit()).trim_end();
+            copy.name = w.unique_name(if base.is_empty() { "Terminal" } else { base });
+            let (id, group) = (copy.id.clone(), copy.group.clone());
+            w.sessions.push(copy);
+            if let Some(g) = group {
+                w.fit_group(&g);
+            }
+            self.start(&id, Start::Fresh);
+        }
+        if !objects.is_empty() {
+            self.add_objects(objects);
+        }
+        self.selection = copies;
+        self.selected_group = None;
+        self.active = None;
+        if let Some(id) = keyboard {
+            self.give_keyboard(&id);
         }
         // Once: the history would keep the view of every copy.
-        if let Some(id) = last {
-            self.select_only(&id);
-            self.give_keyboard(&id);
-            self.reveal(&id);
-            self.touch();
+        self.reveal_area(to);
+        self.touch();
+    }
+
+    /// Puts new objects above everything else, the last one highest.
+    pub(super) fn add_objects(&mut self, objects: Vec<Object>) {
+        self.edit_layout(|w| {
+            let groups: HashSet<String> = objects.iter().filter_map(|o| o.group.clone()).collect();
+            objects.into_iter().for_each(|o| w.add_object(o));
+            groups.iter().for_each(|g| w.fit_group(g));
+        });
+    }
+
+    /// Removes sessions and objects. Undo brings the objects back, in one step.
+    pub(super) fn delete(&mut self, ids: &[String]) {
+        let w = self.doc.current();
+        let (objects, sessions): (HashSet<&String>, HashSet<&String>) =
+            ids.iter().partition(|id| w.object(id).is_some());
+        sessions.iter().for_each(|id| self.remove_session(id));
+        if !objects.is_empty() {
+            self.edit_layout(|w| w.objects.retain(|o| !objects.contains(&o.id)));
+            self.selection.retain(|id| !objects.contains(id));
         }
     }
 
@@ -151,24 +220,35 @@ impl App {
                 s.name = w.unique_name(&s.name);
                 w.sessions.push(s);
             }
+            let objects = w.objects.iter().filter(|o| o.group.as_ref() == Some(&g.id));
+            let place = |o: &Object| Object {
+                rect: o.rect.translated(dx, 0.0),
+                group: Some(copy.id.clone()),
+                ..o.duplicate()
+            };
+            let objects: Vec<_> = objects.map(place).collect();
+            w.objects.extend(objects);
             w.groups.push(copy);
         });
         self.fit_all();
     }
 }
 
-fn arrange_workspace(w: &mut model::Workspace, how: geo::Arrange, aspect: f64) {
+/// Groups move as blocks, everything else individually.
+fn arrange_workspace(w: &mut Workspace, how: geo::Arrange, aspect: f64) {
     let groups: Vec<_> = w.groups.iter().map(|g| (g.id.clone(), g.shown())).collect();
+    let sessions = w.sessions.iter().map(Item::Session).chain(w.objects.iter().map(Item::Object));
     let loose: Vec<_> =
-        w.sessions.iter().filter(|s| s.group.is_none()).map(|s| (s.id.clone(), s.rect)).collect();
+        sessions.filter(|i| i.group().is_none()).map(|i| (i.id().to_owned(), i.rect())).collect();
     let rects: Vec<_> = groups.iter().chain(&loose).map(|x| x.1).collect();
-    let placed = geo::arrange(&rects, how, aspect);
-    for (i, (id, old)) in groups.iter().chain(&loose).enumerate() {
-        let (dx, dy) = (placed[i].x - old.x, placed[i].y - old.y);
-        if i < groups.len() {
-            w.move_group(id, dx, dy);
-        } else if let Some(s) = w.session_mut(id) {
-            s.rect = s.rect.translated(dx, dy);
+    let mut placed = geo::arrange(&rects, how, aspect).into_iter();
+    for ((id, old), new) in groups.iter().zip(&mut placed) {
+        w.move_group(id, new.x - old.x, new.y - old.y);
+    }
+    let placed: HashMap<_, _> = loose.into_iter().map(|(id, _)| id).zip(placed).collect();
+    for (id, rect, _) in w.frames_mut() {
+        if let Some(r) = placed.get(id) {
+            *rect = *r;
         }
     }
 }

@@ -14,6 +14,12 @@ use crate::theme::{self, icon};
 /// Terminals named in a question.
 const NAMED: usize = 8;
 
+/// What a workspace or a template holds.
+pub(in crate::app) fn contents(terminals: usize, objects: usize) -> String {
+    let terminals = count(terminals, "terminal");
+    if objects == 0 { terminals } else { format!("{terminals} and {}", count(objects, "object")) }
+}
+
 /// The one form of all these questions.
 struct Question<'a> {
     /// Names what would be lost.
@@ -71,15 +77,23 @@ impl App {
     }
 
     pub(super) fn close_dialog(&mut self, ctx: &Context, ids: &[String]) -> Outcome {
-        let title = match ids {
-            [id] => format!("Close {}?", self.name_of(id)),
-            _ => format!("Close {} terminals?", ids.len()),
+        let (objects, terminals): (Vec<&String>, Vec<&String>) =
+            ids.iter().partition(|id| self.doc.current().object(id).is_some());
+        let who = match terminals.as_slice() {
+            [id] => self.name_of(id).to_owned(),
+            all => count(all.len(), "terminal"),
+        };
+        let (title, action, undo) = if objects.is_empty() {
+            (format!("Close {who}?"), "Close", "")
+        } else {
+            let title = format!("Close {who} and delete {}?", count(objects.len(), "object"));
+            (title, "Close and delete", " Undo brings back the objects only.")
         };
         let running = self.running(ids);
         let ends = |who: &str, them: &str| {
             format!("{who} still running. Orbit asks {them} to exit, then ends {them} after five seconds. ")
         };
-        let ends = match (running.len(), ids.len()) {
+        let ends = match (running.len(), terminals.len()) {
             // They ended while the question was open.
             (0, _) => String::new(),
             (1, 1) => ends("Its process is", "it"),
@@ -87,13 +101,11 @@ impl App {
             (n, all) if n == all => ends("Their processes are", "them"),
             (n, _) => ends(&format!("{n} of them are"), "them"),
         };
-        let consequence = ends + "Claude conversations can be resumed later.";
-        let q = Question { title, running, consequence, action: "Close" };
+        let consequence = ends + "Claude conversations can be resumed later." + undo;
+        let q = Question { title, running, consequence, action };
         let Some(yes) = self.ask(ctx, &q) else { return Outcome::Keep };
         if yes {
-            for id in ids {
-                self.remove_session(id);
-            }
+            self.delete(ids);
         }
         Outcome::Close
     }
@@ -138,7 +150,7 @@ impl App {
         let running = self.running(&ids);
         let consequence = format!(
             "Its layout and {} are removed from Orbit.{} Files and conversations are not touched.",
-            count(ids.len(), "terminal"),
+            contents(ids.len(), w.objects.len()),
             if running.is_empty() { "" } else { " Running programs are ended." }
         );
         let title = format!("Delete workspace {}?", w.name);
@@ -159,7 +171,7 @@ impl App {
 
     pub(super) fn delete_template_dialog(&mut self, ctx: &Context, i: usize) -> Outcome {
         let Some(t) = self.doc.templates.get(i) else { return Outcome::Close };
-        let holds = count(t.sessions.len(), "terminal");
+        let holds = contents(t.sessions.len(), t.objects.len());
         let q = Question {
             title: format!("Delete template {}?", t.name),
             running: vec![],

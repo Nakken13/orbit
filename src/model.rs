@@ -159,8 +159,8 @@ pub enum Item<'a> {
     Object(&'a Object),
 }
 
-impl Item<'_> {
-    pub fn id(&self) -> &str {
+impl<'a> Item<'a> {
+    pub fn id(&self) -> &'a str {
         match self {
             Self::Session(s) => &s.id,
             Self::Object(o) => &o.id,
@@ -172,7 +172,7 @@ impl Item<'_> {
             Self::Object(o) => o.rect,
         }
     }
-    pub fn group(&self) -> Option<&str> {
+    pub fn group(&self) -> Option<&'a str> {
         match self {
             Self::Session(s) => s.group.as_deref(),
             Self::Object(o) => o.group.as_deref(),
@@ -288,6 +288,17 @@ impl Workspace {
     pub fn frames_mut(&mut self) -> impl Iterator<Item = (&str, &mut Rect, &mut Option<String>)> {
         let sessions = self.sessions.iter_mut().map(|s| (s.id.as_str(), &mut s.rect, &mut s.group));
         sessions.chain(self.objects.iter_mut().map(|o| (o.id.as_str(), &mut o.rect, &mut o.group)))
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.sessions.is_empty() && self.objects.is_empty()
+    }
+    pub fn item(&self, id: &str) -> Option<Item<'_>> {
+        self.items().find(|i| i.id() == id)
+    }
+    /// The highest session or object that is `wanted`.
+    pub fn highest(&self, wanted: impl Fn(&Item<'_>) -> bool) -> Option<Item<'_>> {
+        self.items().filter(wanted).max_by_key(Item::order)
     }
 
     /// Sessions and objects, back to front.

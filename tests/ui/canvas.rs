@@ -1,5 +1,7 @@
 //! Camera, frames and gestures on the canvas.
 
+pub mod objects;
+
 use std::time::Duration;
 
 use eframe::egui::{Key, Modifiers, PointerButton, Pos2, pos2, vec2};

@@ -1,4 +1,4 @@
-//! Keyboard ownership. Exactly one terminal, or the interface, receives each key.
+//! Keyboard ownership. Exactly one terminal, one object or the interface receives each key.
 
 use eframe::egui::{self, Event, ImeEvent, Key, Modifiers};
 
@@ -12,6 +12,8 @@ use crate::terminal::input::{Peer, encode_key};
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Taker {
     Terminal(String),
+    /// The control inside an edited object.
+    Object(String),
     Interface,
     /// Orbit itself. No one else sees the key.
     Shortcut,
@@ -40,8 +42,23 @@ impl App {
         free.then(|| id.clone())
     }
 
-    /// Takes the keyboard from any control and gives it to this terminal, once it can be read.
+    /// The object that owns the keyboard: edited in place, and not covered by a dialog.
+    fn edited_object(&self) -> Option<String> {
+        self.editing.as_ref().filter(|_| self.dialog.is_none()).map(|e| e.id.clone())
+    }
+
+    /// Whether what is copied and pasted is for the canvas: no terminal is active and no text is edited.
+    pub(super) fn canvas_has_keyboard(&self) -> bool {
+        self.active.is_none()
+            && self.editing.is_none()
+            && self.dialog.is_none()
+            && !self.inspector.keys.holds
+            && !self.ctx.text_edit_focused()
+    }
+
+    /// Takes the keyboard from any control or object and gives it to this terminal, once it can be read.
     pub(super) fn give_keyboard(&mut self, id: &str) {
+        self.end_edit();
         self.active = Some(id.to_owned());
         if self.dialog.is_none() {
             self.ctx.memory_mut(|m| m.stop_text_input());
@@ -97,11 +114,16 @@ impl App {
             return;
         }
         let target = self.keyboard_target(ctx);
-        let taker = target.clone().map_or(Taker::Interface, Taker::Terminal);
+        let edited = self.edited_object();
+        let taker = match (&target, &edited) {
+            (Some(id), _) => Taker::Terminal(id.clone()),
+            (None, Some(id)) => Taker::Object(id.clone()),
+            (None, None) => Taker::Interface,
+        };
         let control = ctx.memory(|m| m.focused()).is_some()
             || egui::Popup::is_any_open(ctx)
             || self.inspector.keys.holds;
-        let typing = target.is_some() || self.dialog.is_some() || ctx.text_edit_focused();
+        let typing = target.is_some() || edited.is_some() || self.dialog.is_some() || ctx.text_edit_focused();
         // Meant for the active terminal, which cannot take it now.
         let lost = !typing && !control && self.expects_text();
         let owner = match (typing, control || lost) {
@@ -115,7 +137,7 @@ impl App {
             if let Event::Key { key, physical_key, pressed: false, .. } = &e {
                 // egui must see the release of every key that it saw pressed.
                 let pressed_for = self.keys_down.remove(&place(*key, *physical_key));
-                if pressed_for.unwrap_or_else(|| taker.clone()) == Taker::Interface {
+                if matches!(pressed_for.as_ref().unwrap_or(&taker), Taker::Interface | Taker::Object(_)) {
                     kept.push(e);
                 }
                 continue;
@@ -125,6 +147,7 @@ impl App {
                 let place = place(*key, *physical_key);
                 let first = self.keys_down.get(&place).cloned();
                 let action = self.settings.action_for(*key, *modifiers, owner);
+                let action = action.or_else(|| canvas_clipboard(*key, *modifiers, owner));
                 let action = action.filter(|_| self.dialog.is_none());
                 if first.is_none() {
                     let to = if action.is_some() { Taker::Shortcut } else { taker.clone() };
@@ -132,7 +155,13 @@ impl App {
                 }
                 swallow_text = true;
                 if let Some(a) = action {
-                    if first.is_none() || matches!(a, Action::ZoomIn | Action::ZoomOut | Action::Paste) {
+                    let repeats = match a {
+                        Action::ZoomIn | Action::ZoomOut => true,
+                        // Text goes on in a terminal. Objects would pile up.
+                        Action::Paste => self.active.is_some(),
+                        _ => false,
+                    };
+                    if first.is_none() || repeats {
                         self.actions.push(a);
                     }
                     continue;
@@ -256,6 +285,16 @@ impl App {
 /// What tells a key from the others while it is down: the layout or the modifiers may change its name.
 fn place(key: Key, physical: Option<Key>) -> Key {
     physical.unwrap_or(key)
+}
+
+/// On the canvas the usual keys copy and paste objects.
+fn canvas_clipboard(k: Key, m: Modifiers, owner: Owner) -> Option<Action> {
+    let plain = owner == Owner::Canvas && m.ctrl && !m.alt && !m.shift;
+    match k {
+        Key::C if plain => Some(Action::Copy),
+        Key::V if plain => Some(Action::Paste),
+        _ => None,
+    }
 }
 
 fn clipboard_key(k: Key) -> bool {

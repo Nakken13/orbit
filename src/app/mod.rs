@@ -11,12 +11,13 @@ mod dialogs;
 mod edit;
 pub(crate) mod inspector;
 mod keyboard;
+mod objects;
 mod restore;
 mod sessions;
 pub mod status;
 mod widgets;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -181,6 +182,7 @@ pub struct App {
     active: Option<String>,
     selection: Vec<String>,
     selected_group: Option<String>,
+    editing: Option<objects::Editing>,
     history: HashMap<String, History>,
     canvas: canvas::State,
 
@@ -283,6 +285,7 @@ impl App {
             active: None,
             selection: Vec::new(),
             selected_group: None,
+            editing: None,
             history: HashMap::new(),
             canvas: canvas::State::default(),
             glyphs: Glyphs::default(),
@@ -345,6 +348,22 @@ impl App {
     pub fn select(&mut self, ids: Vec<String>) {
         self.selection = ids;
         self.active = None;
+    }
+
+    /// The session or object under a point of the window.
+    #[doc(hidden)]
+    pub fn under(&self, at: egui::Pos2) -> Option<String> {
+        self.item_under(at)
+    }
+
+    #[doc(hidden)]
+    pub fn edited(&self) -> Option<&str> {
+        self.editing.as_ref().map(|e| e.id.as_str())
+    }
+
+    #[doc(hidden)]
+    pub fn selected(&self) -> &[String] {
+        &self.selection
     }
 
     #[doc(hidden)]
@@ -427,6 +446,11 @@ impl App {
     }
 
     fn run(&mut self, action: Action) {
+        use Action::{Arrange, CloseTerminal, Duplicate, Group, Redo, Undo};
+        if matches!(action, Arrange | CloseTerminal | Duplicate | Group | Redo | Undo) {
+            // What was typed in an object is a step of its own, before this one.
+            self.end_edit();
+        }
         match action {
             Action::NewTerminal => self.open_new(None),
             Action::Palette => self.dialog = Some(Dialog::palette(false)),
@@ -440,7 +464,7 @@ impl App {
             }
             Action::Queue => self.queue_open = !self.queue_open,
             Action::FindInTerminal => {
-                if let Some(id) = self.active.clone().or_else(|| self.selection.first().cloned()) {
+                if let Some(id) = self.chosen_terminal() {
                     self.find = Some(dialogs::Find::new(id));
                 }
             }
@@ -449,7 +473,7 @@ impl App {
             Action::FitAll => self.fit_all(),
             Action::FitSelection => self.fit_selection(),
             Action::FocusTerminal => {
-                if let Some(id) = self.active.clone().or_else(|| self.selection.first().cloned()) {
+                if let Some(id) = self.chosen_terminal() {
                     self.focus_session(&id);
                 }
             }
@@ -473,6 +497,8 @@ impl App {
                 let h = self.history.entry(w.id.clone()).or_default();
                 let changed = if action == Action::Undo { h.undo(w) } else { h.redo(w) };
                 if changed {
+                    let there: HashSet<&str> = w.items().map(|i| i.id()).collect();
+                    self.selection.retain(|id| there.contains(id.as_str()));
                     self.sync_grids();
                     self.touch();
                 }

@@ -7,7 +7,7 @@
 | `src/claude/` | CLI discovery, session hook settings, pipe server, agent state machine |
 | `src/bin/orbit-hook.rs` | Hook bridge started by Claude Code |
 | `src/model.rs` | Workspaces, sessions, groups, templates, pile order, undo history |
-| `src/objects/` | Canvas objects beside terminals: saved data, one file per kind of content |
+| `src/objects/` | Canvas objects beside terminals: saved data, one file per kind of content; copies as text (`clip`) |
 | `src/persist.rs` | Versioned JSON, atomic replacement, upgrades, backups |
 | `src/timeline.rs` | History of session events on disk: limits, clearing, pages |
 | `src/prompts.rs` | Prompts: saved data, filling of the variables, Markdown import and export |
@@ -23,7 +23,8 @@
 | `src/app/inspector.rs` | Panel about the selected session. `SLOTS` takes the sections of other features |
 | `src/app/composer/` | Starting several sessions: follows the queue (`mod`), its line and list (`panel`) |
 | `src/app/controls/` | Buttons, fields, choices, menus, lists and parts of forms with all their states, and the ring of the keyboard |
-| `src/app/canvas/` | Order of drawing (`mod`), terminal frames (`card/`), pointer input (`input/`), group frames (`frames`) |
+| `src/app/objects/` | What a kind of object draws and edits (`Face`, `Editor`), one file per kind; the edited object (`editing`) |
+| `src/app/canvas/` | Order of drawing (`mod`), terminal frames (`card/`), pointer input (`input/`), frames of groups and objects (`frames`) |
 | `src/app/chrome/` | Floating bars, one file each: `identity`, `attention`, `toolbar`, `minimap`, `monitor`, `marks`, `menus`, `notices`, `empty` |
 | `src/app/dialogs/` | Shared parts (`mod`) and one file per dialog |
 
@@ -92,6 +93,16 @@ shortcut of an action that this build does not have. A text holds at most
 Objects and sessions share one pile through `order`. A session without `order` was just added and lies on
 top. The undo history holds, for objects, only what each edit changed, including the whole object when it was
 created or deleted; an ended terminal never comes back.
+
+The selection holds sessions and objects alike, and every layout edit applies to both. A new kind of object
+adds a variant to `Content` and implements `Face`; selection, moves, sizes, copies and undo come with it.
+`App::editing` is the one object edited in place. It is never set beside an active terminal: starting an edit
+clears `active`, and `give_keyboard` ends the edit. The edit is over when its control loses the keyboard,
+whatever took it, and is then recorded as one step.
+
+Copied objects are JSON text that begins with `{"orbit_objects":`. Any program can write such a text, so
+`clip::decode` limits its size and count, refuses invalid frames and gives every object a new identity.
+Terminals are never copied: their folders and commands would be readable by every program.
 
 Rule for 2.0: one version bump, from 1 to 2, made by the object model. Every later 2.0 field is additive
 with `#[serde(default)]` and changes neither the version nor an existing field. That does not cover a new

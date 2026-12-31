@@ -47,7 +47,7 @@ impl App {
         if !s.rect.is_valid() {
             let w = self.doc.current();
             let taken: Vec<_> =
-                w.sessions.iter().map(|s| s.rect).chain(w.groups.iter().map(model::Group::shown)).collect();
+                w.items().map(|i| i.rect()).chain(w.groups.iter().map(model::Group::shown)).collect();
             s.rect = free_slot(self.default_size(), center, &taken);
         }
         let id = s.id.clone();
@@ -276,6 +276,7 @@ impl App {
         }
     }
 
+    /// Deletes sessions and objects, after a question when a program would end.
     pub(super) fn request_close(&mut self, ids: Vec<String>) {
         if ids.is_empty() {
             return;
@@ -283,9 +284,7 @@ impl App {
         if ids.iter().any(|i| self.live.get(i).is_some_and(Live::running)) {
             self.dialog = Some(Dialog::Close(ids));
         } else {
-            for id in ids {
-                self.remove_session(&id);
-            }
+            self.delete(&ids);
         }
     }
 
