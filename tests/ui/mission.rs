@@ -375,9 +375,9 @@ fn another_workspace_keeps_a_way_back() {
     go(&mut ui);
     ui.click_text("Go back");
     assert_eq!(ui.app.view_token(), home);
-    // The button in the bar at the bottom left does the same.
+    // The button beside the workspace does the same.
     go(&mut ui);
-    ui.click(eframe::egui::pos2(178.0, 970.0));
+    ui.click(ui.bar("identity").right_center() - vec2(50.0, 0.0));
     ui.settle();
     assert_eq!(ui.app.view_token(), home);
     // After another move, back first undoes that move.
