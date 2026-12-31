@@ -38,7 +38,10 @@ pub const SCENES: &[Scene] = &[
         build: fifteen,
         show: |_| {
             let mut steps = vec![Step::run(take_one_out)];
-            steps.extend(open(vec![Step::run(bring_it_back), Step::Rest(3000)]));
+            steps.extend(open(vec![
+                Step::run(bring_it_back),
+                Step::Point(Spot::Text("New: Migration, Permission")),
+            ]));
             steps
         },
         shows: "New:",

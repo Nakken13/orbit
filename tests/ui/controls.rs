@@ -615,8 +615,8 @@ fn a_list_gets_its_height_back_when_it_has_more_rows_again() {
     }
     ui.settle();
     assert_eq!(rows(&ui), all);
-    let last = ui.texts("Zoom")[0];
-    assert!(last.y > 300.0, "{last:?}");
+    let low = ui.texts("Fit all")[0];
+    assert!(low.y > 300.0, "{low:?}");
 }
 
 #[test]
