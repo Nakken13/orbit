@@ -49,6 +49,10 @@ impl App {
 
         let small = self.corner.small;
         let map = self.has_map() && (!small || self.corner.open);
+        if !map {
+            // Nothing is left to hold.
+            self.corner.hold = None;
+        }
         let load = self.settings.blocks.load.show_load;
         let opacity = self.opacity(ctx, "minimap");
         let at = vec2(-bar::EDGE, -bar::EDGE);

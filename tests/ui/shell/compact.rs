@@ -1,7 +1,8 @@
 //! Small windows, high scaling, and bars that make room for the terminal in use.
 
-use eframe::egui::{Event, Key, Modifiers, Vec2, pos2, vec2};
+use eframe::egui::{Event, Key, Modifiers, PointerButton, Vec2, pos2, vec2};
 use orbit::geometry::{Camera, Rect, point};
+use orbit::model::Kind;
 use orbit::settings::Action;
 use orbit::theme;
 
@@ -311,4 +312,36 @@ fn another_scale_places_the_bars_without_more_input() {
         ui.assert_bars_apart(&format!("at {scale}"));
         assert_eq!(ui.corner_is_a_row(), scale == 2.0, "{scale}");
     }
+}
+
+#[test]
+fn a_map_hidden_under_a_held_pointer_lets_the_corner_shrink_later() {
+    let mut ui = Ui::new();
+    let id = ui.add("one", &["idle"], 100.0);
+    ui.app.activate(Some(&id));
+    ui.settle();
+    let map = ui.bar("minimap").min + vec2(20.0, 20.0);
+    ui.button(map, PointerButton::Primary, true);
+    ui.key(Key::M, CTRL_SHIFT);
+    ui.button(pos2(300.0, 300.0), PointerButton::Primary, false);
+    ui.settle();
+    ui.app.activate(Some(&id));
+    let r = ui.rect(&id);
+    ui.look((r.right(), r.bottom()), (1450.0, 960.0));
+    assert!(ui.corner_is_a_row());
+}
+
+#[test]
+fn focus_leaves_the_line_of_starts_free() {
+    let mut ui = Ui::new();
+    let id = ui.add_at("one", &["idle"], Rect::new(0.0, 0.0, 2000.0, 1600.0));
+    let missing = Kind::Custom { program: "missing-tool".into(), args: vec![] };
+    let ids = ["a", "b"].map(|n| ui.place(n, missing.clone(), None, Rect::new(0.0, 2000.0, 336.0, 252.0)));
+    ui.app.start_several(ids.to_vec());
+    ui.wait_text("could not start");
+    ui.settle();
+    ui.app.focus_session(&id);
+    ui.settle();
+    let at = ui.shown_at(ui.rect(&id));
+    assert!(!ui.bar("launch").intersects(at.shrink(0.5)), "{:?} {at:?}", ui.bar("launch"));
 }
