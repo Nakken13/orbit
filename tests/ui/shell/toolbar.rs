@@ -1,6 +1,7 @@
 //! The bar at the bottom: tools, what can be made, and what can be done with the selection.
 
 use eframe::egui::{self, Event, Key, Modifiers, PointerButton, Pos2, pos2, vec2};
+use orbit::app::status::Kind as Status;
 use orbit::geometry::Rect;
 use orbit::model::Kind;
 use orbit::settings::Action;
@@ -328,4 +329,57 @@ fn toolbar_is_used_with_the_keyboard_alone() {
     ui.key(Key::Enter, NONE);
     ui.settle();
     assert_eq!(ui.app.doc.current().objects.len(), 1);
+}
+
+#[test]
+fn toolbar_leaves_pan_for_a_terminal_whose_menu_opens() {
+    let mut ui = Ui::new();
+    let id = ui.add("raw", &["raw"], 100.0);
+    ui.wait(&id, "raw ready");
+    ui.app.select(vec![]);
+    ui.letter(Key::H, "h");
+    assert!(ui.uses("Pan"));
+    ui.menu_at(ui.at(&id, 0.5, 0.5));
+    ui.key(Key::Escape, NONE);
+    ui.settle();
+    assert!(ui.texts("Select all").is_empty(), "the menu is closed");
+    // The terminal has the keyboard now, and the first Escape is for its program.
+    ui.key(Key::Escape, NONE);
+    ui.wait(&id, "<1b>");
+}
+
+/// A terminal whose line is where the toolbar usually is.
+fn typed_under(ui: &mut Ui, id: &str) {
+    ui.app.activate(Some(id));
+    let r = ui.rect(id);
+    let at = (ui.size.x / 2.0, ui.size.y - 30.0);
+    ui.look((r.x + 100.0, r.y + HEADER + PAD + 17.0), at);
+    assert!(ui.bar("toolbar").bottom() < ui.size.y - 50.0, "it has moved up");
+}
+
+#[test]
+fn toolbar_off_its_place_is_clear_of_marks() {
+    let mut ui = Ui::new();
+    ui.scenes(&[("permission", Status::Permission)]);
+    let id = ui.add_at("raw", &["raw"], Rect::new(0.0, -20000.0, 400.0, 300.0));
+    ui.wait(&id, "raw ready");
+    typed_under(&mut ui, &id);
+    let (bar, mark) = (ui.bar("toolbar"), ui.mark(0).unwrap());
+    assert!(!bar.intersects(mark), "{bar:?} {mark:?}");
+}
+
+#[test]
+fn toolbar_off_its_place_is_clear_of_the_inspector() {
+    let mut ui = Ui::new();
+    let id = ui.add("raw", &["raw"], 100.0);
+    ui.wait(&id, "raw ready");
+    ui.app.trigger(Action::Inspector);
+    for size in [vec2(853.0, 480.0), vec2(960.0, 600.0), vec2(1366.0, 768.0)] {
+        ui.size = size;
+        ui.settle();
+        typed_under(&mut ui, &id);
+        let (bar, inspector) = (ui.bar("toolbar"), ui.bar("inspector"));
+        assert!(!bar.intersects(inspector), "{size:?} {bar:?} {inspector:?}");
+        assert!(ui.window().contains_rect(bar));
+    }
 }

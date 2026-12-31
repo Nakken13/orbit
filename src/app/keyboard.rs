@@ -82,12 +82,17 @@ impl App {
     }
 
     /// Takes the keyboard from any control, menu or object and gives it to this terminal, once it can be
-    /// read. The pointer is for that terminal too, and no longer moves the view.
+    /// read.
     pub(super) fn give_keyboard(&mut self, id: &str) {
         self.end_edit();
+        self.make_active(id);
+        self.leave_controls();
+    }
+
+    /// The pointer is for the active terminal too, and no longer moves the view. Leaves an open menu alone.
+    pub(super) fn make_active(&mut self, id: &str) {
         self.canvas.tool = Tool::Select;
         self.active = Some(id.to_owned());
-        self.leave_controls();
     }
 
     /// An open menu would give the keyboard back to the terminal that it belongs to.

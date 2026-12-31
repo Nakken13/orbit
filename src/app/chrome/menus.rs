@@ -139,7 +139,7 @@ impl App {
         let running = self.live.get(id).is_some_and(Live::running);
         if running {
             // Its menu keeps the keyboard.
-            self.active = Some(id.to_owned());
+            self.make_active(id);
             // Also when it is too small to be typed in, where the actions are for the canvas.
             if self.chosen(ui, Action::Copy) {
                 self.copy_text(id);

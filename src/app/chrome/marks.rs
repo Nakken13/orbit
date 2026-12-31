@@ -32,7 +32,10 @@ impl App {
         }
         // Centres of marks that would touch the panel in the corner.
         let panel = area(ctx, "minimap", Align2::RIGHT_BOTTOM);
-        let panel = panel.map(|r| r.expand2(vec2(MERGED / 2.0, half) + Vec2::splat(space::XS)));
+        let clear = |r: Rect| r.expand2(vec2(MERGED / 2.0, half) + Vec2::splat(space::XS));
+        let panel = panel.map(clear);
+        // The toolbar, where it goes when the user types under it. Elsewhere no mark reaches it.
+        let toolbar = ctx.memory(|m| m.area_rect(Id::unique("toolbar"))).map(clear);
         // Nearby marks merge; the most urgent one names the mark.
         let mut marks: Vec<(egui::Pos2, &Attention, usize)> = Vec::new();
         for a in queue.iter().filter(|a| a.workspace == self.doc.active && a.status.strong()) {
@@ -54,6 +57,9 @@ impl App {
             if let Some(r) = panel.filter(|r| r.contains(at)) {
                 // Along the edge that the mark is on.
                 if frame.right() - at.x < frame.bottom() - at.y { at.y = r.top() } else { at.x = r.left() }
+            }
+            if let Some(r) = toolbar.filter(|r| r.contains(at)) {
+                at.y = r.top();
             }
             match marks.iter_mut().find(|c| c.0.distance(at) < 46.0) {
                 Some(c) => c.2 += 1,

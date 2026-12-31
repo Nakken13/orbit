@@ -1,6 +1,6 @@
 //! Fixed tools at the top right, and the bar at the bottom: what can be made, or done with the selection.
 
-use eframe::egui::{Align2, Context, Response, RichText, Ui, Vec2, vec2};
+use eframe::egui::{Align2, Context, Id, Rect, Response, RichText, Ui, Vec2, vec2};
 
 use super::{area, compact, divider, strip};
 use crate::app::canvas::{Menu, Tool};
@@ -30,6 +30,8 @@ impl App {
         let selected = !self.selection.is_empty() || group.is_some();
         // Only the main action keeps its word.
         let small = compact(ctx);
+        let top = || ctx.memory(|m| m.area_rect(Id::unique("toolbar"))).map(|r| r.top());
+        let last = top();
         strip(ctx, "toolbar", Align2::CENTER_BOTTOM, self.toolbar_offset(ctx), 1.0, |ui| {
             // Whoever moves the view must see it, and how to stop.
             if !selected || self.canvas.tool == Tool::Pan {
@@ -50,6 +52,10 @@ impl App {
                 None => self.selection_tools(ui, small),
             }
         });
+        if top() != last {
+            // The marks at the edge of the window are drawn before, and make room for it.
+            ctx.request_repaint();
+        }
     }
 
     /// In the middle of the bottom, unless the panel in the corner needs the place. Higher when the user
@@ -58,12 +64,15 @@ impl App {
         let middle = ctx.content_rect().center().x;
         let bar = area(ctx, "toolbar", Align2::CENTER_BOTTOM);
         let half = bar.map_or(0.0, |r| r.width() / 2.0);
-        let most = area(ctx, "minimap", Align2::RIGHT_BOTTOM).map_or(middle, |r| r.left() - space::S - half);
-        let x = (most - middle).min(0.0);
+        let left_of = |r: Rect| (r.left() - space::S - half - middle).min(0.0);
+        let x = area(ctx, "minimap", Align2::RIGHT_BOTTOM).map_or(0.0, left_of);
         let line = bar.and_then(|r| self.typed_under(r.translate(vec2(x, 0.0))));
-        // One place for every line that the bar would touch, so that it stays while the user types.
-        let up = line.zip(bar).map_or(0.0, |(line, bar)| bar.height() + line.height() + space::S);
-        vec2(x, -bar::EDGE - up)
+        let Some((line, bar)) = line.zip(bar) else { return vec2(x, -bar::EDGE) };
+        // One place for every line that the bar would touch, so that it stays while the user types. The
+        // inspector ends above the usual place, but not above this one.
+        let up = bar.height() + line.height() + space::S;
+        let x = area(ctx, "inspector", Align2::RIGHT_TOP).map_or(x, |r| left_of(r).min(x));
+        vec2(x.max(bar::EDGE + half - middle), -bar::EDGE - up)
     }
 
     fn pointer_tools(&mut self, ui: &mut Ui) {
