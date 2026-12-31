@@ -33,9 +33,10 @@ without `orbit-hook.exe`, Claude sessions run but report no state.
 - **Arrange**: drag a header to move, or hold `Ctrl` and drag anywhere on a terminal. Drag an
   edge to resize. Select several terminals to group, align or arrange them. Zooming never resizes
   a program; only resizing its frame does.
+- **Rename**: double-click the name in a header. Enter accepts, Escape cancels.
 - **Attention**: the top bar counts sessions by state. `Ctrl+Shift+J` goes to the most urgent one.
   Acknowledging silences an alert; it does not answer it.
-- **Inspector**: `Ctrl+Shift+O` or the menu of a terminal shows its state and who reported it, last
+- **Inspector**: `Ctrl+Shift+O`, the header or the menu of a terminal shows its state and who reported it, last
   events, folder, branch, conversation, model and processes. Click a value to copy it.
 - **Computer load**: the bottom right bar shows CPU, memory and GPU use. Hide it in Settings.
 - **Closing** a running terminal asks first, then lets the program exit before ending it.

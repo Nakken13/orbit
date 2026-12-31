@@ -34,6 +34,10 @@ pub enum Step {
     Point(Spot),
     /// Clicks, then takes the pointer away.
     Click(Spot),
+    /// Same, twice in a row.
+    Twice(Spot),
+    /// Same with Ctrl held, which adds to the selection or takes away.
+    Toggle(Spot),
     /// Same with the secondary button.
     Menu(Spot),
     Type(&'static str),

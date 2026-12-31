@@ -50,7 +50,7 @@ impl App {
                         .collect();
                 items.push(Item {
                     icon: st.kind.icon(),
-                    color: st.kind.color(),
+                    color: st.color(),
                     label: s.name.clone(),
                     detail: place.join(" · "),
                     go: Go::Session(s.id.clone()),

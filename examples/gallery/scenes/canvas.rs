@@ -1,6 +1,6 @@
 //! Sessions on the canvas, at different distances and in different states.
 
-use orbit::geometry::{Camera, point};
+use orbit::geometry::{Camera, Rect, point};
 use orbit::settings::Action;
 
 use super::{Demo, Does, SCENE, Scene, checkout, fit_then, four, grid, grouped, on_screen, one, ten};
@@ -38,6 +38,32 @@ const LONG: [Demo; 4] = [
 
 const LIGHT: [Demo; 2] =
     [("Light theme tool", "docs", "main", Does::Light), ("Dev server", "storefront", "main", Does::Shell)];
+
+/// Alerting, selected, alerting, both, typed in, rang, ended with an error, ended without.
+const SIGNS: [Demo; 8] = [
+    ("Checkout flow", "storefront", "feat/checkout", Does::Permission),
+    ("Type cleanup", "listing-api", "main", Does::Work),
+    ("Migration", "billing", "feat/invites", Does::Permission),
+    ("Token refresh", "auth-service", "fix/expiry", Does::Fail),
+    ("Search index", "storefront", "main", Does::Work),
+    ("Dev server", "storefront", "main", Does::Ring),
+    ("Test run", "storefront", "main", Does::Exit),
+    ("Build", "storefront", "main", Does::End),
+];
+
+/// The same header with less and less room, from top to bottom and then in the second column.
+const WIDTHS: [(Demo, f64); 10] = [
+    (("Checkout flow", "storefront", "feat/checkout", Does::Permission), 640.0),
+    (("Token refresh", "auth-service", "fix/expiry", Does::Fail), 460.0),
+    (("Search index", "storefront", "main", Does::Work), 380.0),
+    (("Cache strategy", "listing-api", "perf/cache", Does::Question), 300.0),
+    (("Checkout flow", "storefront", "feat/checkout", Does::Permission), 200.0),
+    ((LONG[0].0, LONG[0].1, LONG[0].2, Does::Permission), 640.0),
+    ((LONG[1].0, "billing", "main", Does::Work), 460.0),
+    (("Dev server", "storefront", "main", Does::Ring), 380.0),
+    (("Test run", "storefront", "main", Does::Exit), 300.0),
+    ((LONG[2].0, "auth-service", "main", Does::Question), 200.0),
+];
 
 pub const SCENES: &[Scene] = &[
     Scene { name: "one", build: one, show: |_| vec![Step::run(|s| s.focus(0))], ..SCENE },
@@ -110,6 +136,38 @@ pub const SCENES: &[Scene] = &[
         },
         ..SCENE
     },
+    Scene { name: "signs", build: signs, show: |_| typed_in(4, &[4, 1, 3]), ..SCENE },
+    // The terminal that has the keyboard is selected and alerts too.
+    Scene { name: "signs-together", build: signs, show: |_| typed_in(0, &[1, 3]), ..SCENE },
+    Scene {
+        name: "headers",
+        build: |s| {
+            grid(s, &WIDTHS.map(|(demo, _)| demo), 1);
+            place(s, |i| Rect::new((i / 5) as f64 * 664.0, (i % 5) as f64 * 130.0, WIDTHS[i].1, 106.0));
+        },
+        show: |_| {
+            vec![Step::run(|s| {
+                camera(s, -20.0, -64.0, 1.0);
+                s.activate(0);
+            })]
+        },
+        ..SCENE
+    },
+    Scene {
+        name: "rename",
+        build: four,
+        show: |_| {
+            vec![
+                Step::run(|s| camera(s, 780.0, -80.0, 1.0)),
+                Step::Still,
+                Step::Twice(Spot::Text("Search index")),
+                Step::Type("Search in products"),
+            ]
+        },
+        shows: "Search in products",
+        focused: true,
+        ..SCENE
+    },
     Scene {
         name: "hover",
         build: four,
@@ -143,6 +201,27 @@ fn smallest(zoom: f64) -> Vec<Step> {
         camera(s, -60.0, -120.0, zoom);
         s.activate(1);
     })]
+}
+
+fn place(s: &mut Stage, at: impl Fn(usize) -> Rect) {
+    for (i, id) in s.ids.clone().iter().enumerate() {
+        s.app.doc.current_mut().session_mut(id).unwrap().rect = at(i);
+    }
+}
+
+fn signs(s: &mut Stage) {
+    grid(s, &SIGNS, 3);
+    place(s, |i| Rect::new((i % 3) as f64 * 440.0, (i / 3) as f64 * 200.0, 416.0, 176.0));
+}
+
+/// One terminal has the keyboard, which selects it, and Ctrl+click changes what is selected.
+fn typed_in(one: usize, clicked: &[usize]) -> Vec<Step> {
+    let first = move |s: &mut Stage| {
+        camera(s, -30.0, -80.0, 1.0);
+        s.activate(one);
+    };
+    let clicks = clicked.iter().map(|&i| Step::Toggle(Spot::Session(i, 0.5, 0.1)));
+    [Step::run(first), Step::Still].into_iter().chain(clicks).collect()
 }
 
 fn camera(s: &mut Stage, x: f64, y: f64, zoom: f64) {

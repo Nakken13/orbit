@@ -260,8 +260,13 @@ impl Terminal {
         self.signals.clipboard.lock().take()
     }
 
-    pub fn take_bell(&self) -> bool {
-        self.signals.bell.swap(false, Ordering::Relaxed)
+    /// The program rang since the last [`Self::hear_bell`].
+    pub fn rang(&self) -> bool {
+        self.signals.bell.load(Ordering::Relaxed)
+    }
+
+    pub fn hear_bell(&self) {
+        self.signals.bell.store(false, Ordering::Relaxed);
     }
 
     pub fn output_closed(&self) -> bool {

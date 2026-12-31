@@ -6,7 +6,9 @@ What changes for the user, newest first. Nothing has been released yet: Orbit is
 
 ### Added
 
-- An inspector, with Ctrl+Shift+O or from the menu of a terminal: state and who reported it, last events, folder, branch, conversation, model and processes. A click copies a value.
+- Double-click the name in the header of a terminal to change it.
+- A bell in the header when a program rang while you were typing elsewhere.
+- An inspector, with Ctrl+Shift+O, from the header or from the menu of a terminal: state and who reported it, last events, folder, branch, conversation, model and processes. A click copies a value.
 - Up to three notices show at once. Errors stay until you dismiss them, and a failed save offers Try again.
 - Deleting a template asks first.
 - Several terminals start two at a time, with their progress, the reason of each failure, cancel and retry. Settings change both limits.
@@ -18,6 +20,9 @@ What changes for the user, newest first. Nothing has been released yet: Orbit is
 
 ### Changed
 
+- The terminal that takes your typing has a white band on its left and a Typing tag. Selected terminals have grey corners, and both stay visible beside an alert.
+- Headers keep a readable size at every zoom, and give up the branch, the project and the duration before the name.
+- An ended program shows its exit code, in red when it is not zero.
 - Questions before closing, ending or deleting name the terminal, workspace or template.
 - Notices move away from the line where you type.
 - Saved workspaces and templates use format 2. The first change keeps the original as `workspaces.v1.json`; Orbit 0.1.0 does not open the new format.

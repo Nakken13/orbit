@@ -38,6 +38,21 @@ impl App {
         }
     }
 
+    /// Nothing changes for the same name, or when none is left without spaces and control characters.
+    pub(in crate::app) fn rename_session(&mut self, id: &str, name: &str) {
+        let name = clean(name);
+        if name.is_empty() || self.doc.locate(id).is_none_or(|(_, s)| s.name == name) {
+            return;
+        }
+        if let Some(h) = &self.hub {
+            h.rename(id, &name);
+        }
+        if let Some(s) = self.doc.session_mut(id) {
+            s.name = name;
+            self.touch();
+        }
+    }
+
     pub(super) fn name_dialog(
         &mut self,
         ctx: &Context,
@@ -55,7 +70,7 @@ impl App {
             });
             result
         });
-        let name: String = value.trim().chars().filter(|c| !c.is_control()).take(80).collect();
+        let name = clean(value);
         if ok && !name.is_empty() {
             match target {
                 Naming::NewWorkspace => {
@@ -67,14 +82,7 @@ impl App {
                         w.name = name;
                     }
                 }
-                Naming::Session(id) => {
-                    if let Some(h) = &self.hub {
-                        h.rename(id, &name);
-                    }
-                    if let Some(s) = self.doc.session_mut(id) {
-                        s.name = name;
-                    }
-                }
+                Naming::Session(id) => self.rename_session(id, &name),
                 Naming::Group(id) => {
                     if let Some(g) = self.doc.current_mut().group_mut(id) {
                         g.name = name;
@@ -92,4 +100,8 @@ impl App {
         }
         if cancel || dismissed { Outcome::Close } else { Outcome::Keep }
     }
+}
+
+fn clean(name: &str) -> String {
+    name.trim().chars().filter(|c| !c.is_control()).take(80).collect()
 }

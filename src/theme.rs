@@ -22,6 +22,8 @@ pub const BORDER: Color32 = c(0x2a2a2e);
 pub const BORDER_HOVER: Color32 = c(0x414147);
 /// What is selected, open or switched on.
 pub const SELECTED: Color32 = c(0x8a8a94);
+/// Rail and tag of the terminal that has the keyboard, and nothing else.
+pub const OWNER: Color32 = c(0xffffff);
 /// Only the ring of the control that has the keyboard. Not white, which means typing in a terminal.
 pub const FOCUS: Color32 = c(0xffffb8);
 /// The main button of a dialog under the pointer, then pressed.

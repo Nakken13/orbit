@@ -354,6 +354,19 @@ impl App {
         self.follow_panel(ctx, &shown.response);
     }
 
+    /// Shows this terminal, or closes the panel when it shows it already.
+    pub(super) fn inspect(&mut self, id: &str) {
+        let shown = self.inspected().is_some_and(|s| s.id == id);
+        if self.active.as_deref() != Some(id) {
+            self.active = None;
+        }
+        self.select_only(id);
+        if shown || !self.settings.blocks.inspector.open {
+            self.actions.push(Action::Inspector);
+        }
+        self.ctx.request_repaint();
+    }
+
     /// In the next frame: this one still draws the panel, which would keep the keyboard.
     fn close_inspector(&mut self) {
         self.actions.push(Action::Inspector);
@@ -400,7 +413,7 @@ impl App {
         let view = self.hub.as_ref().filter(|_| claude).and_then(|h| h.view(&s.id));
 
         let mut state = vec![Fact {
-            sign: Some((status.kind.icon(), status.kind.color())),
+            sign: Some((status.kind.icon(), status.color())),
             age: status.age_ms(now),
             ..Fact::new("State", Ok(status.kind.label().into()))
         }];
