@@ -1,6 +1,6 @@
 //! Right side of the dialog: every value of the current entry.
 
-use eframe::egui::{Align, FontId, Label, Layout, Rangef, Response, RichText, Ui, vec2};
+use eframe::egui::{Align, Label, Layout, Rangef, Response, RichText, Ui, vec2};
 
 use super::dialog::Room;
 use super::draft::{Draft, Now, Said};
@@ -179,7 +179,7 @@ impl App {
         let command = self.command_line(d, d.list.current());
         line(ui, "Command", |ui| match command {
             Some(command) => {
-                let words = RichText::new(&command).font(FontId::monospace(size::SMALL.points()));
+                let words = RichText::new(&command).monospace().size(size::SMALL.points());
                 let width = ui.available_width() - AFTER;
                 ui.allocate_ui_with_layout(vec2(width, 0.0), Layout::top_down(Align::Min), |ui| {
                     ui.set_width(width);
