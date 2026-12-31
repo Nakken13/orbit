@@ -104,8 +104,9 @@ impl App {
     pub(super) fn paste(&mut self) {
         match self.active.clone() {
             _ if self.canvas_has_keyboard() => self.paste_objects(),
-            Some(id) => self.paste_into(id),
-            None => {}
+            // Nothing is pasted into a terminal that the camera is leaving.
+            Some(id) if self.readable_ahead(&id) => self.paste_into(id),
+            _ => {}
         }
     }
 

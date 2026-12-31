@@ -112,7 +112,14 @@ impl App {
         }
     }
 
-    pub(super) fn paint_object(&mut self, ui: &mut Ui, p: &Painter, o: &Object, pointed: bool) {
+    pub(super) fn paint_object(
+        &mut self,
+        ui: &mut Ui,
+        p: &Painter,
+        o: &Object,
+        pointed: bool,
+        selected: bool,
+    ) {
         let (r, z) = (self.screen_rect(o.rect), self.zoom());
         let radius = radius::zoomed(radius::PANEL, z);
         p.rect_filled(r, radius, theme::RAISED);
@@ -124,7 +131,7 @@ impl App {
         }
         let color = if pointed { theme::BORDER_HOVER } else { theme::BORDER };
         p.rect_stroke(r, radius, line(p.ctx(), border::NORMAL, color), StrokeKind::Inside);
-        if self.selection.contains(&o.id) {
+        if selected {
             let ring = line(p.ctx(), border::STATE, theme::SELECTED);
             p.rect_stroke(r.expand(space::XS), radius + space::XS, ring, StrokeKind::Inside);
         }

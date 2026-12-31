@@ -4,6 +4,7 @@ mod card;
 mod frames;
 mod input;
 
+use std::collections::HashSet;
 use std::time::Instant;
 
 use eframe::egui::{self, Painter, Pos2, Rect, Sense, Shape, Ui, Vec2, pos2, vec2};
@@ -50,7 +51,7 @@ pub enum Menu {
 /// Copy of what is drawn, which leaves drawing free to update runtime state.
 enum Shown {
     Session(Box<Session>),
-    Object(Object),
+    Object { object: Object, selected: bool },
 }
 
 fn to_egui(r: geo::Rect) -> Rect {
@@ -120,8 +121,8 @@ impl App {
         for i in self.visible(area) {
             let s = match i {
                 Shown::Session(s) => s,
-                Shown::Object(o) => {
-                    self.paint_object(ui, &p, &o, pointed.as_ref() == Some(&o.id));
+                Shown::Object { object: o, selected } => {
+                    self.paint_object(ui, &p, &o, pointed.as_ref() == Some(&o.id), selected);
                     continue;
                 }
             };
@@ -158,13 +159,14 @@ impl App {
     fn visible(&self, area: Rect) -> Vec<Shown> {
         let (w, screen) = (self.doc.current(), self.to_screen());
         let items = w.stack().into_iter().filter(|i| !w.is_collapsed(i.group()));
+        let selected: HashSet<&String> = self.selection.iter().collect();
         let copy = |i: Item<'_>| match i {
             Item::Session(s) => Some(Shown::Session(Box::new(s.clone()))),
             Item::Object(o) => {
                 // An edit goes on out of view, like typing in a document that is scrolled.
                 let edited = self.editing.as_ref().is_some_and(|e| e.id == o.id);
                 let seen = edited || screen(o.rect).expand(12.0).intersects(area);
-                seen.then(|| Shown::Object(o.clone()))
+                seen.then(|| Shown::Object { object: o.clone(), selected: selected.contains(&o.id) })
             }
         };
         items.filter_map(copy).collect()

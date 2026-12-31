@@ -591,9 +591,15 @@ mod create {
 
     const FREE: Pos2 = pos2(1100.0, 650.0);
 
+    /// A terminal that no longer says "Opening", which would pass for the button "Open".
+    fn ready(ui: &mut Ui) {
+        let t = ui.add("t", &["echo", "A"], 100.0);
+        ui.wait(&t, "echo A ready");
+    }
+
     fn opened() -> Ui {
         let mut ui = Ui::new();
-        ui.add("t", &["idle"], 100.0);
+        ready(&mut ui);
         double_click(&mut ui, FREE);
         ui.settle();
         for entry in ["Terminal", "Claude", "Note"] {
@@ -644,7 +650,7 @@ mod create {
     fn what_is_made_in_a_group_belongs_to_it() {
         for entry in ["Terminal", "Note"] {
             let mut ui = Ui::new();
-            ui.add("t", &["idle"], 100.0);
+            ready(&mut ui);
             ui.app.settings.default_kind = orbit::model::Kind::Cmd;
             let g = Group::new("Release", Rect::new(700.0, 100.0, 800.0, 700.0));
             ui.app.doc.current_mut().groups.push(g.clone());

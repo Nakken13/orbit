@@ -18,6 +18,7 @@ pub mod status;
 mod widgets;
 
 use std::collections::{HashMap, HashSet};
+use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -211,8 +212,7 @@ pub struct App {
     focused: bool,
     /// Keys that are down.
     keys_down: HashMap<egui::Key, keyboard::Taker>,
-    /// Who had the keyboard when the input method began a word.
-    composing: Option<keyboard::Taker>,
+    word: Option<keyboard::Word>,
     /// Input that waits for the next frame.
     later: Vec<egui::Event>,
     /// Events of the next frame that `route_keyboard` has already seen.
@@ -231,7 +231,8 @@ struct Save {
 }
 
 enum Change {
-    Write(Vec<u8>),
+    /// Encodes its copy of the data on the thread that saves: large notes take longer than a frame.
+    Write(Box<dyn Fn() -> io::Result<Vec<u8>> + Send>),
     /// The user did not want this backup.
     Declined(PathBuf),
 }
@@ -311,7 +312,7 @@ impl App {
             animated: true,
             focused: false,
             keys_down: HashMap::new(),
-            composing: None,
+            word: None,
             later: Vec::new(),
             routed: 0,
             drawn_dialog: None,
@@ -428,13 +429,12 @@ impl App {
         self.save(&self.doc);
     }
 
-    fn save<T: Saved>(&self, data: &T) {
+    fn save<T: Saved + Clone + Send + 'static>(&self, data: &T) {
         let held = self.held.contains(&T::FILE) || self.offers.iter().any(|o| o.file == T::FILE);
-        if !self.read_only
-            && !held
-            && let Ok(bytes) = persist::encode(data)
-        {
-            let _ = self.saver.send(Save { file: T::FILE, change: Change::Write(bytes) });
+        if !self.read_only && !held {
+            let data = data.clone();
+            let change = Change::Write(Box::new(move || persist::encode(&data)));
+            let _ = self.saver.send(Save { file: T::FILE, change });
         }
     }
 
@@ -587,7 +587,7 @@ impl eframe::App for App {
     fn raw_input_hook(&mut self, ctx: &Context, input: &mut egui::RawInput) {
         // When eframe cannot draw, it keeps its input and brings it here again with what came since.
         let mut new = input.events.split_off(self.routed.min(input.events.len()));
-        self.keep_order(ctx, &mut new);
+        self.keep_order(ctx, &input.events, &mut new);
         let seen = std::mem::replace(&mut input.events, new);
         self.route_keyboard(ctx, input);
         input.events.splice(0..0, seen);
@@ -649,6 +649,7 @@ impl eframe::App for App {
         self.draw_chrome(&ctx);
         self.draw_dialogs(&ctx);
         controls::ring_focused(&ctx);
+        self.end_word(&ctx);
         if self.glyphs.atlas_changed(&ctx) {
             ctx.request_discard("glyph atlas grew");
         }
@@ -711,7 +712,7 @@ fn start_saver(dir: PathBuf, tx: Sender<Msg>, ctx: Context) -> (Sender<Save>, st
                 let result = match change {
                     // A slider asks for a save in every frame; only the last one matters.
                     Change::Write(_) if batch[i + 1..].iter().any(newer) => continue,
-                    Change::Write(bytes) => writer.write(bytes),
+                    Change::Write(encode) => encode().and_then(|bytes| writer.write(&bytes)),
                     Change::Declined(copy) => writer.keep_declined(copy),
                 };
                 if let Err(e) = result {

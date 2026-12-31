@@ -1,10 +1,12 @@
 //! Keyboard ownership. Exactly one terminal, one object or the interface receives each key.
 
+use std::time::{Duration, Instant};
+
 use eframe::egui::{self, Event, ImeEvent, Key, Modifiers};
 
 use super::App;
 use super::status::Kind;
-use crate::geometry::Detail;
+use crate::geometry::{Card, Detail, detail};
 use crate::settings::{Action, Owner};
 use crate::terminal::input::{Peer, encode_key};
 
@@ -18,6 +20,18 @@ pub(super) enum Taker {
     /// Orbit itself. No one else sees the key.
     Shortcut,
 }
+
+/// A word that an input method composes.
+pub(super) struct Word {
+    /// Who had the keyboard then. While the camera flies to a terminal, it is the interface.
+    begun: Taker,
+    /// When the keyboard went to someone else.
+    left: Option<Instant>,
+}
+
+/// Longest time that an input method takes to hand over a word that was cut short. It may also say
+/// nothing, and what comes later is another word.
+const LAST_WORD: Duration = Duration::from_secs(1);
 
 /// Whether a panel has the keyboard, so that keys are neither for a terminal nor for the canvas.
 #[derive(Default)]
@@ -102,21 +116,67 @@ impl App {
         })
     }
 
+    /// Whether this terminal can be typed in where the camera is, or where it is going.
+    pub(super) fn readable_ahead(&self, id: &str) -> bool {
+        let camera = self.heading();
+        self.doc.current().session(id).is_some_and(|s| {
+            let card = Card {
+                w: s.rect.w * camera.zoom,
+                h: s.rect.h * camera.zoom,
+                cell: f64::from(self.cell.y) * camera.zoom,
+                scale: self.ctx.pixels_per_point().into(),
+                in_use: true,
+            };
+            camera.visible(self.view.w, self.view.h).intersects(&s.rect)
+                && detail(card, self.settings.blocks.readable.pixels(), None) == Detail::Interactive
+        })
+    }
+
     /// While an object is edited, its control reads a text only after a press in the same frame has ended
     /// the edit. What comes after a change from typing to a press, or back, waits for the next frame.
-    pub(super) fn keep_order(&mut self, ctx: &egui::Context, events: &mut Vec<Event>) {
-        events.splice(0..0, std::mem::take(&mut self.later));
+    /// `seen` came before `new` for the same frame.
+    pub(super) fn keep_order(&mut self, ctx: &egui::Context, seen: &[Event], new: &mut Vec<Event>) {
+        let waiting = !self.later.is_empty();
+        self.later.append(new);
+        if waiting && !seen.is_empty() {
+            // The frame before theirs has not been drawn yet.
+            ctx.request_repaint();
+            return;
+        }
+        std::mem::swap(&mut self.later, new);
         if self.editing.is_none() {
             return;
         }
-        let first = |of: fn(&Event) -> bool| events.iter().position(of);
+        let first = |of: fn(&Event) -> bool| seen.iter().chain(&*new).position(of);
         let typed = first(|e| {
             matches!(e, Event::Key { pressed: true, .. } | Event::Text(_) | Event::Ime(_) | Event::Paste(_))
         });
         let pressed = first(|e| matches!(e, Event::PointerButton { pressed: true, .. }));
         if let (Some(typed), Some(pressed)) = (typed, pressed) {
-            self.later = events.split_off(typed.max(pressed));
+            self.later = new.split_off(typed.max(pressed).saturating_sub(seen.len()));
             ctx.request_repaint();
+        }
+    }
+
+    /// Who gets the next key.
+    fn taker(&self, ctx: &egui::Context) -> Taker {
+        match (self.keyboard_target(ctx), self.edited_object()) {
+            (Some(id), _) => Taker::Terminal(id),
+            (None, Some(id)) => Taker::Object(id),
+            (None, None) => Taker::Interface,
+        }
+    }
+
+    /// Ends the word of an input method when the keyboard goes to someone else.
+    pub(super) fn end_word(&mut self, ctx: &egui::Context) {
+        let taker = self.taker(ctx);
+        if let Some(w) = &mut self.word
+            && w.left.is_none()
+            && w.begun != Taker::Interface
+            && w.begun != taker
+        {
+            w.left = Some(Instant::now());
+            ctx.memory_mut(|m| m.interrupt_ime());
         }
     }
 
@@ -134,11 +194,7 @@ impl App {
         }
         let target = self.keyboard_target(ctx);
         let edited = self.edited_object();
-        let taker = match (&target, &edited) {
-            (Some(id), _) => Taker::Terminal(id.clone()),
-            (None, Some(id)) => Taker::Object(id.clone()),
-            (None, None) => Taker::Interface,
-        };
+        let taker = self.taker(ctx);
         let control = ctx.memory(|m| m.focused()).is_some()
             || egui::Popup::is_any_open(ctx)
             || self.inspector.keys.holds;
@@ -152,7 +208,8 @@ impl App {
         };
         let mut swallow_text = false;
         let mut kept = Vec::with_capacity(input.events.len());
-        for e in std::mem::take(&mut input.events) {
+        let mut events = std::mem::take(&mut input.events).into_iter().peekable();
+        while let Some(e) = events.next() {
             if let Event::Key { key, physical_key, pressed: false, .. } = &e {
                 // egui must see the release of every key that it saw pressed.
                 let pressed_for = self.keys_down.remove(&place(*key, *physical_key));
@@ -203,17 +260,30 @@ impl App {
                 }
                 swallow_text = false;
             }
-            if let Event::Ime(ImeEvent::Preedit { .. }) = &e {
-                self.composing = Some(taker.clone());
-            }
-            if let Event::Ime(ImeEvent::Commit(text)) = &e
-                && let Some(begun) = self.composing.take().filter(|t| *t != taker)
-            {
-                // A click has moved the keyboard since. The control of an object is gone then.
-                if let Taker::Terminal(id) = begun {
-                    self.send(&id, text.as_bytes());
+            match &e {
+                Event::Ime(ImeEvent::Preedit { text, .. }) if !text.is_empty() => {
+                    self.word = Some(Word { begun: taker.clone(), left: None });
                 }
-                continue;
+                // winit empties the composition before it hands over a word, and also when there is none.
+                Event::Ime(ImeEvent::Preedit { .. })
+                    if !matches!(events.peek(), Some(Event::Ime(ImeEvent::Commit(_)))) =>
+                {
+                    self.word = None;
+                }
+                Event::Ime(ImeEvent::Commit(text)) => {
+                    let word = self.word.take().filter(|w| w.left.is_none_or(|t| t.elapsed() < LAST_WORD));
+                    match word.map(|w| w.begun).filter(|b| *b != taker) {
+                        // A click has moved the keyboard since.
+                        Some(Taker::Terminal(id)) => {
+                            self.send(&id, text.as_bytes());
+                            continue;
+                        }
+                        // egui has left the word in the text as it was.
+                        Some(Taker::Object(_)) => continue,
+                        _ => {}
+                    }
+                }
+                _ => {}
             }
             match (&target, e) {
                 (Some(id), e) => {

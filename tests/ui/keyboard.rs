@@ -703,24 +703,110 @@ mod owner {
         ui.wait(&t, "<6b>");
     }
 
+    fn composing(text: &str) -> Event {
+        Event::Ime(ImeEvent::Preedit { text: text.into(), active_range_chars: None })
+    }
+
+    /// What Windows sends at the end of a word: winit empties the composition first.
+    fn composed(text: &str) -> Vec<Event> {
+        vec![composing(""), Event::Ime(ImeEvent::Commit(text.into()))]
+    }
+
     /// The input method may hand over a word after a click has moved the keyboard.
     #[test]
     fn a_composed_word_goes_where_it_was_begun() {
-        let begin = || Event::Ime(ImeEvent::Preedit { text: "k".into(), active_range_chars: None });
-        let end = || Event::Ime(ImeEvent::Commit("k".into()));
         let (mut ui, t, n) = both();
         let idle = ui.screen(&t);
         double_click_on(&mut ui, &n);
-        ui.frame(vec![begin()]);
+        ui.frame(vec![composing("k")]);
         ui.click(ui.at(&t, 0.5, 0.6));
-        ui.frame(vec![end()]);
-        std::thread::sleep(Duration::from_millis(100));
+        ui.frame(composed("k"));
+        wait_for_nothing(&mut ui);
         assert_eq!((says(&ui, &n), ui.screen(&t)), ("k".to_owned(), idle), "begun in the object");
-        ui.frame(vec![begin()]);
+        ui.frame(vec![composing("k")]);
         double_click_on(&mut ui, &n);
-        ui.frame(vec![end()]);
+        ui.frame(composed("k"));
         ui.wait(&t, "<6b>");
         assert_eq!(says(&ui, &n), "k", "begun in the terminal");
+    }
+
+    #[test]
+    fn a_word_that_was_given_up_does_not_mislead_the_next_one() {
+        let (mut ui, t, n) = both();
+        double_click_on(&mut ui, &n);
+        ui.frame(vec![composing("k")]);
+        ui.frame(vec![composing("")]);
+        ui.click(ui.at(&t, 0.5, 0.6));
+        // The emoji panel hands over a sign without composing it.
+        ui.frame(composed("a"));
+        ui.wait(&t, "<61>");
+        // An input method that is cut short may say nothing about it.
+        double_click_on(&mut ui, &n);
+        ui.frame(vec![composing("k")]);
+        ui.click(ui.at(&t, 0.5, 0.6));
+        std::thread::sleep(Duration::from_millis(1100));
+        ui.frame(composed("b"));
+        ui.wait(&t, "<62>");
+        ui.frame(vec![composing("c")]);
+        ui.frame(composed("c"));
+        ui.wait(&t, "<63>");
+    }
+
+    #[test]
+    fn a_word_is_not_composed_in_two_terminals() {
+        let mut ui = Ui::new();
+        let a = ui.add("a", &["raw"], 100.0);
+        let b = ui.add("b", &["raw"], 600.0);
+        ui.wait(&a, "raw ready");
+        ui.wait(&b, "raw ready");
+        ui.click(ui.at(&a, 0.5, 0.6));
+        ui.frame(vec![composing("k")]);
+        assert!(!ui.interrupts_composition);
+        ui.button(ui.at(&b, 0.5, 0.6), PointerButton::Primary, true);
+        assert!(ui.interrupts_composition);
+        ui.frame(vec![]);
+        assert!(!ui.interrupts_composition, "once");
+    }
+
+    #[test]
+    fn typing_and_a_click_keep_their_order_when_the_window_could_not_be_drawn() {
+        let (mut ui, t, n) = both();
+        double_click_on(&mut ui, &n);
+        let pos = ui.at(&t, 0.5, 0.6);
+        let button = |pressed| {
+            let (button, modifiers) = (PointerButton::Primary, Modifiers::NONE);
+            Event::PointerButton { pos, button, pressed, modifiers }
+        };
+        let mut input = ui.input(vec![Event::Text("before".into())]);
+        ui.app.raw_input_hook(&ui.ctx, &mut input);
+        for e in [Event::PointerMoved(pos), button(true), button(false), Event::Text("k".into())] {
+            input.events.push(e);
+            ui.app.raw_input_hook(&ui.ctx, &mut input);
+        }
+        ui.draw(input);
+        ui.settle();
+        assert_eq!((ui.app.edited(), says(&ui, &n)), (None, "before".to_owned()));
+        ui.wait(&t, "<6b>");
+        wait_for_nothing(&mut ui);
+        assert_eq!(ui.screen(&t).matches("<6b>").count(), 1);
+    }
+
+    #[test]
+    fn a_terminal_that_the_camera_leaves_gets_no_paste() {
+        let (mut ui, t, _) = out_of_reach(9000.0, 1.0);
+        let away = ui.app.view_token();
+        let idle = ui.screen(&t);
+        ui.app.doc.current_mut().camera = Camera::default();
+        ui.settle();
+        ui.until("the camera to rest", |a| !a.camera_flying());
+        ui.app.activate(Some(&t));
+        ui.app.return_to(&away);
+        ui.frame(vec![]);
+        assert!(ui.app.camera_flying());
+        ui.key(Key::V, crate::CTRL_SHIFT);
+        wait_for_nothing(&mut ui);
+        assert_eq!((ui.app.dialog_open(), ui.screen(&t)), (false, idle));
+        assert_eq!(ui.app.doc.current().objects.len(), 1, "nor on the canvas, like any key during a flight");
     }
 
     #[test]
