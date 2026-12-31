@@ -107,13 +107,17 @@ fn what_is_typed_goes_either_to_the_terminal_or_to_the_note() {
 
 #[test]
 fn the_menu_of_the_canvas_makes_a_note_where_it_was_opened() {
-    let mut ui = Ui::new();
-    add(&mut ui, plain("there"), Rect::new(20.0, 800.0, 100.0, 60.0));
-    ui.menu_at(FREE);
-    ui.click_text("New note");
-    let id = ui.app.edited().expect("a note").to_owned();
-    let r = ui.rect(&id);
-    assert!(r.contains(point(FREE.x.into(), FREE.y.into())), "{r:?}");
+    // Near an edge the menu opens on the other side of the click.
+    for at in [FREE, pos2(900.0, 850.0), pos2(1580.0, 300.0)] {
+        let mut ui = Ui::new();
+        add(&mut ui, plain("there"), Rect::new(20.0, 800.0, 100.0, 60.0));
+        ui.menu_at(at);
+        ui.click_text("New note");
+        let id = ui.app.edited().expect("a note").to_owned();
+        ui.app.doc.current_mut().camera = Camera::default();
+        let r = ui.rect(&id);
+        assert!(r.contains(point(at.x.into(), at.y.into())), "{at}: {r:?}");
+    }
 }
 
 #[test]
@@ -150,6 +154,36 @@ fn a_text_over_the_limit_is_refused_with_a_reason() {
     ui.text("y");
     assert_eq!(says(&ui, &id).len(), MAX_TEXT);
     assert!(ui.app.edited().is_some(), "the edit goes on");
+}
+
+#[test]
+fn line_breaks_of_windows_are_converted_before_the_text_is_measured() {
+    let mut ui = Ui::new();
+    let id = add(&mut ui, plain(""), at(600.0));
+    double_click_on(&mut ui, &id);
+    ui.app.test_clipboard = Some("a\r\nb".into());
+    ui.key(Key::V, CTRL);
+    assert_eq!(says(&ui, &id), "a\nb");
+    // Too long as it is, but not once converted.
+    let long = "x\r\n".repeat(22_000);
+    assert!(long.len() > MAX_TEXT);
+    ui.app.test_clipboard = Some(long);
+    ui.key(Key::V, CTRL);
+    assert_eq!(says(&ui, &id).len(), 3 + 44_000);
+}
+
+#[test]
+fn a_refused_paste_leaves_the_caret_where_it_was() {
+    let mut ui = Ui::new();
+    let id = add(&mut ui, plain("one two"), at(600.0));
+    double_click_on(&mut ui, &id);
+    ui.key(Key::Home, CTRL);
+    // Short enough alone, too long together.
+    ui.app.test_clipboard = Some("x".repeat(MAX_TEXT - 2));
+    ui.key(Key::V, CTRL);
+    ui.wait_text("at most 64 KB");
+    ui.text("Q");
+    assert_eq!(says(&ui, &id), "Qone two");
 }
 
 #[test]
@@ -314,8 +348,9 @@ fn a_zoom_scales_the_letters_and_lays_nothing_out() {
     ui.settle();
     let before = at_rest(&ui, "Note");
     assert_eq!(before.len(), 30);
+    // Further out letters would be smaller than they may be.
     for step in 1..=20 {
-        ui.app.doc.current_mut().camera.zoom = 1.0 - f64::from(step) * 0.013;
+        ui.app.doc.current_mut().camera.zoom = 1.0 - f64::from(step) * 0.0065;
         ui.frame(vec![]);
         assert!(same(&in_a_zoom(&ui, &ids), &before), "step {step}");
     }
@@ -334,49 +369,152 @@ fn text_is_laid_out_again_after_a_zoom() {
     assert!(ui.next_frame < std::time::Duration::from_secs(1), "the sharp text comes by itself");
     ui.settle();
     assert!(font(&ui) > size);
-    ui.app.doc.current_mut().camera.zoom = 0.55;
+}
+
+/// Height on screen of the first letter of the only text.
+fn letter(ui: &Ui) -> f32 {
+    let height = |v: &[Vertex]| {
+        v[..4].iter().map(|v| v.pos.y).fold(f32::MIN, f32::max)
+            - v[..4].iter().map(|v| v.pos.y).fold(f32::MAX, f32::min)
+    };
+    let of = |s: &Shape| match s {
+        Shape::Text(t) if t.galley.text().starts_with("Note") => {
+            Some(height(&t.galley.rows[0].row.visuals.mesh.vertices))
+        }
+        Shape::Mesh(m) if m.vertices.iter().any(|v| v.uv != m.vertices[0].uv) => Some(height(&m.vertices)),
+        _ => None,
+    };
+    ui.flat().into_iter().find_map(|(_, s)| of(s)).expect("the text")
+}
+
+#[test]
+fn letters_do_not_jump_when_a_zoom_ends() {
+    for (size, to) in
+        [(TextSize::Large, 1.5), (TextSize::Large, 0.5), (TextSize::Small, 0.55), (TextSize::Small, 1.9)]
+    {
+        let mut ui = Ui::new();
+        let note = Note { size, ..plain("Note with a few words to wrap in its frame") };
+        add(&mut ui, note, Rect::new(300.0, 200.0, 240.0, 160.0));
+        ui.settle();
+        let mut zoom = 1.0f64;
+        while (zoom - to).abs() > 0.01 {
+            zoom += (to - zoom).clamp(-0.02, 0.02);
+            ui.app.doc.current_mut().camera.zoom = zoom;
+            ui.frame(vec![]);
+        }
+        let during = letter(&ui);
+        ui.settle();
+        let after = letter(&ui);
+        // One pixel for the grid that letters are drawn on.
+        assert!((during - after).abs() <= 0.12 * after + 1.0, "{size:?} to {to}: {during} then {after}");
+    }
+}
+
+#[test]
+fn after_a_zoom_hundreds_of_texts_are_laid_out_over_several_frames() {
+    let mut ui = Ui::new();
+    for i in 0..200 {
+        let r = Rect::new((i % 20) as f64 * 70.0, (i / 20) as f64 * 60.0, 66.0, 56.0);
+        add(&mut ui, plain(&format!("Note {i} has words")), r);
+    }
+    ui.settle();
+    ui.app.doc.current_mut().camera.zoom = 1.05;
     ui.frame(vec![]);
-    assert!(font(&ui) < size, "too far from the last one to be scaled");
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    let mut sharp = vec![0];
+    for _ in 0..10 {
+        ui.frame(vec![]);
+        sharp.push(laid_out(&ui, "Note").len());
+        if sharp.last() == Some(&200) {
+            break;
+        }
+        assert!(ui.next_frame < std::time::Duration::from_millis(20), "the rest comes by itself: {sharp:?}");
+    }
+    assert_eq!(sharp.last(), Some(&200));
+    assert!(sharp.windows(2).all(|w| w[1] - w[0] <= 60), "{sharp:?}");
+}
+
+#[test]
+fn a_cut_first_line_is_not_laid_out_again_during_a_zoom() {
+    let mut ui = Ui::new();
+    let id = add(&mut ui, plain("Note with a first line that is much too long for it"), at(0.0));
+    for (from, level) in [(0.45, "first line"), (0.28, "title")] {
+        let mut last: Option<Arc<Galley>> = None;
+        for step in 0..15 {
+            ui.app.doc.current_mut().camera =
+                Camera { origin: point(-400.0, 0.0), zoom: from - f64::from(step) * 0.007 };
+            ui.frame(vec![]);
+            let [line] = &laid_out(&ui, "Note")[..] else { panic!("{level}: one line") };
+            assert!(last.is_none_or(|l| Arc::ptr_eq(&l, line)), "{level}, step {step}");
+            last = Some(line.clone());
+            // The ellipsis ends inside the frame.
+            let dots = ui.flat().into_iter().find_map(|(_, s)| match s {
+                Shape::Text(t) if t.galley.text() == "…" => Some(t.visual_bounding_rect()),
+                _ => None,
+            });
+            let dots = dots.unwrap_or_else(|| panic!("{level}: an ellipsis"));
+            assert!(dots.right() <= ui.at(&id, 1.0, 0.0).x, "{level}, step {step}: {dots}");
+        }
+    }
 }
 
 /// Run by hand, in release: `cargo test --release --test ui notes::speed -- --ignored --nocapture`.
+/// Without the time to send the shapes to the graphics card.
 #[test]
 #[ignore = "a measurement"]
 fn speed() {
-    let mut ui = Ui::new();
-    let time = |ui: &mut Ui, what: &str, mut step: Box<dyn FnMut(&mut Ui)>| {
-        let mut all: Vec<f64> = (0..200)
-            .map(|_| {
-                let start = std::time::Instant::now();
-                step(ui);
-                start.elapsed().as_secs_f64() * 1000.0
-            })
-            .collect();
-        all.sort_by(f64::total_cmp);
-        println!("{what}: median {:.2} ms, p99 {:.2} ms, longest {:.2} ms", all[100], all[197], all[199]);
-    };
-    let words = "The shared service checks postal codes, so this form does not. ".repeat(4);
-    for i in 0..500 {
-        let r = Rect::new((i % 25) as f64 * 62.0, (i / 25) as f64 * 48.0, 60.0, 46.0);
-        add(&mut ui, Note { accent: Some((i % 6) as u8), ..plain(&format!("{i} {words}")) }, r);
+    fn time(ui: &mut Ui, mut step: impl FnMut(&mut Ui)) -> f64 {
+        let start = std::time::Instant::now();
+        step(ui);
+        start.elapsed().as_secs_f64() * 1000.0
     }
-    time(&mut ui, "500 notes, at rest", Box::new(|ui| ui.frame(vec![])));
-    let mut zoom = 1.0;
-    let zooming = move |ui: &mut Ui| {
-        zoom = if zoom < 0.55 { 1.0 } else { zoom * 0.99 };
-        ui.app.doc.current_mut().camera.zoom = zoom;
-        ui.frame(vec![]);
-    };
-    time(&mut ui, "500 notes, zooming", Box::new(zooming));
-    ui.app.doc.current_mut().camera = Camera::default();
-    ui.app.doc.current_mut().objects.clear();
-    let long = add(&mut ui, plain(&words.repeat(50)[..10_000]), Rect::new(300.0, 200.0, 600.0, 500.0));
-    double_click_on(&mut ui, &long);
-    time(&mut ui, "typing in 10 000 characters", Box::new(|ui| ui.text("x")));
-    let mut ui = Ui::new();
-    let longest = add(&mut ui, plain(&words.repeat(300)[..65_000]), Rect::new(300.0, 200.0, 600.0, 500.0));
-    double_click_on(&mut ui, &longest);
-    time(&mut ui, "typing in 65 000 characters", Box::new(|ui| ui.text("x")));
+    fn say(what: &str, mut all: Vec<f64>) {
+        all.sort_by(f64::total_cmp);
+        let at = |part: f64| all[(all.len() as f64 * part) as usize];
+        println!("{what}: median {:.2}, p99 {:.2}, longest {:.2} ms", at(0.5), at(0.99), all[all.len() - 1]);
+    }
+    let words = "The shared service checks postal codes, so this form does not. ".repeat(4);
+    for (level, w, h, near, far) in [
+        ("all of the text", 60.0, 46.0, 1.0, 0.55),
+        ("first line", 240.0, 160.0, 0.48, 0.32),
+        ("title", 240.0, 160.0, 0.28, 0.17),
+    ] {
+        let mut ui = Ui::new();
+        for i in 0..500 {
+            let r = Rect::new((i % 25) as f64 * 62.0, (i / 25) as f64 * 48.0, w, h);
+            add(&mut ui, Note { accent: Some((i % 6) as u8), ..plain(&format!("{i} {words}")) }, r);
+        }
+        let set = |ui: &mut Ui, zoom: f64| {
+            ui.app.doc.current_mut().camera.zoom = zoom;
+            ui.frame(vec![]);
+        };
+        set(&mut ui, near);
+        ui.settle();
+        say(
+            &format!("500 notes, {level}, at rest"),
+            (0..200).map(|_| time(&mut ui, |ui| ui.frame(vec![]))).collect(),
+        );
+        let (mut moving, mut after) = (Vec::new(), Vec::new());
+        for turn in 0..6 {
+            for step in 1..=40 {
+                let part = f64::from(if turn % 2 == 0 { step } else { 40 - step }) / 40.0;
+                moving.push(time(&mut ui, |ui| set(ui, near * (far / near).powf(part))));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            after.extend((0..12).map(|_| time(&mut ui, |ui| ui.frame(vec![]))));
+        }
+        say(&format!("500 notes, {level}, zooming"), moving);
+        say(&format!("500 notes, {level}, just after"), after);
+    }
+    for length in [10_000, 65_000] {
+        let mut ui = Ui::new();
+        let long = add(&mut ui, plain(&words.repeat(300)[..length]), Rect::new(300.0, 200.0, 600.0, 500.0));
+        double_click_on(&mut ui, &long);
+        say(
+            &format!("typing in {length} characters"),
+            (0..200).map(|_| time(&mut ui, |ui| ui.text("x"))).collect(),
+        );
+    }
 }
 
 #[test]

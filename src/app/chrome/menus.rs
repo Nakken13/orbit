@@ -3,13 +3,12 @@
 use eframe::egui::Ui;
 
 use crate::app::canvas::Menu;
-use crate::app::controls::{Entry, submenu, swatch};
+use crate::app::controls::{Entry, accents, submenu};
 use crate::app::dialogs::Dialog;
 use crate::app::{App, CliState, Live, Start};
 use crate::geometry::{self as geo, Arrange};
 use crate::model::Kind;
 use crate::settings::Action;
-use crate::theme;
 
 impl App {
     pub(in crate::app) fn context_menu(&mut self, ui: &mut Ui) {
@@ -58,11 +57,9 @@ impl App {
     }
 
     fn canvas_menu(&mut self, ui: &mut Ui) {
-        // It opens where the click was.
-        let at = ui.min_rect().min;
         self.item(ui, Action::NewTerminal);
         if self.chosen(ui, Action::NewNote) {
-            self.create_note(self.doc.current().camera.to_world(geo::point(at.x.into(), at.y.into())));
+            self.create_note(self.canvas.clicked);
         }
         // Not the action, which would paste into a terminal that is still active.
         if self.chosen(ui, Action::Paste) {
@@ -217,22 +214,10 @@ impl App {
             self.dialog = Some(Dialog::rename_group(&g));
         }
         submenu(ui, "Accent", |ui| {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 0.0;
-                for (i, c) in theme::ACCENTS.iter().enumerate() {
-                    let name = format!("Accent {}", i + 1);
-                    if swatch(ui, *c, g.accent == Some(i as u8), &name).clicked()
-                        && let Some(g) = self.doc.current_mut().group_mut(id)
-                    {
-                        g.accent = Some(i as u8);
-                        self.touch();
-                    }
-                }
-            });
-            if Entry::new("No accent").show(ui).clicked()
+            if let Some(new) = accents(ui, g.accent, ["Accent", "No accent"])
                 && let Some(g) = self.doc.current_mut().group_mut(id)
             {
-                g.accent = None;
+                g.accent = new;
                 self.touch();
             }
         });

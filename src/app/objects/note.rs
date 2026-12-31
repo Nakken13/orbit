@@ -1,15 +1,12 @@
 //! Plain text and sticky notes.
 
-use std::collections::HashMap;
-use std::time::Duration;
+use eframe::egui::text_edit::TextEditState;
+use eframe::egui::{Color32, Event, Id, Painter, Rect, Ui, pos2};
 
-use eframe::egui::epaint::Vertex;
-use eframe::egui::{Color32, Context, Event, Galley, Id, Mesh, Painter, Pos2, Rect, Ui, Vec2, pos2, vec2};
-
+use super::zoomed::{layout_for, line, scaled};
 use super::{Editor, Face};
 use crate::app::App;
-use crate::app::controls::{Entry, submenu, swatch, text_area};
-use crate::app::widgets;
+use crate::app::controls::{Entry, accents, submenu, text_area};
 use crate::objects::{Content, MAX_TEXT, Note, Text, TextSize};
 use crate::theme::{self, radius, size, space};
 
@@ -71,7 +68,7 @@ impl Face for Note {
         sheet(p, r, zoom, color);
         if level == Level::Full {
             let inner = r.shrink(space::S * zoom);
-            let (laid_at, place) = laid_out_for(p.ctx(), &self.text, zoom, inner.size());
+            let (laid_at, place) = layout_for(p.ctx(), &self.text, points(self.size), zoom, inner.size());
             let scale = zoom / laid_at;
             let font = theme::ui_font(size::zoomed(points(self.size), laid_at));
             let words = beginning(self.text.as_str(), place.y / font.size, place.x / font.size);
@@ -90,83 +87,20 @@ impl Face for Note {
             return;
         }
         let y = if near { inner.top() + row / 2.0 } else { inner.center().y };
-        let title = beginning(self.title(), 1.0, inner.width() / font.size);
-        widgets::text(p, pos2(inner.left(), y), title, font, theme::TEXT, inner.width());
+        // In steps, so that the text stays the same during a zoom.
+        let most = (inner.width() / 256.0).ceil() as usize * 100;
+        let title = self.title();
+        let title = title.char_indices().nth(most).map_or(title, |(end, _)| &title[..end]);
+        line(p, pos2(inner.left(), y), title, font, theme::TEXT, inner.width());
     }
 
     fn editor(&self) -> Option<Box<dyn Editor>> {
-        Some(Box::new(Draft { text: self.text.as_str().to_owned(), kept: self.clone() }))
+        Some(Box::new(Draft { text: self.text.as_str().to_owned(), kept: self.clone(), refused: false }))
     }
-}
-
-/// The letters of a text as they were drawn for another size. egui can scale a text too, but copies all
-/// that it knows about each letter: three times slower for hundreds of notes.
-fn scaled(ctx: &Context, text: &Galley, at: Pos2, scale: f32) -> Mesh {
-    let [w, h] = ctx.fonts(|f| f.font_image_resolution());
-    let texel = vec2(1.0 / w as f32, 1.0 / h as f32);
-    let mut all = Mesh::default();
-    all.reserve_vertices(text.num_vertices);
-    all.reserve_triangles(text.num_indices / 3);
-    for row in &text.rows {
-        let (letters, first) = (&row.row.visuals.mesh, all.vertices.len() as u32);
-        all.indices.extend(letters.indices.iter().map(|i| first + i));
-        all.vertices.extend(letters.vertices.iter().map(|v| Vertex {
-            pos: at + (row.pos.to_vec2() + v.pos.to_vec2()) * scale,
-            uv: (v.uv.to_vec2() * texel).to_pos2(),
-            color: v.color,
-        }));
-    }
-    all
-}
-
-/// The zoom that all texts are laid out for, and the size there of the frame of `text`, now `size` large. The
-/// zoom follows `zoom` once that has come to rest: laying out hundreds of notes at every step would take
-/// longer than a frame.
-fn laid_out_for(ctx: &Context, text: &Text, zoom: f32, size: Vec2) -> (f32, Vec2) {
-    /// Seconds without a change.
-    const REST: f64 = 0.09;
-    /// Further apart, letters are too blurred and lines too different.
-    const NEAR: std::ops::Range<f32> = 0.5..2.0;
-    /// Frames lie on whole pixels. Their size changes by one when they move, and their size at another
-    /// zoom is known only this well.
-    const PIXELS: (f32, f32) = (1.0, 3.0);
-    #[derive(Clone)]
-    struct Laid {
-        at: f32,
-        last: f32,
-        since: f64,
-        /// Sizes in use at that zoom, by the address of the text. Copies share their text.
-        sizes: HashMap<usize, Vec<Vec2>>,
-    }
-    let now = ctx.input(|i| i.time);
-    let (at, size) = ctx.data_mut(|d| {
-        let new = || Laid { at: zoom, last: zoom, since: now, sizes: HashMap::new() };
-        let laid = d.get_temp_mut_or_insert_with(Id::unique("zoom of the notes"), new);
-        if laid.last != zoom {
-            (laid.last, laid.since) = (zoom, now);
-        }
-        if laid.at != zoom && (now - laid.since >= REST || !NEAR.contains(&(zoom / laid.at))) {
-            laid.at = zoom;
-            laid.sizes.clear();
-        }
-        let size = size * (laid.at / zoom);
-        let most = if laid.at == zoom { PIXELS.0 } else { PIXELS.1 };
-        let sizes = laid.sizes.entry(text.as_str().as_ptr() as usize).or_default();
-        let off = |s: &Vec2| (*s - size).abs().max_elem();
-        let known = sizes.iter().copied().min_by(|a, b| off(a).total_cmp(&off(b))).filter(|s| off(s) <= most);
-        if known.is_none() {
-            sizes.push(size);
-        }
-        (laid.at, known.unwrap_or(size))
-    });
-    if at != zoom {
-        ctx.request_repaint_after(Duration::from_secs_f64(REST));
-    }
-    (at, size)
 }
 
 /// At least what shows in a frame, whose height and width are given in sizes of the font: the rest of a
-/// long text would be laid out for nothing, again at each step of a zoom.
+/// long text would be laid out for nothing.
 fn beginning(text: &str, rows: f32, width: f32) -> &str {
     /// More than fit side by side, even of the narrowest letters.
     const LETTERS: f32 = 8.0;
@@ -184,28 +118,41 @@ struct Draft {
     text: String,
     /// The last one that was not too long.
     kept: Note,
+    /// A paste was refused, and nobody has been told yet.
+    refused: bool,
+}
+
+/// Windows ends a line with two characters, and the first would stay as a letter that cannot be seen.
+pub(super) fn plain_breaks(text: &str) -> String {
+    text.replace("\r\n", "\n").replace('\r', "\n")
 }
 
 impl Editor for Draft {
     fn show(&mut self, ui: &mut Ui, id: Id, r: Rect, zoom: f32) -> Result<Option<Content>, &'static str> {
         sheet(ui.painter(), r, zoom, paper(self.kept.accent, theme::NOTE_TINT));
-        // Laying out megabytes only to refuse them would stop the window.
-        let fits = |e: &Event| !matches!(e, Event::Paste(t) if t.len() > MAX_TEXT);
-        let refused = ui.input_mut(|i| {
-            let all = i.events.len();
-            i.events.retain(fits);
-            i.events.len() < all
+        ui.input_mut(|i| {
+            i.events.retain_mut(|e| {
+                let Event::Paste(t) = e else { return true };
+                *t = plain_breaks(t);
+                // Laying out megabytes only to refuse them would stop the window.
+                self.refused |= t.len() > MAX_TEXT;
+                t.len() <= MAX_TEXT
+            });
         });
+        let before = TextEditState::load(ui.ctx(), id);
         let font = theme::ui_font(size::zoomed(points(self.kept.size), zoom));
         if text_area(ui, id, r, &mut self.text, font, space::S * zoom) {
             let Some(text) = Text::new(&self.text) else {
                 self.text = self.kept.text.as_str().to_owned();
+                if let Some(caret) = before {
+                    caret.store(ui.ctx(), id);
+                }
                 return Err(TOO_LONG);
             };
             self.kept.text = text;
             return Ok(Some(Content::Text(self.kept.clone())));
         }
-        if refused { Err(TOO_LONG) } else { Ok(None) }
+        if std::mem::take(&mut self.refused) { Err(TOO_LONG) } else { Ok(None) }
     }
 }
 
@@ -215,16 +162,8 @@ impl App {
         let Some(Content::Text(note)) = self.doc.current().object(id).map(|o| &o.content) else { return };
         let (accent, size) = (note.accent, note.size);
         submenu(ui, "Color", |ui| {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 0.0;
-                for (i, c) in (0..).zip(theme::ACCENTS) {
-                    if swatch(ui, c, accent == Some(i), &format!("Color {}", i + 1)).clicked() {
-                        self.restyle(id, |n| n.accent = Some(i));
-                    }
-                }
-            });
-            if Entry::new("No color").chosen(accent.is_none()).show(ui).clicked() {
-                self.restyle(id, |n| n.accent = None);
+            if let Some(new) = accents(ui, accent, ["Color", "No color"]) {
+                self.restyle(id, |n| n.accent = new);
             }
         });
         submenu(ui, "Text size", |ui| {

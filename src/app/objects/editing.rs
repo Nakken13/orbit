@@ -3,6 +3,7 @@
 use eframe::egui::text_edit::TextEditState;
 use eframe::egui::{Id, InputState, Rect, Ui};
 
+use super::note::plain_breaks;
 use super::{Editor, TOO_LONG, face};
 use crate::app::App;
 use crate::geometry::Point;
@@ -60,8 +61,7 @@ impl App {
     /// Makes a note of a text from the clipboard, near `at`. It is selected and not edited: a shortcut
     /// that is pressed next is for the canvas.
     pub(in crate::app) fn paste_note(&mut self, text: &str, at: Point) {
-        let text = text.replace("\r\n", "\n");
-        let Some(id) = self.place_text(&text, Some(PAPER), at) else {
+        let Some(id) = self.place_text(&plain_breaks(text), Some(PAPER), at) else {
             self.error(TOO_LONG);
             return;
         };

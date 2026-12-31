@@ -3,6 +3,7 @@
 mod editing;
 mod note;
 mod unknown;
+mod zoomed;
 
 use eframe::egui::{Id, Painter, Rect, Ui};
 

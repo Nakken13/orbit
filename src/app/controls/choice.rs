@@ -2,7 +2,7 @@
 
 use eframe::egui::{Color32, Rect, Response, Role, Sense, StrokeKind, Ui, Vec2, WidgetInfo, pos2, vec2};
 
-use super::{Blocked, Kind, Look, State, explain, menu, place};
+use super::{Blocked, Entry, Kind, Look, State, explain, menu, place};
 use crate::app::widgets::{line, measure, text};
 use crate::icons::{self, Icon};
 use crate::theme::{self, border, icon, radius, size, space};
@@ -132,4 +132,22 @@ pub fn swatch(ui: &mut Ui, color: Color32, on: bool, name: &str) -> Response {
     r.widget_info(|| WidgetInfo::selected(Role::RadioButton, r.enabled(), on, name));
     menu::close_after_key(ui, &r);
     explain(ui, r, name, None)
+}
+
+/// The accents and none, in a menu. Returns the one that was clicked. `names` are for one accent and for
+/// none.
+pub fn accents(ui: &mut Ui, now: Option<u8>, names: [&str; 2]) -> Option<Option<u8>> {
+    let mut clicked = None;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        for (i, color) in (0..).zip(theme::ACCENTS) {
+            if swatch(ui, color, now == Some(i), &format!("{} {}", names[0], i + 1)).clicked() {
+                clicked = Some(Some(i));
+            }
+        }
+    });
+    if Entry::new(names[1]).chosen(now.is_none()).show(ui).clicked() {
+        clicked = Some(None);
+    }
+    clicked
 }
