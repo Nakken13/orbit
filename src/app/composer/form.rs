@@ -165,6 +165,8 @@ impl App {
                 let width = ui.available_width() - AFTER;
                 ui.allocate_ui_with_layout(vec2(width, 0.0), Layout::top_down(Align::Min), |ui| {
                     ui.set_width(width);
+                    // Its first line stands level with the label.
+                    ui.add_space(space::S);
                     ui.add(Label::new(words.color(theme::SECONDARY)).wrap());
                 });
                 if icon_button(ui, Icon::Copy, "Copy the command").clicked() {

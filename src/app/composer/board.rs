@@ -302,7 +302,8 @@ fn draw(ui: &Ui, rect: eframe::egui::Rect, i: usize, e: &Entry, now: &Now) {
     text(p, pos2(left, first), &now.names[i], theme::ui_font(size::BODY), theme::TEXT, right - left);
     let folder = e.dir().and_then(|d| Some(d.file_name()?.to_string_lossy().into_owned()));
     let model = Some(e.model.trim().to_owned()).filter(|m| e.kind == Type::Claude && !m.is_empty());
-    let role = Some(e.role.trim().to_owned()).filter(|r| !r.is_empty());
+    // Without a name of its own, the entry is called by its role.
+    let role = Some(e.role.trim().to_owned()).filter(|r| !r.is_empty() && *r != e.shown_name());
     let more: Vec<String> = [folder, model, role].into_iter().flatten().collect();
     let more = more.join(" · ");
     let width: Vec2 = rect.right_bottom() - pos2(left, second);

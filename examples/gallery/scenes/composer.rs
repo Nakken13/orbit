@@ -88,7 +88,7 @@ pub const SCENES: &[Scene] = &[
             steps.extend([Step::Still, Step::Rest(2600)]);
             steps
         },
-        shows: "Copy prompt",
+        shows: "Role",
         undo: || vec![Step::run(|s| s.app.trigger(Action::Inspector))],
         ..SCENE
     },
