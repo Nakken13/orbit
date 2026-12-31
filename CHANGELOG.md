@@ -6,6 +6,7 @@ What changes for the user, newest first. Nothing has been released yet: Orbit is
 
 ### Added
 
+- An empty workspace tells which Claude Code was found, or that it is too old or missing with one thing to do about it, and offers a Claude session, a plain terminal or several sessions. The first start also shows three gestures; the end of Settings, Shortcuts, shows them again.
 - Prepare several terminals, with Ctrl+Shift+S: a list with type, name, role, folder or worktree, model, effort, arguments and place of each one, its exact command, and what would stop it. A value can be copied to the others. Instructions and prompts stay beside the session in the inspector; nothing is sent.
 - Notes on the canvas. Double-click an empty place to add a note, a plain text, a terminal or Claude Code there, and double-click a note to write in it. N adds a note too, and a text pasted on the canvas becomes one.
 - Notes have six colors and three text sizes, for all selected ones at once. Zoomed out, a note shows its first line, then a block of its color with a title.
@@ -35,6 +36,7 @@ What changes for the user, newest first. Nothing has been released yet: Orbit is
 
 ### Changed
 
+- New terminal suggests the folder of the terminal in use, a recent one or a favorite, and no longer your user folder. A Claude session needs a folder; other terminals start in your user folder without one.
 - Arrange all fits groups to the shape of the window. A group changes its columns only when everything can then be shown clearly larger.
 - An arrangement that would cover other terminals goes to the nearest free place.
 - A second press on the name of a terminal moves the card when the pointer leaves, instead of doing nothing.
@@ -68,6 +70,7 @@ What changes for the user, newest first. Nothing has been released yet: Orbit is
 
 ### Fixed
 
+- Another location of Claude Code in Settings is used as soon as Settings closes, also without Check.
 - A `.cmd` or `.bat` program in a folder with a space in its name starts when one of its arguments has a space as well.
 - A word still being composed with an input method could end up in the terminal that was clicked next.
 - Quitting while a terminal was opening left its program running.
