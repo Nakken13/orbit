@@ -5,7 +5,7 @@ use eframe::egui::{self, Align, Align2, Context, Layout, Rangef, Rect, Ui, Vec2,
 use super::floating;
 use crate::app::App;
 use crate::app::controls::{Blank, Button, icon_button, icon_label_button, row, scroll};
-use crate::app::status::{Attention, Kind as StatusKind, count, elapsed};
+use crate::app::status::{Attention, Kind as StatusKind, count, elapsed, next_age};
 use crate::app::widgets::{panel, text};
 use crate::icons::{self, Icon};
 use crate::settings::Action;
@@ -148,6 +148,7 @@ impl App {
                 }
             }
         } else if let Some(age) = a.status.age_ms(now) {
+            ui.ctx().request_repaint_after(next_age(age, now));
             p.text(
                 pos2(rect.right() - space::M, rect.center().y),
                 Align2::RIGHT_CENTER,

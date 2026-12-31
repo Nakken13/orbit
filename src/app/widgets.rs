@@ -1,7 +1,6 @@
 //! Small painting helpers shared by the canvas and the floating chrome.
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use eframe::egui::text::{LayoutJob, TextWrapping};
 use eframe::egui::{
@@ -9,7 +8,6 @@ use eframe::egui::{
     vec2,
 };
 
-use super::status::Status;
 use crate::icons;
 use crate::theme::{self, border, icon, radius, size, space};
 
@@ -30,12 +28,22 @@ pub fn elided(p: &Painter, text: &str, font: FontId, color: Color32, width: f32)
     p.layout_job(job)
 }
 
+/// The same text within `width`, or nothing when it would be cut to less than `least`. One that fits is not
+/// laid out again.
+pub fn fitted(p: &Painter, text: Arc<Galley>, width: f32, least: f32) -> Option<Arc<Galley>> {
+    if text.size().x <= width {
+        return Some(text);
+    }
+    let format = &text.job.sections[0].format;
+    (width >= least).then(|| elided(p, text.text(), format.font_id.clone(), format.color, width))
+}
+
 /// Paints text vertically centred at `left`, returns the used width.
 pub fn text(p: &Painter, left: Pos2, text: &str, font: FontId, color: Color32, width: f32) -> f32 {
     if width < 8.0 || text.is_empty() {
         return 0.0;
     }
-    let g = elided(p, text, font, color, width);
+    let Some(g) = fitted(p, whole(p, text, font, color), width, 0.0) else { return 0.0 };
     let width = g.size().x;
     put(p, left, g);
     width
@@ -71,28 +79,4 @@ pub fn hint(ui: &mut Ui, text: impl Into<String>) {
 pub fn sign(p: &Painter, left: Pos2, icon: icons::Icon, color: Color32) {
     let middle = left + vec2(icon::TEXT / 2.0, 0.0);
     icons::draw(p, icon, Rect::from_center_size(middle, Vec2::splat(icon::TEXT)), color);
-}
-
-/// How long an age stays the same on screen: it is shown in seconds for a minute, then in minutes.
-pub fn next_age(age_ms: u64) -> Duration {
-    Duration::from_millis(if age_ms < 60_000 { 1000 - age_ms % 1000 } else { 15_000 })
-}
-
-/// State and waiting time. When they do not fit, the cause of an error or the code of an end goes first,
-/// then the time.
-pub fn state_label(
-    p: &Painter,
-    s: &Status,
-    time: Option<String>,
-    font: &FontId,
-    room: f32,
-) -> Option<String> {
-    let label = s.kind.label();
-    let timed = |words: &str| match &time {
-        Some(t) => format!("{words}  {t}"),
-        None => words.to_owned(),
-    };
-    [timed(&s.words()), timed(label), label.to_owned()]
-        .into_iter()
-        .find(|l| measure(p, l, font.clone()) <= room)
 }

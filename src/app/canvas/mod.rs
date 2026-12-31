@@ -10,7 +10,6 @@ use eframe::egui::{self, Painter, Pos2, Rect, Sense, Shape, Ui, Vec2, pos2, vec2
 
 use super::App;
 use super::controls::context_menu;
-use super::widgets::next_age;
 use crate::geometry::{self as geo, point};
 use crate::git::conflicts::Conflicts;
 use crate::model::Session;
@@ -92,12 +91,8 @@ impl App {
             w.sessions.iter().filter(|s| !w.is_hidden(s)).cloned().collect()
         };
         let mut shown = Vec::with_capacity(sessions.len());
-        let mut waiting = None::<u64>;
         for s in &sessions {
             let status = self.status(s);
-            if let Some(age) = status.age_ms(now) {
-                waiting = Some(waiting.map_or(age, |w| w.min(age)));
-            }
             let r = self.screen_rect(s.rect);
             if r.expand(12.0).intersects(area) {
                 shown.push(s.id.clone());
@@ -113,9 +108,6 @@ impl App {
                 l.mesh.clear();
                 l.detail = None;
             }
-        }
-        if let Some(age) = waiting {
-            ui.ctx().request_repaint_after(next_age(age));
         }
         self.paint_gesture(&p, area);
     }

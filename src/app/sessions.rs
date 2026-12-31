@@ -304,10 +304,12 @@ impl App {
         let Some(hub) = self.hub.clone() else { return };
         hub.window_focused.store(focused, Ordering::Relaxed);
         let mut changed = false;
+        let mut snooze = None;
         for w in &mut self.doc.workspaces {
             for s in w.sessions.iter_mut().filter(|s| s.kind.is_claude()) {
                 let Some(live) = self.live.get_mut(&s.id).filter(|l| l.term.is_some()) else { continue };
                 let Some(v) = hub.view(&s.id) else { continue };
+                snooze = snooze.into_iter().chain(v.snoozed).min();
                 // Only a conversation with at least one turn can be resumed.
                 let started = !matches!(
                     v.snapshot.state,
@@ -328,6 +330,10 @@ impl App {
             && self.live.get(id).is_some_and(|l| l.detail == Some(Detail::Interactive))
         {
             hub.seen(id);
+        }
+        // Asked again in each frame: a frame that was asked for once is forgotten when another comes first.
+        if let Some(left) = snooze {
+            self.ctx.request_repaint_after(left);
         }
         if changed {
             self.touch();

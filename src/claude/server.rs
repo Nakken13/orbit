@@ -59,7 +59,8 @@ struct Entry {
 pub struct AgentView {
     pub snapshot: Snapshot,
     pub acknowledged: bool,
-    pub snoozed: bool,
+    /// Time left before the alert comes back.
+    pub snoozed: Option<Duration>,
 }
 
 /// Shows a notification: title, body, tag.
@@ -231,7 +232,7 @@ impl Hub {
         let snapshot = e.tracker.snapshot();
         Some(AgentView {
             acknowledged: e.acknowledged >= snapshot.epoch,
-            snoozed: e.snoozed_until_ms > now,
+            snoozed: e.snoozed_until_ms.checked_sub(now).filter(|left| *left > 0).map(Duration::from_millis),
             snapshot,
         })
     }

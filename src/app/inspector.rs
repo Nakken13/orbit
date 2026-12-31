@@ -14,8 +14,8 @@ use super::App;
 use super::chrome::floating;
 use super::controls::{Button, icon_button, row, scroll};
 use super::keyboard::PanelKeys;
-use super::status::{Kind as StatusKind, Status, elapsed};
-use super::widgets::{hint, measure, next_age, panel, sign, text};
+use super::status::{Kind as StatusKind, Status, age_ms, elapsed, next_age};
+use super::widgets::{hint, measure, panel, sign, text};
 use crate::claude::feed::{Cursor, Event, EventKind};
 use crate::claude::server::AgentView;
 use crate::claude::state::{AgentState, Confidence};
@@ -422,8 +422,9 @@ impl App {
         }
         state.push(Fact::new("Source", Ok(source(&status).into())));
         let events = if claude { self.event_facts(&s.id, view.as_ref(), now) } else { vec![] };
-        if let Some(age) = state.iter().chain(&events).filter_map(|f| f.age).min() {
-            ui.ctx().request_repaint_after(next_age(age));
+        let ages = state.iter().chain(&events).filter_map(|f| f.age);
+        if let Some(next) = ages.map(|age| next_age(age, now)).min() {
+            ui.ctx().request_repaint_after(next);
         }
 
         self.section(ui, "", &state);
@@ -479,7 +480,7 @@ impl App {
         if kept.is_empty() {
             return vec![Fact::new("", Err("Claude Code has not reported any event"))];
         }
-        let fact = |e: &Event| Fact { age: Some(now.saturating_sub(e.at_ms)), ..Fact::new("", Ok(said(e))) };
+        let fact = |e: &Event| Fact { age: Some(age_ms(e.at_ms, now)), ..Fact::new("", Ok(said(e))) };
         kept.into_iter().map(fact).collect()
     }
 
