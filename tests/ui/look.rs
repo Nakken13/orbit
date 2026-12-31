@@ -161,6 +161,8 @@ fn states_are_named_by_what_happened() {
         assert!(left.is_empty(), "{left:?}");
     }
     ui.app.trigger(Action::Queue);
+    // Cards keep their level until the camera rests.
+    ui.until("the camera to rest", |a| !a.camera_flying());
     // A narrow card gives up the cause but keeps the word.
     // Not focused: that would mark the response as seen.
     let mut narrow = |id: &str, width: f64, word: &str| {
