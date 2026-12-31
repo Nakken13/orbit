@@ -29,6 +29,12 @@ pub struct ViewToken {
     camera: Camera,
 }
 
+/// Where a visit to another workspace began and arrived. The trails know only their own workspace.
+pub(super) struct WayBack {
+    pub from: ViewToken,
+    pub to: ViewToken,
+}
+
 impl App {
     #[doc(hidden)]
     pub fn camera_flying(&self) -> bool {
@@ -59,6 +65,16 @@ impl App {
         ViewToken { workspace: self.doc.current().id.clone(), camera: self.heading() }
     }
 
+    /// Where the last visit came from, while the user is still where it arrived, apart from a move too
+    /// small to be a step.
+    fn way_home(&self) -> Option<&ViewToken> {
+        let WayBack { from, to } = self.way_back.as_ref()?;
+        let here =
+            to.workspace == self.doc.current().id && !trail::far(to.camera, self.heading(), self.view_size());
+        let exists = self.doc.workspaces.iter().any(|w| w.id == from.workspace);
+        (here && exists).then_some(from)
+    }
+
     /// Does nothing when the workspace no longer exists.
     pub fn return_to(&mut self, token: &ViewToken) {
         if let Some(i) = self.doc.workspaces.iter().position(|w| w.id == token.workspace) {
@@ -84,7 +100,13 @@ impl App {
     }
 
     pub(super) fn stop_flight(&mut self) {
+        let goal = self.view_token();
         if self.flight.take().is_some() {
+            let here = self.view_token();
+            // A visit that was going there has arrived.
+            if let Some(w) = self.way_back.as_mut().filter(|w| w.to == goal) {
+                w.to = here;
+            }
             let (at, view) = (self.heading(), self.view_size());
             self.trail().interrupted(Instant::now(), at, view);
             self.touch();
@@ -114,6 +136,12 @@ impl App {
     }
 
     pub(super) fn travel(&mut self, way: Way) {
+        if way == Way::Back
+            && let Some(home) = self.way_home().cloned()
+        {
+            self.return_to(&home);
+            return;
+        }
         let (at, view) = (self.heading(), self.view_size());
         if let Some(to) = self.trail().travel(way, at, view) {
             self.animate_to(to, false);
@@ -122,7 +150,8 @@ impl App {
 
     pub(super) fn can_travel(&self, way: Way) -> bool {
         let trail = self.trails.get(&self.doc.current().id);
-        trail.is_some_and(|t| t.can_travel(way, self.heading(), self.view_size()))
+        way == Way::Back && self.way_home().is_some()
+            || trail.is_some_and(|t| t.can_travel(way, self.heading(), self.view_size()))
     }
 
     fn fit(&mut self, r: geo::Rect, margin: f64) {
@@ -137,13 +166,19 @@ impl App {
 
     /// Fills the window with one terminal. Its grid is unchanged, so the program is undisturbed.
     pub fn focus_session(&mut self, id: &str) {
-        let Some((ws, s)) = self.doc.locate(id) else { return };
+        let Some(rect) = self.uncover(id) else { return };
+        self.type_from(id, Camera::fitting(rect, self.free_view(), 1.25));
+    }
+
+    /// Shows the workspace of a session, with its group open. Returns its place.
+    pub(super) fn uncover(&mut self, id: &str) -> Option<geo::Rect> {
+        let (ws, s) = self.doc.locate(id)?;
         let (rect, group) = (s.rect, s.group.clone());
         self.switch_workspace(ws);
         if let Some(g) = group.and_then(|g| self.doc.current_mut().group_mut(&g).map(|g| &mut g.collapsed)) {
             *g = false;
         }
-        self.type_from(id, Camera::fitting(rect, self.free_view(), 1.25));
+        Some(rect)
     }
 
     /// Selects a terminal and gives it the keyboard, in the view `to`.
@@ -214,6 +249,7 @@ impl App {
                 self.doc.current_mut().camera = f.to;
             }
             self.doc.active = index;
+            self.way_back = None;
             self.selection.clear();
             self.selected_group = None;
             self.active = None;

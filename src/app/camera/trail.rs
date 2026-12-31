@@ -10,7 +10,7 @@ const PAUSE: Duration = Duration::from_millis(500);
 /// A shorter move is not a step: a quarter of the window, or a zoom by about 1.3.
 const SMALL: f64 = 0.25;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub enum Way {
     Back,
     Forward,
@@ -43,7 +43,8 @@ pub fn distance(a: Camera, b: Camera, view: Point) -> f64 {
     x.hypot(y).hypot((b.zoom / a.zoom).ln())
 }
 
-fn far(a: Camera, b: Camera, view: Point) -> bool {
+/// Whether going from one view to the other is a step.
+pub fn far(a: Camera, b: Camera, view: Point) -> bool {
     distance(a, b, view) >= SMALL
 }
 

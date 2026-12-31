@@ -23,7 +23,9 @@ pub use blank::Blank;
 pub use button::{Button, DIALOG as DIALOG_BUTTON, icon_button, icon_label_button};
 pub use choice::{checkbox, segmented, swatch, tabs};
 pub use field::{Field, dropdown, text_area};
-pub use form::{LABEL, actions, answer, autofocus, field, let_go, option, refocus, safe, was_enter};
+pub use form::{
+    LABEL, actions, answer, autofocus, field, is_enter, let_go, option, refocus, safe, was_enter,
+};
 pub use list::{row, scroll};
 pub use menu::{Entry, context_menu, menu, menu_at, submenu};
 

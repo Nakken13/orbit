@@ -180,7 +180,7 @@ pub struct App {
     camera_moved: Instant,
     /// Views to go back and forward to, per workspace.
     trails: HashMap<String, Trail>,
-    way_back: Option<mission::WayBack>,
+    way_back: Option<camera::WayBack>,
     /// Scale of the minimap while the pointer holds it.
     minimap_hold: Option<Camera>,
     active: Option<String>,
@@ -472,13 +472,12 @@ impl App {
                 }
             }
             Action::Queue => self.queue_open = !self.queue_open,
-            Action::MissionControl => self.dialog = Some(Dialog::Mission(Box::default())),
+            Action::MissionControl => self.open_mission(),
             Action::FindInTerminal => {
                 if let Some(id) = self.chosen_terminal() {
                     self.find = Some(dialogs::Find::new(id));
                 }
             }
-            Action::Back if self.leave_visit() => {}
             Action::Back => self.travel(Way::Back),
             Action::Forward => self.travel(Way::Forward),
             Action::FitAll => self.fit_all(),

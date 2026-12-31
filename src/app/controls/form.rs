@@ -71,11 +71,12 @@ pub fn let_go(ctx: &Context) {
 /// Whether Enter was pressed. A key that is only still down does not count: it was pressed for what
 /// was there before.
 pub fn was_enter(input: &InputState) -> bool {
-    let new = |e: &Event| {
-        matches!(e, Event::Key { key: Key::Enter, pressed: true, repeat: false, modifiers, .. }
-            if modifiers.is_none())
-    };
-    input.events.iter().any(new)
+    input.events.iter().any(is_enter)
+}
+
+pub fn is_enter(e: &Event) -> bool {
+    matches!(e, Event::Key { key: Key::Enter, pressed: true, repeat: false, modifiers, .. }
+        if modifiers.is_none())
 }
 
 /// Main button, which Enter also presses unless a control has the keyboard or a list is open. A field
