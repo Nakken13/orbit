@@ -314,7 +314,7 @@ mod detail {
         let mut ui = Ui::new();
         let id = ui.add("a", &["echo", "A"], 100.0);
         // Makes the flight end at 68%, before the zoom at which the header tells nothing.
-        ui.add("b", &["echo", "B"], 2000.0);
+        ui.add("b", &["echo", "B"], 1728.0);
         ui.wait(&id, "echo A ready");
         ui.app.doc.current_mut().camera = Camera { origin: point(9000.0, 100.0), zoom: 0.2 };
         ui.frame(vec![]);

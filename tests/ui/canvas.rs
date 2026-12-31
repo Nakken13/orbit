@@ -259,7 +259,7 @@ mod camera {
         let title = pos2(title.x as f32 + 60.0, (title.y * 0.8) as f32 - 8.0);
         ui.menu_at(title);
         ui.click_text("Fit group");
-        assert!(ui.sees(group) && now(&ui).zoom > 0.07);
+        assert!(ui.sees(group) && now(&ui).zoom > 0.06);
     }
 
     #[test]

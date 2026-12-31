@@ -69,7 +69,7 @@ impl App {
 
     /// Area not covered by the floating bars.
     fn free_view(&self) -> geo::Rect {
-        geo::Rect::new(24.0, 64.0, (self.view.w - 48.0).max(100.0), (self.view.h - 64.0 - 60.0).max(100.0))
+        self.free_area()
     }
 
     fn trail(&mut self) -> &mut Trail {
