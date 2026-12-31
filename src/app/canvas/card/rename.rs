@@ -2,7 +2,7 @@
 
 use eframe::egui::text::{CCursor, CCursorRange};
 use eframe::egui::text_edit::TextEditState;
-use eframe::egui::{Event, Id, Key, PointerButton, Rect, Ui, UiBuilder, Vec2, pos2, vec2};
+use eframe::egui::{Event, Id, Key, PointerButton, Pos2, Rect, Ui, UiBuilder, Vec2, pos2, vec2};
 
 use super::{DOUBLE_CLICK, SAME_PLACE};
 use crate::app::App;
@@ -21,11 +21,12 @@ pub(in crate::app::canvas) struct Rename {
 }
 
 /// Where the next press is the second one of a double click. The canvas leaves such a press alone, so it
-/// neither moves the card nor focuses it.
+/// does not focus the card, and moves it only once the pointer has left the place.
 struct Second {
     id: String,
     place: Rect,
-    held: bool,
+    /// Where the button went down.
+    held: Option<Pos2>,
 }
 
 struct Edited {
@@ -88,21 +89,26 @@ impl App {
                     Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers }
                         if *pressed == down =>
                     {
-                        Some(modifiers.is_none() && n.place.contains(*pos))
+                        Some(Some(*pos).filter(|p| modifiers.is_none() && n.place.contains(*p)))
                     }
                     _ => None,
                 };
                 ui.input(|i| i.events.iter().rev().find_map(event))
             };
-            let (pressed, released) = (near(true) == Some(true), near(false));
-            n.held |= pressed;
-            if n.held && released.is_none() && ui.input(|i| i.pointer.primary_down()) {
-                self.canvas.rename.second = Some(n);
-                return false;
-            }
-            if n.held {
+            let (pressed, released) = (near(true).flatten(), near(false));
+            n.held = n.held.or(pressed);
+            if let Some(from) = n.held {
+                if released.is_none() && ui.input(|i| i.pointer.primary_down()) {
+                    if ui.input(|i| i.pointer.latest_pos()).is_none_or(|p| n.place.contains(p)) {
+                        self.canvas.rename.second = Some(n);
+                    } else {
+                        self.canvas.clicks = None;
+                        self.drag_from(&n.id, from);
+                    }
+                    return false;
+                }
                 self.canvas.clicks = None;
-                return released == Some(true);
+                return released.flatten().is_some();
             }
         }
         if let Some((since, at, 1)) = self.canvas.clicks
@@ -114,7 +120,7 @@ impl App {
         {
             let place = Rect::from_center_size(at, Vec2::splat(2.0 * SAME_PLACE)).intersect(name);
             self.canvas.buttons.push(place);
-            self.canvas.rename.second = Some(Second { id: s.id.clone(), place, held: false });
+            self.canvas.rename.second = Some(Second { id: s.id.clone(), place, held: None });
             // Afterwards the name can be dragged again, even if the pointer has not moved.
             ui.ctx().request_repaint_after(rest);
         }

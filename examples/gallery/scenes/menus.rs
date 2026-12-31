@@ -27,6 +27,30 @@ pub const SCENES: &[Scene] = &[
         ..SCENE
     },
     Scene {
+        // The pointer is on an entry, whose result is over the canvas.
+        name: "arrange-all",
+        build: grouped,
+        show: |_| {
+            let mut steps = on_screen(Step::Menu(Spot::World(2600.0, 1300.0)));
+            steps.extend([Step::Click(Spot::Text("Arrange all")), Step::Point(Spot::Text("Balanced"))]);
+            steps
+        },
+        shows: "By project",
+        ..SCENE
+    },
+    Scene {
+        name: "arrange-selection",
+        build: four,
+        show: |_| {
+            let mut steps = on_screen(Step::run(|s| s.app.select(s.ids[..3].to_vec())));
+            steps.push(Step::Menu(Spot::Session(0, 0.3, 0.3)));
+            steps.extend([Step::Click(Spot::Text("Arrange selection")), Step::Point(Spot::Text("Column"))]);
+            steps
+        },
+        shows: "Same size",
+        ..SCENE
+    },
+    Scene {
         name: "menu-workspace",
         build: two_workspaces,
         show: |_| on_screen(Step::Click(Spot::Text("Storefront"))),

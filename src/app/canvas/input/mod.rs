@@ -248,6 +248,15 @@ impl App {
         }
     }
 
+    /// Starts to move a card whose press at `from` was not left to the canvas.
+    pub(super) fn drag_from(&mut self, id: &str, from: Pos2) {
+        self.grab(id);
+        let start = self.doc.current().camera.to_world(world(from));
+        self.begin_move(start, Held::Item(id.to_owned()), self.held_with(id));
+        // The pointer may rest where it is now.
+        self.ctx.request_repaint();
+    }
+
     fn toggle_selected(&mut self, id: String) {
         self.selected_group = None;
         if let Some(i) = self.selection.iter().position(|s| *s == id) {

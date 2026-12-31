@@ -8,7 +8,9 @@ mod snap;
 
 use serde::{Deserialize, Serialize};
 
-pub use arrange::{Arrange, GAP, arrange, free_slot};
+pub use arrange::{
+    Arrange, Axis, Block, GAP, Shape, arrange, arrange_blocks, free_slot, same_size, space_evenly,
+};
 pub use detail::{Card, Detail, Readable, detail};
 pub use neighbour::{Direction, neighbour, reading_order};
 pub use snap::{Guide, snap};
@@ -55,6 +57,10 @@ impl Rect {
     }
     pub fn expanded(&self, by: f64) -> Self {
         Self::new(self.x - by, self.y - by, self.w + 2.0 * by, self.h + 2.0 * by)
+    }
+    /// With both axes exchanged, so that what works for rows works for columns.
+    pub fn turned(&self) -> Self {
+        Self::new(self.y, self.x, self.h, self.w)
     }
     pub fn is_valid(&self) -> bool {
         [self.x, self.y, self.w, self.h].iter().all(|v| v.is_finite() && v.abs() < 1e9)

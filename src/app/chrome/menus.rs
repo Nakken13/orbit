@@ -5,18 +5,12 @@ use eframe::egui::Ui;
 use crate::app::canvas::Menu;
 use crate::app::controls::{Entry, accents, submenu};
 use crate::app::dialogs::Dialog;
+use crate::app::edit::arrange::Scope;
 use crate::app::objects::{OFFERS, Offer};
 use crate::app::{App, CliState, Live, NO_CLAUDE, Start};
-use crate::geometry::{self as geo, Arrange};
+use crate::geometry as geo;
 use crate::model::Kind;
 use crate::settings::Action;
-
-const LAYOUTS: [(&str, Arrange); 4] = [
-    ("Balanced", Arrange::Balanced),
-    ("Grid", Arrange::Grid),
-    ("Row", Arrange::Horizontal),
-    ("Column", Arrange::Vertical),
-];
 
 impl App {
     pub(in crate::app) fn context_menu(&mut self, ui: &mut Ui) {
@@ -87,12 +81,7 @@ impl App {
 
     pub(super) fn arrange_menu(&mut self, ui: &mut Ui) {
         ui.set_min_width(140.0);
-        for (label, how) in LAYOUTS {
-            let keys = self.settings.shortcut(Action::Arrange).filter(|_| how == Arrange::Balanced);
-            if Entry::new(label).shortcut(keys.map(|s| s.to_string())).show(ui).clicked() {
-                self.arrange(how);
-            }
-        }
+        self.arrange_entries(ui, &Scope::Items(self.selection.clone()));
     }
 
     fn canvas_menu(&mut self, ui: &mut Ui) {
@@ -107,15 +96,7 @@ impl App {
         }
         self.item(ui, Action::FitAll);
         self.item(ui, Action::FitSelection);
-        submenu(ui, "Arrange all", |ui| {
-            for (l, how) in LAYOUTS {
-                if Entry::new(l).show(ui).clicked() {
-                    self.selection.clear();
-                    self.selected_group = None;
-                    self.arrange(how);
-                }
-            }
-        });
+        submenu(ui, "Arrange all", |ui| self.arrange_entries(ui, &Scope::All));
         ui.separator();
         self.item(ui, Action::Undo);
         self.item(ui, Action::Redo);
@@ -184,6 +165,7 @@ impl App {
             });
         }
         submenu(ui, "Layout", |ui| self.height_and_alignment(ui, id));
+        self.arrange_submenu(ui);
         self.item(ui, Action::Group);
         ui.separator();
         if s.kind.is_claude() && !running {
@@ -216,10 +198,17 @@ impl App {
         self.item(ui, Action::Copy);
         self.item(ui, Action::Duplicate);
         self.item(ui, Action::Group);
+        self.arrange_submenu(ui);
         ui.separator();
         self.height_and_alignment(ui, id);
         ui.separator();
         self.item(ui, Action::CloseTerminal);
+    }
+
+    fn arrange_submenu(&mut self, ui: &mut Ui) {
+        if self.selection.len() > 1 {
+            submenu(ui, "Arrange selection", |ui| self.arrange_menu(ui));
+        }
     }
 
     fn height_and_alignment(&mut self, ui: &mut Ui, id: &str) {
@@ -252,6 +241,10 @@ impl App {
         let Some(g) = self.doc.current().group(id).cloned() else { return };
         if Entry::new("Fit group").show(ui).clicked() {
             self.fit_group(id);
+        }
+        if !g.collapsed && self.doc.current().items().filter(|i| i.group() == Some(id)).count() > 1 {
+            let scope = Scope::Group(id.to_owned());
+            submenu(ui, "Arrange members", |ui| self.arrange_entries(ui, &scope));
         }
         if Entry::new(if g.collapsed { "Expand" } else { "Collapse" }).show(ui).clicked() {
             self.toggle_group(id);

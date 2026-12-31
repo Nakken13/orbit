@@ -1,5 +1,6 @@
 //! Camera, frames and gestures on the canvas.
 
+mod arrange;
 mod keyboard;
 pub mod objects;
 mod peek;

@@ -133,6 +133,9 @@ Two corners. A bar shows only what exists; planned features get no control.
 - The panel also becomes that bar when it would touch the active terminal. It keeps its form while the pointer is on it, so that no button moves away.
 - Any other bar over the line where the user types is drawn at 25% and becomes solid again under the pointer. The attention bar never fades.
 - Sessions out of view: a 22x22 mark on the window edge, with a hit area of 28, for Error, Permission and Waiting only. Merging of near marks, the count and the name on hover stay as today. Marks keep clear of the top and bottom bars.
+- Moved out of view by an arrangement: a mark of 28x28 in Raised with an edge in `#8A8A94`, 36 further inside than the marks above, with an arrow towards it and the number of several. It stays until it was seen or is no longer selected. A click shows the selection.
+- Result of an arrangement, while the pointer or the keyboard is on its entry: frames in Raised with an edge in `#8A8A94` and the name of the terminal, over the canvas color at 60%, or at 100% when everything moves.
+- Equal gaps during a move: a line of 2 in `#769FF5` with ends of 8, and the value in canvas units on a tag of the same color beside it.
 
 ## Notes
 

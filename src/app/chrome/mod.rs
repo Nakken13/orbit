@@ -29,7 +29,7 @@ pub(super) fn floating(id: &str, align: Align2, offset: Vec2) -> Area {
 
 /// Where a bar is that touches this corner or side of the window. One that is drawn later in this frame has
 /// the size of the last frame, but its place follows the window.
-fn area(ctx: &Context, id: &str, align: Align2) -> Option<Rect> {
+pub(super) fn area(ctx: &Context, id: &str, align: Align2) -> Option<Rect> {
     let id = Id::unique(id);
     let shown = |m: &Memory| m.areas().is_visible(&LayerId::new(Order::Middle, id));
     let last = ctx.memory(|m| shown(m).then(|| m.area_rect(id)).flatten())?;

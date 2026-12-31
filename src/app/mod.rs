@@ -405,6 +405,12 @@ impl App {
         &self.selection
     }
 
+    /// What the last arrangement moved out of view.
+    #[doc(hidden)]
+    pub fn marked(&self) -> &[String] {
+        &self.canvas.arranging.away
+    }
+
     #[doc(hidden)]
     pub fn activate(&mut self, id: Option<&str>) {
         self.active = None;
@@ -696,6 +702,7 @@ impl eframe::App for App {
         self.step_camera();
         self.draw_canvas(ui);
         self.draw_chrome(&ctx);
+        self.end_arranging();
         self.draw_dialogs(&ctx);
         self.draw_peek(&ctx);
         controls::ring_focused(&ctx);

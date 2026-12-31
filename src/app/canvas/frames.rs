@@ -1,17 +1,20 @@
 //! Frames of groups and objects, and what a gesture draws over the canvas.
 
-use eframe::egui::{Align2, Painter, Rect, StrokeKind, Ui, Vec2, pos2, vec2};
+use eframe::egui::{Align2, Painter, Pos2, Rect, StrokeKind, Ui, Vec2, pos2, vec2};
 
 use super::input::{Gesture, Hit};
 use crate::app::App;
 use crate::app::objects::face;
 use crate::app::status::{Kind as StatusKind, count};
-use crate::app::widgets::{line, measure, text};
+use crate::app::widgets::{line, measure, put, text, whole};
 use crate::geometry::{Guide, point};
 use crate::icons;
 use crate::model::{self, GROUP_TITLE, Session};
 use crate::objects::Object;
 use crate::theme::{self, border, icon, radius, size, space};
+
+/// Half the length of the ends of a gap.
+const GAP_END: f32 = 4.0;
 
 impl App {
     pub(super) fn group_title_rect(&self, g: &model::Group) -> Rect {
@@ -170,6 +173,11 @@ impl App {
                         Guide::Horizontal(y) => {
                             p.hline(area.x_range(), camera.to_screen(point(0.0, *y)).y as f32, line);
                         }
+                        Guide::Gap(from, to) => {
+                            let at = |q| camera.to_screen(q);
+                            let ends = [at(*from), at(*to)].map(|q| pos2(q.x as f32, q.y as f32));
+                            paint_gap(p, ends, (to.x - from.x) + (to.y - from.y));
+                        }
                     }
                 }
             }
@@ -198,4 +206,25 @@ impl App {
             _ => {}
         }
     }
+}
+
+/// A gap between two frames as a line with ends, and its value beside the line: it may be too narrow to
+/// hold it.
+fn paint_gap(p: &Painter, [from, to]: [Pos2; 2], value: f64) {
+    let line = line(p.ctx(), border::STATE, theme::FINISHED);
+    let across = (to - from).normalized().rot90() * GAP_END;
+    p.line_segment([from, to], line);
+    for end in [from, to] {
+        p.line_segment([end - across, end + across], line);
+    }
+    let words = whole(p, &format!("{value:.0}"), theme::semibold(size::CAPTION), theme::CANVAS);
+    let sign = words.size() + vec2(2.0 * space::XS, 0.0);
+    let away = if from.y == to.y {
+        vec2(0.0, GAP_END + space::XS + sign.y / 2.0)
+    } else {
+        vec2(GAP_END + space::XS + sign.x / 2.0, 0.0)
+    };
+    let sign = Rect::from_center_size(from.lerp(to, 0.5) + away, sign);
+    p.rect_filled(sign, radius::MARK, theme::FINISHED);
+    put(p, pos2(sign.left() + space::XS, sign.center().y), words);
 }

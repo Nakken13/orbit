@@ -1,5 +1,6 @@
 //! The infinite canvas: shared state, coordinates and the order of drawing.
 
+mod arranging;
 mod card;
 mod frames;
 mod input;
@@ -50,6 +51,7 @@ pub struct State {
     editor: Option<Rect>,
     create: Option<Create>,
     peek: peek::Peek,
+    pub(super) arranging: arranging::Arranging,
 }
 
 /// The menu of a double click on empty space.
@@ -183,6 +185,7 @@ impl App {
         }
         self.canvas.previews.retain(|run| self.live.values().any(|l| l.run == run));
         self.paint_gesture(&p, area);
+        self.paint_arranging(ui, &p, area);
     }
 
     /// Back to front. Objects out of view are left out; sessions there still have a status to follow.

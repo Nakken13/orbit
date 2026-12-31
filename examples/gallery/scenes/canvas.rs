@@ -5,7 +5,7 @@ use orbit::app::status::Kind as Status;
 use orbit::geometry::{Camera, Rect, point};
 use orbit::settings::Action;
 
-use super::{Demo, Does, SCENE, Scene, checkout, fit_then, four, grid, grouped, on_screen, one, ten};
+use super::{Demo, Does, SCENE, Scene, TEN, checkout, fit_then, four, grid, grouped, on_screen, one, ten};
 use crate::stage::{Spot, Stage, Step};
 
 const FIFTEEN: [Demo; 15] = [
@@ -317,6 +317,41 @@ pub const SCENES: &[Scene] = &[
         name: "offscreen",
         build: ten,
         show: |_| vec![Step::run(|s| camera(s, 860.0, 560.0, 0.8))],
+        ..SCENE
+    },
+    Scene {
+        name: "grouped-arranged",
+        build: grouped,
+        show: |_| fit_then(Action::Arrange),
+        undo: || vec![Step::run(|s| s.app.trigger(Action::Undo))],
+        ..SCENE
+    },
+    Scene {
+        // The third terminal is dragged until its gap is that of the two others.
+        name: "guides",
+        build: |s| {
+            grid(s, &TEN[..3], 3);
+            place(s, |i| Rect::new([0.0, 900.0, 1900.0][i], [0.0, 0.0, 60.0][i], 816.0, 558.0));
+            s.app.settings.snapping = true;
+        },
+        show: |_| {
+            let first = Step::run(|s| camera(s, -60.0, -500.0, 0.3));
+            vec![first, Step::Still, Step::Drag(Spot::Session(2, 0.4, 0.03), -29.0, 0.0)]
+        },
+        undo: || vec![Step::Release, Step::run(|s| s.app.trigger(Action::Undo))],
+        ..SCENE
+    },
+    Scene {
+        name: "moved-away",
+        build: ten,
+        show: |_| {
+            vec![Step::run(|s| {
+                camera(s, 780.0, 500.0, 0.8);
+                s.app.select(s.ids[..6].to_vec());
+                s.app.trigger(Action::Arrange);
+            })]
+        },
+        undo: || vec![Step::run(|s| s.app.trigger(Action::Undo))],
         ..SCENE
     },
     Scene {

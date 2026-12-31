@@ -39,6 +39,10 @@ pub enum Step {
     Toggle(Spot),
     /// Same with the secondary button.
     Menu(Spot),
+    /// Takes hold there, moves this many points to the right and down, and does not let go.
+    Drag(Spot, f32, f32),
+    /// Lets go.
+    Release,
     Type(&'static str),
     Press(Key),
     /// Keeps these modifiers down until the next one of these steps.

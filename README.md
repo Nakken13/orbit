@@ -37,8 +37,10 @@ without `orbit-hook.exe`, Claude sessions run but report no state.
   in the queue or on a mark at the window edge. A panel shows it, and the wheel scrolls the panel. Your view and
   your typing stay where they are. Settings can change the key or turn this off.
 - **Arrange**: drag a header to move, or hold `Ctrl` and drag anywhere on a terminal. Drag an
-  edge to resize. Select several terminals to group, align or arrange them. Zooming never resizes
-  a program; only resizing its frame does.
+  edge to resize. Select several terminals to group, align or arrange them. The menus of the canvas, of a
+  selection and of a group arrange by window shape, project or state, and give equal gaps or one size. The
+  result is shown while the pointer is on an entry; a click applies it, and undo takes it back in one step.
+  Zooming never resizes a program; only resizing its frame does, by hand or with Same size.
 - **Notes**: press `N`, double-click an empty place, or paste a text on the canvas. Double-click a note to
   write in it, Escape leaves. Its menu has six colors and three text sizes; a text without color lies on
   the canvas itself. Notes are selected, moved, copied and deleted like terminals. Copies leave terminals
