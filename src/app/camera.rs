@@ -143,17 +143,17 @@ impl App {
         if let Some(g) = group.and_then(|g| self.doc.current_mut().group_mut(&g).map(|g| &mut g.collapsed)) {
             *g = false;
         }
-        self.select_only(id);
-        self.give_keyboard(id);
-        self.doc.current_mut().raise(id);
-        self.fly_to(Camera::fitting(rect, self.free_view(), 1.25));
-        self.judge_in_place(id);
+        self.type_from(id, Camera::fitting(rect, self.free_view(), 1.25));
     }
 
-    /// The camera was already there, or jumped: no end of a flight will judge the card of a terminal that
-    /// just got the keyboard. It counts as new, and the canvas does not get what is typed before the next
-    /// frame.
-    pub(super) fn judge_in_place(&mut self, id: &str) {
+    /// Selects a terminal and gives it the keyboard, in the view `to`.
+    pub(super) fn type_from(&mut self, id: &str, to: Camera) {
+        self.select_only(id);
+        self.give_keyboard(id);
+        self.raise(id);
+        self.fly_to(to);
+        // The camera was already there, or jumped: no end of a flight will judge this card again. It
+        // counts as new, and the canvas does not get what is typed before the next frame.
         if self.flight.is_none()
             && let Some(l) = self.live.get_mut(id)
             && l.detail != Some(geo::Detail::Interactive)
@@ -177,8 +177,7 @@ impl App {
             self.fit_group(&g);
             return;
         }
-        let shown = w.items().filter(|i| !w.is_collapsed(i.group()));
-        let chosen = shown.filter(|i| self.selection.iter().any(|id| id == i.id()));
+        let chosen = w.shown_items().filter(|i| self.selection.iter().any(|id| id == i.id()));
         match bounds(chosen.map(|i| i.rect())) {
             Some(b) => self.fit(b, 24.0),
             None => self.info("Select a terminal or a group first"),
@@ -203,14 +202,8 @@ impl App {
     /// Moves the camera only when the area is not comfortably visible.
     pub(super) fn reveal_area(&mut self, r: geo::Rect) {
         let camera = self.heading();
-        let s = camera.rect_to_screen(r);
-        let f = self.free_view();
-        let inside = s.x >= f.x - 1.0
-            && s.y >= f.y - 1.0
-            && s.right() <= f.right() + 1.0
-            && s.bottom() <= f.bottom() + 1.0;
-        if !inside || camera.zoom < 0.75 {
-            self.fly_to(Camera::fitting(r, f, 1.0));
+        if self.view_showing(r) != camera || camera.zoom < 0.75 {
+            self.fit(r, 0.0);
         }
     }
 

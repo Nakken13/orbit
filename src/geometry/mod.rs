@@ -123,16 +123,11 @@ impl Camera {
         if s.w > view.w + 1.0 || s.h > view.h + 1.0 {
             return Self::fitting(target, view, self.zoom);
         }
-        let by = |lo: f64, hi: f64, from: f64, end: f64| {
-            if lo < from - 1.0 {
-                from - lo
-            } else if hi > end + 1.0 {
-                end - hi
-            } else {
-                0.0
-            }
+        let by = |at: f64, size: f64, from: f64, room: f64| {
+            let d = at.clamp(from, from + (room - size).max(0.0)) - at;
+            if d.abs() > 1.0 { d } else { 0.0 }
         };
-        to.pan(by(s.x, s.right(), view.x, view.right()), by(s.y, s.bottom(), view.y, view.bottom()));
+        to.pan(by(s.x, s.w, view.x, view.w), by(s.y, s.h, view.y, view.h));
         to
     }
     /// Like [`Self::fitting`] without zoom limits, for maps of the whole workspace.

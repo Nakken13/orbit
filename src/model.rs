@@ -242,8 +242,7 @@ impl Workspace {
 
     /// Everything visible: groups, and sessions and objects outside collapsed groups.
     pub fn content(&self) -> Option<Rect> {
-        let items = self.items().filter(|i| !self.is_collapsed(i.group())).map(|i| i.rect());
-        bounds(self.groups.iter().map(Group::shown).chain(items))
+        bounds(self.groups.iter().map(Group::shown).chain(self.shown_items().map(|i| i.rect())))
     }
 
     pub fn layout(&self) -> Layout {
@@ -288,6 +287,10 @@ impl Workspace {
     /// Sessions and objects, in no useful order.
     pub fn items(&self) -> impl Iterator<Item = Item<'_>> {
         self.objects.iter().map(Item::Object).chain(self.sessions.iter().map(Item::Session))
+    }
+    /// Without what collapsed groups hide.
+    pub fn shown_items(&self) -> impl Iterator<Item = Item<'_>> {
+        self.items().filter(|i| !self.is_collapsed(i.group()))
     }
     /// Identity, frame and group of every session and object.
     pub fn frames_mut(&mut self) -> impl Iterator<Item = (&str, &mut Rect, &mut Option<String>)> {

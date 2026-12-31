@@ -3,18 +3,15 @@
 use std::time::Duration;
 
 use eframe::egui::{Key, Modifiers};
-use orbit::app::{HEADER, PAD, Start};
 use orbit::geometry::{Camera, Rect, point};
-use orbit::model::{Group, Session};
+use orbit::model::Group;
 use orbit::settings::Action;
 
 use super::objects::{note, says};
-use crate::{CTRL, CTRL_SHIFT, Ui, tool};
+use crate::{CTRL, CTRL_SHIFT, SIZE, Ui, tool};
 
 const NONE: Modifiers = Modifiers::NONE;
 const SHIFT: Modifiers = Modifiers::SHIFT;
-/// Of a terminal with 40 x 12 cells.
-const SIZE: (f64, f64) = (320.0 + 2.0 * PAD, 204.0 + 2.0 * PAD + HEADER);
 const KEYS: [Key; 4] = [Key::Home, Key::End, Key::PageUp, Key::PageDown];
 
 fn place(col: usize, row: usize) -> Rect {
@@ -24,9 +21,8 @@ fn place(col: usize, row: usize) -> Rect {
 
 /// A running terminal that repeats each line after its name.
 fn echo(ui: &mut Ui, name: &str, rect: Rect) -> String {
-    let id = ui.app.add_session(Session::new(name, tool(&["echo", name]), None, rect), Start::Fresh);
+    let id = ui.add_at(name, &["echo", name], rect);
     ui.app.activate(None);
-    ui.app.doc.current_mut().camera = Camera::default();
     id
 }
 
@@ -46,11 +42,6 @@ fn types(ui: &mut Ui, id: &str, name: &str, line: &str) {
     ui.text(line);
     ui.key(Key::Enter, NONE);
     ui.wait(id, &format!("[{name}] {line}"));
-}
-
-fn sees(ui: &Ui, id: &str) -> bool {
-    let s = ui.app.doc.current().camera.rect_to_screen(ui.rect(id));
-    s.x >= 0.0 && s.y >= 0.0 && s.right() <= 1600.0 && s.bottom() <= 1000.0
 }
 
 #[test]
@@ -92,7 +83,7 @@ fn every_terminal_of_a_grid_is_six_keys_away_at_most() {
             }
         }
         assert!(pressed <= 6 && ui.app.selected() == [ids[to].as_str()], "{from} to {to}");
-        assert!(sees(&ui, &ids[to]));
+        assert!(ui.sees(ui.rect(&ids[to])));
     }
 }
 
@@ -281,7 +272,7 @@ fn enter_on_a_terminal_too_small_to_read_goes_to_it() {
     ui.frame(vec![]);
     ui.key(Key::Enter, NONE);
     ui.settle();
-    assert!(ui.app.doc.current().camera.zoom > 1.0 && sees(&ui, &ids[1]));
+    assert!(ui.app.doc.current().camera.zoom > 1.0 && ui.sees(ui.rect(&ids[1])));
     types(&mut ui, &ids[1], "B", "near");
 }
 
@@ -375,6 +366,6 @@ fn a_step_during_a_flight_goes_on_from_its_target() {
     ui.app.trigger(Action::GoRight);
     ui.until("the camera to rest", |a| !a.camera_flying());
     ui.settle();
-    assert!(ui.app.selected() == [ids[2].as_str()] && sees(&ui, &ids[2]));
+    assert!(ui.app.selected() == [ids[2].as_str()] && ui.sees(ui.rect(&ids[2])));
     types(&mut ui, &ids[2], "C", "arrived");
 }

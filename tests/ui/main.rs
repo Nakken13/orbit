@@ -26,6 +26,9 @@ use orbit::theme::{self, border};
 const CTRL: Modifiers = Modifiers { ctrl: true, command: true, ..Modifiers::NONE };
 const CTRL_SHIFT: Modifiers = Modifiers { ctrl: true, command: true, shift: true, ..Modifiers::NONE };
 
+/// Of a terminal with 40 x 12 cells, at the default 8 x 17 cell.
+const SIZE: (f64, f64) = (40.0 * 8.0 + 2.0 * PAD, 12.0 * 17.0 + 2.0 * PAD + HEADER);
+
 struct Ui {
     ctx: egui::Context,
     app: App,
@@ -270,8 +273,10 @@ impl Ui {
     }
 
     fn add(&mut self, name: &str, args: &[&str], x: f64) -> String {
-        // 40 x 12 cells at the default 8 x 17 cell.
-        let rect = Rect::new(x, 100.0, 40.0 * 8.0 + 2.0 * PAD, 12.0 * 17.0 + 2.0 * PAD + HEADER);
+        self.add_at(name, args, Rect::new(x, 100.0, SIZE.0, SIZE.1))
+    }
+
+    fn add_at(&mut self, name: &str, args: &[&str], rect: Rect) -> String {
         let id = self.app.add_session(Session::new(name, tool(args), None, rect), Start::Fresh);
         self.app.doc.current_mut().camera = Camera::default();
         id
@@ -362,6 +367,13 @@ impl Ui {
         // Text is redrawn sharply once the camera has settled.
         std::thread::sleep(Duration::from_millis(100));
         self.frame(vec![]);
+    }
+
+    /// Whether all of an area is in the window.
+    fn sees(&self, r: Rect) -> bool {
+        let s = self.app.doc.current().camera.rect_to_screen(r);
+        let (w, h) = (f64::from(self.size.x), f64::from(self.size.y));
+        s.x >= 0.0 && s.y >= 0.0 && s.right() <= w && s.bottom() <= h
     }
 
     fn rect(&self, id: &str) -> Rect {

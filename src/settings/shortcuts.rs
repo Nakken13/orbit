@@ -164,7 +164,8 @@ impl Shortcut {
     /// must not go to a terminal instead.
     fn edits_text(&self) -> bool {
         use Key::*;
-        let key = matches!(self.key, Home | End | ArrowLeft | ArrowRight | Backspace | Delete);
+        let arrow = matches!(self.key, ArrowLeft | ArrowRight | ArrowUp | ArrowDown);
+        let key = arrow || matches!(self.key, Home | End | Backspace | Delete);
         key && self.modifiers == Modifiers::CTRL | Modifiers::SHIFT
     }
 }
@@ -234,7 +235,10 @@ impl Settings {
         let acts = |a: Action, s: Shortcut| match (a.context(), owner) {
             (_, Owner::Canvas) | (Context::Everywhere, Owner::Window) => true,
             (Context::Everywhere, Owner::Typing) => s.works_in_terminal(),
-            (Context::Everywhere, Owner::Field) => s.works_in_terminal() && !s.edits_text(),
+            // Zooming leaves the keyboard where it is.
+            (Context::Everywhere, Owner::Field) => {
+                s.works_in_terminal() && (!s.edits_text() || matches!(a, Action::ZoomIn | Action::ZoomOut))
+            }
             (Context::Canvas, _) => false,
         };
         let pressed = |a: &Action| self.shortcut(*a).is_some_and(|s| s.matches(key, m) && acts(*a, s));
@@ -359,6 +363,11 @@ mod tests {
             assert_eq!(acts, [true, false, true, true], "{key:?}");
         }
         assert_eq!(s.action_for(Key::PageDown, m, Owner::Field), Some(Action::GoDown));
+        // Up and Down select too, but zooming takes nothing away from the text.
+        assert_eq!(s.action_for(Key::ArrowUp, m, Owner::Field), Some(Action::ZoomIn));
+        let s = Settings { shortcuts: [(Action::GoUp, "Ctrl+Shift+ArrowUp".into())].into(), ..s };
+        let acts = [Owner::Typing, Owner::Field].map(|o| s.action_for(Key::ArrowUp, m, o));
+        assert_eq!(acts, [Some(Action::GoUp), None]);
     }
 
     #[test]

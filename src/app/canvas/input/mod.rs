@@ -283,8 +283,7 @@ impl App {
                 let area = geo::Rect::from_corners(from, at);
                 if area.w * camera.zoom > 4.0 || area.h * camera.zoom > 4.0 {
                     let w = self.doc.current();
-                    let caught =
-                        w.items().filter(|i| i.rect().intersects(&area) && !w.is_collapsed(i.group()));
+                    let caught = w.shown_items().filter(|i| i.rect().intersects(&area));
                     let kept: HashSet<&str> = keep.iter().map(String::as_str).collect();
                     let new = caught.map(|i| i.id()).filter(|id| !kept.contains(id)).map(str::to_owned);
                     self.selection = keep.iter().cloned().chain(new).collect();

@@ -15,73 +15,72 @@ impl App {
     /// Selects the next one that way. A terminal gets the keyboard when it can be typed in where the
     /// camera goes; otherwise the canvas has it, and never something without a sign of it.
     pub(in crate::app) fn go(&mut self, step: Step) {
-        let Some((id, rect)) = self.next(step) else { return };
-        if self.type_in(&id, rect) {
-            return;
+        if let Some((id, rect)) = self.next(step)
+            && !self.type_in(&id, rect)
+        {
+            self.show_only(&id, rect);
         }
-        self.free_keyboard();
-        self.select_only(&id);
-        self.raise(&id);
-        self.bring_into_view(rect);
     }
 
     /// Selects the nearest one in a direction, or adds it. The canvas keeps the keyboard.
     pub(in crate::app) fn select_toward(&mut self, to: Direction, add: bool) {
         let Some((id, rect)) = self.next(Step::To(to)) else { return };
-        self.free_keyboard();
-        if add {
-            self.selected_group = None;
-            // The next step begins at the last one.
-            self.selection.retain(|s| *s != id);
-            self.selection.push(id);
-        } else {
-            self.select_only(&id);
-            self.raise(&id);
+        if !add {
+            self.show_only(&id, rect);
+            return;
         }
+        self.free_keyboard();
+        self.selected_group = None;
+        // The next step begins at the last one.
+        self.selection.retain(|s| *s != id);
+        self.selection.push(id);
         self.bring_into_view(rect);
     }
 
     /// Gives the keyboard to the terminal or object that was selected last.
     pub(in crate::app) fn open_selected(&mut self) {
         let w = self.doc.current();
-        // A terminal in a collapsed group can still be shown.
-        let there = |i: &Item<'_>| matches!(i, Item::Session(_)) || !w.is_collapsed(i.group());
-        let Some(i) = self.selection.last().and_then(|id| w.item(id)).filter(there) else {
-            self.info("Select a terminal or an object first");
-            return;
-        };
-        let (id, rect, object) = (i.id().to_owned(), i.rect(), matches!(i, Item::Object(_)));
-        if !object {
-            if !self.type_in(&id, rect) {
-                self.focus_session(&id);
+        match self.selection.last().and_then(|id| w.item(id)) {
+            Some(Item::Session(s)) => {
+                let (id, rect) = (s.id.clone(), s.rect);
+                if !self.type_in(&id, rect) {
+                    self.focus_session(&id);
+                }
             }
-        } else if self.can_edit(&id) {
-            self.begin_edit(&id);
-        } else {
-            self.info("This object cannot be edited");
+            Some(Item::Object(o)) if !w.is_collapsed(o.group.as_deref()) => {
+                let id = o.id.clone();
+                if self.can_edit(&id) {
+                    self.begin_edit(&id);
+                } else {
+                    self.info("This object cannot be edited");
+                }
+            }
+            _ => self.info("Select a terminal or an object first"),
         }
+    }
+
+    /// Selects one and shows it, without the keyboard.
+    fn show_only(&mut self, id: &str, rect: Rect) {
+        self.free_keyboard();
+        self.select_only(id);
+        self.raise(id);
+        self.bring_into_view(rect);
     }
 
     /// Gives the keyboard to a terminal after the smallest move that shows it, if it can be typed in from
     /// there. Tells whether it did.
     fn type_in(&mut self, id: &str, rect: Rect) -> bool {
-        let w = self.doc.current();
-        let types = self.live.get(id).is_some_and(|l| l.running())
-            && w.session(id).is_some_and(|s| !w.is_hidden(s))
-            && self.readable_from(id, self.view_showing(rect));
+        let to = self.view_showing(rect);
+        let types = self.live.get(id).is_some_and(|l| l.running()) && self.readable_from(id, to);
         if types {
-            self.select_only(id);
-            self.give_keyboard(id);
-            self.raise(id);
-            self.bring_into_view(rect);
-            self.judge_in_place(id);
+            self.type_from(id, to);
         }
         types
     }
 
     fn next(&self, step: Step) -> Option<(String, Rect)> {
         let w = self.doc.current();
-        let mut items: Vec<_> = w.items().filter(|i| !w.is_collapsed(i.group())).collect();
+        let mut items: Vec<_> = w.shown_items().collect();
         // The order of the workspace changes each time that one comes to the front.
         items.sort_unstable_by(|a, b| a.id().cmp(b.id()));
         let rects: Vec<Rect> = items.iter().map(Item::rect).collect();

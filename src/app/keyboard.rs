@@ -146,7 +146,8 @@ impl App {
     }
 
     pub(super) fn readable_from(&self, id: &str, camera: Camera) -> bool {
-        self.doc.current().session(id).is_some_and(|s| {
+        let w = self.doc.current();
+        w.session(id).filter(|s| !w.is_hidden(s)).is_some_and(|s| {
             let readable = self.settings.blocks.readable.pixels();
             camera.visible(self.view.w, self.view.h).intersects(&s.rect)
                 && detail(self.card_at(s, camera.zoom), readable, None) == Detail::Interactive
@@ -218,14 +219,17 @@ impl App {
         let control = ctx.memory(|m| m.focused()).is_some()
             || egui::Popup::is_any_open(ctx)
             || self.inspector.keys.holds;
-        let typing = target.is_some() || edited || self.dialog.is_some() || ctx.text_edit_focused();
+        let field = edited || self.dialog.is_some() || ctx.text_edit_focused();
         // Meant for the active terminal, which cannot take it now.
-        let lost = !typing && !control && self.expects_text();
-        let owner = match (typing, control || lost) {
-            (true, _) if target.is_some() => Owner::Typing,
-            (true, _) => Owner::Field,
-            (_, true) => Owner::Window,
-            _ => Owner::Canvas,
+        let lost = target.is_none() && !field && !control && self.expects_text();
+        let owner = if target.is_some() {
+            Owner::Typing
+        } else if field {
+            Owner::Field
+        } else if control || lost {
+            Owner::Window
+        } else {
+            Owner::Canvas
         };
         let mut swallow_text = false;
         let mut kept = Vec::with_capacity(input.events.len());

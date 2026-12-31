@@ -148,11 +148,6 @@ mod camera {
         now(ui)
     }
 
-    fn sees(ui: &Ui, r: Rect) -> bool {
-        let s = now(ui).rect_to_screen(r);
-        s.x >= 0.0 && s.y >= 0.0 && s.right() <= 1600.0 && s.bottom() <= 1000.0
-    }
-
     fn press(button: PointerButton, pressed: bool) -> Vec<Event> {
         let modifiers = Modifiers::NONE;
         vec![Event::PointerMoved(FREE), Event::PointerButton { pos: FREE, button, pressed, modifiers }]
@@ -248,23 +243,23 @@ mod camera {
         let (ra, rb) = (ui.rect(&a), ui.rect(&b));
         ui.app.select(vec![b.clone()]);
         ui.key(Key::L, CTRL_SHIFT);
-        assert!(sees(&ui, rb) && !sees(&ui, ra) && now(&ui).zoom == 1.0);
+        assert!(ui.sees(rb) && !ui.sees(ra) && now(&ui).zoom == 1.0);
         ui.app.select(vec![a, b]);
         go(&mut ui, Action::FitSelection);
-        assert!(sees(&ui, ra) && sees(&ui, rb));
+        assert!(ui.sees(ra) && ui.sees(rb));
 
         go(&mut ui, Action::Group);
         let group = ui.app.doc.current().groups[0].rect;
         ui.app.doc.current_mut().camera = Camera::default();
         go(&mut ui, Action::FitSelection);
-        assert!(sees(&ui, group), "the selected group");
+        assert!(ui.sees(group), "the selected group");
         let title = now(&ui).rect_to_screen(group);
         ui.app.doc.current_mut().camera.zoom *= 0.8;
         ui.frame(vec![]);
         let title = pos2(title.x as f32 + 60.0, (title.y * 0.8) as f32 - 8.0);
         ui.menu_at(title);
         ui.click_text("Fit group");
-        assert!(sees(&ui, group) && now(&ui).zoom > 0.07);
+        assert!(ui.sees(group) && now(&ui).zoom > 0.07);
     }
 
     #[test]
