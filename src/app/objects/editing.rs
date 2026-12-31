@@ -3,16 +3,10 @@
 use eframe::egui::text_edit::TextEditState;
 use eframe::egui::{Id, InputState, Rect, Ui};
 
-use super::note::plain_breaks;
-use super::{Editor, TOO_LONG, face};
+use super::{Editor, face};
 use crate::app::App;
 use crate::geometry::Point;
-use crate::objects::{Content, Note, Object, Text};
-
-/// World size of a new note.
-const NOTE: (f64, f64) = (240.0, 160.0);
-/// Color of the paper of a new note.
-const PAPER: u8 = 2;
+use crate::objects::Object;
 
 pub(in crate::app) struct Editing {
     pub(in crate::app) id: String,
@@ -32,41 +26,6 @@ fn field() -> Id {
 impl App {
     pub(in crate::app) fn can_edit(&self, id: &str) -> bool {
         self.doc.current().object(id).is_some_and(|o| face(&o.content).editor().is_some())
-    }
-
-    /// An empty note at a free place near `at`, ready to be written.
-    pub(in crate::app) fn create_note(&mut self, at: Point) {
-        self.write_new(Some(PAPER), at);
-    }
-
-    /// The same without paper.
-    pub(in crate::app) fn create_text(&mut self, at: Point) {
-        self.write_new(None, at);
-    }
-
-    fn write_new(&mut self, accent: Option<u8>, at: Point) {
-        let Some(id) = self.place_text("", accent, at) else { return };
-        self.begin_edit(&id);
-    }
-
-    /// `None` when the text is too long for one object.
-    fn place_text(&mut self, text: &str, accent: Option<u8>, at: Point) -> Option<String> {
-        let note = Note { accent, ..Text::new(text)?.into() };
-        let o = Object::new(Content::Text(note), self.doc.current().free_slot(NOTE, at));
-        let id = o.id.clone();
-        self.add_objects(vec![o]);
-        Some(id)
-    }
-
-    /// Makes a note of a text from the clipboard, near `at`. It is selected and not edited: a shortcut
-    /// that is pressed next is for the canvas.
-    pub(in crate::app) fn paste_note(&mut self, text: &str, at: Point) {
-        let Some(id) = self.place_text(&plain_breaks(text), Some(PAPER), at) else {
-            self.error(TOO_LONG);
-            return;
-        };
-        self.reveal(&id);
-        self.select_copies(vec![id]);
     }
 
     /// Where something new goes that was not asked for at a place.

@@ -5,10 +5,11 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use eframe::egui::epaint::Vertex;
-use eframe::egui::{Color32, Context, FontId, Galley, Id, Mesh, Painter, Pos2, Vec2, pos2, vec2};
+use eframe::egui::{Color32, Context, FontId, Galley, Id, Mesh, Painter, Pos2, Rect, Vec2, pos2, vec2};
 
 use crate::app::widgets::{put, whole};
 use crate::objects::Text;
+use crate::theme;
 use crate::theme::size::{self, Size};
 
 /// Seconds without a change after which the zoom has come to rest.
@@ -38,15 +39,41 @@ struct Texts {
     laid: HashMap<(usize, u32), Vec<Laid>>,
 }
 
+/// Draws in `r` as much of `text` as fits, in letters that are `letters` large at zoom 1. False when the
+/// text has to wait for a later frame, which is asked for: something shorter goes in its place.
+pub(super) fn paragraph(p: &Painter, text: &Text, letters: Size, zoom: f32, r: Rect) -> bool {
+    let Some((laid_at, place)) = layout_for(p.ctx(), text, letters, zoom, r.size()) else { return false };
+    let scale = zoom / laid_at;
+    let font = theme::ui_font(size::zoomed(letters, laid_at));
+    let words = beginning(text.as_str(), place.y / font.size, place.x / font.size);
+    let words = p.layout(words.to_owned(), font, theme::TEXT, place.x);
+    let p = p.with_clip_rect(r.intersect(p.clip_rect()));
+    if scale == 1.0 {
+        p.galley(r.min, words, theme::TEXT);
+    } else {
+        p.add(scaled(p.ctx(), &words, r, scale));
+    }
+    true
+}
+
+/// At least what shows in a frame, whose height and width are given in sizes of the font: the rest of a
+/// long text would be laid out for nothing.
+fn beginning(text: &str, rows: f32, width: f32) -> &str {
+    /// More than fit side by side, even of the narrowest letters.
+    const LETTERS: f32 = 8.0;
+    let rows = rows.ceil().max(1.0) as usize;
+    let most = rows * (width * LETTERS).ceil().max(1.0) as usize;
+    let mut lines = 0;
+    let end = text.char_indices().enumerate().find_map(|(n, (at, c))| {
+        lines += usize::from(c == '\n');
+        if n == most { Some(at) } else { (lines == rows).then(|| at + c.len_utf8()) }
+    });
+    &text[..end.unwrap_or(text.len())]
+}
+
 /// The zoom to lay out `text` for, and the size there of its place, which is `size` large at `zoom`. None
 /// when the text has to wait for a later frame, which is asked for.
-pub(super) fn layout_for(
-    ctx: &Context,
-    text: &Text,
-    letters: Size,
-    zoom: f32,
-    size: Vec2,
-) -> Option<(f32, Vec2)> {
+fn layout_for(ctx: &Context, text: &Text, letters: Size, zoom: f32, size: Vec2) -> Option<(f32, Vec2)> {
     let (now, pass) = (ctx.input(|i| i.time), ctx.cumulative_pass_nr());
     let font = |zoom| size::zoomed(letters, zoom).points();
     let key = (text.as_str().as_ptr() as usize, letters.points().to_bits());
@@ -94,19 +121,18 @@ pub(super) fn layout_for(
     Some((laid.zoom, laid.size))
 }
 
-/// The letters of a text as they were drawn for another size. egui can scale a text too, but copies all
+/// The letters that show in `r` of a text drawn for another size. egui can scale a text too, but copies all
 /// that it knows about each letter: three times slower for hundreds of notes.
-pub(super) fn scaled(ctx: &Context, text: &Galley, at: Pos2, scale: f32) -> Mesh {
+fn scaled(ctx: &Context, text: &Galley, r: Rect, scale: f32) -> Mesh {
     let [w, h] = ctx.fonts(|f| f.font_image_resolution());
     let texel = vec2(1.0 / w as f32, 1.0 / h as f32);
+    let shown = text.rows.partition_point(|row| row.pos.y * scale < r.height());
     let mut all = Mesh::default();
-    all.reserve_vertices(text.num_vertices);
-    all.reserve_triangles(text.num_indices / 3);
-    for row in &text.rows {
+    for row in &text.rows[..shown] {
         let (letters, first) = (&row.row.visuals.mesh, all.vertices.len() as u32);
         all.indices.extend(letters.indices.iter().map(|i| first + i));
         all.vertices.extend(letters.vertices.iter().map(|v| Vertex {
-            pos: at + (row.pos.to_vec2() + v.pos.to_vec2()) * scale,
+            pos: r.min + (row.pos.to_vec2() + v.pos.to_vec2()) * scale,
             uv: (v.uv.to_vec2() * texel).to_pos2(),
             color: v.color,
         }));
@@ -131,4 +157,18 @@ pub(super) fn line(p: &Painter, left: Pos2, text: &str, font: FontId, color: Col
     shown.max.x = shown.max.x.min(left.x + end);
     put(&p.with_clip_rect(shown), left, all);
     put(p, pos2(left.x + end, left.y), dots);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_what_may_show_is_laid_out() {
+        assert_eq!(beginning("a\nb\nc\nd", 2.0, 10.0), "a\nb\n");
+        assert_eq!(beginning("a\nb", 9.0, 10.0), "a\nb");
+        let long = "é".repeat(5000);
+        let cut = beginning(&long, 3.0, 10.0);
+        assert!(cut.chars().count() >= 3 * 40 && cut.len() < 1000, "{} characters", cut.chars().count());
+    }
 }

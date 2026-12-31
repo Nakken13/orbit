@@ -51,8 +51,6 @@ fn near(s: &mut Stage) {
     s.app.doc.current_mut().camera = Camera { origin: point(X - 500.0, -120.0), zoom: 1.0 };
 }
 
-const SIZES: [TextSize; 3] = [TextSize::Small, TextSize::Medium, TextSize::Large];
-
 /// Every color and size, below plain texts of the three sizes.
 fn notes(s: &mut Stage) {
     let w = s.app.doc.current_mut();
@@ -61,14 +59,14 @@ fn notes(s: &mut Stage) {
         w.add_object(Object::new(Content::Text(note), r));
     };
     let plain = |t: &str| Note::from(Text::new(t).expect("short"));
-    for (i, size) in SIZES.into_iter().enumerate() {
+    for (i, (size, _)) in TextSize::ALL.into_iter().enumerate() {
         add(Note { size, ..plain("Decisions\nWhat we agreed on, and why.") }, i, 0.0);
     }
     for i in 0..6 {
         let words = plain(
             ["Release plan\n\nMerge the checkout flow once its tests pass.", NOTES[0], NOTES[1]][i % 3],
         );
-        let note = Note { size: SIZES[i / 3], accent: Some(i as u8), ..words };
+        let note = Note { size: TextSize::ALL[i / 3].0, accent: Some(i as u8), ..words };
         add(note, i % 3, 180.0 + (i / 3) as f64 * 180.0);
     }
 }

@@ -3,14 +3,20 @@
 use eframe::egui::text_edit::TextEditState;
 use eframe::egui::{Color32, Event, Id, Painter, Rect, Ui, pos2};
 
-use super::zoomed::{layout_for, line, scaled};
+use super::zoomed::{line, paragraph};
 use super::{Editor, Face};
 use crate::app::App;
 use crate::app::controls::{Entry, accents, submenu, text_area};
-use crate::objects::{Content, MAX_TEXT, Note, Text, TextSize};
+use crate::geometry::Point;
+use crate::objects::{Content, MAX_TEXT, Note, Object, Text, TextSize};
 use crate::theme::{self, radius, size, space};
 
-pub(in crate::app) const TOO_LONG: &str = "The text of one object is at most 64 KB";
+const TOO_LONG: &str = "The text of one object is at most 64 KB";
+
+/// World size of a new note.
+const NOTE: (f64, f64) = (240.0, 160.0);
+/// Color of the paper of a new note.
+const PAPER: u8 = 2;
 
 /// Letters have a smallest size on screen. Below this one they would be so much larger than their place
 /// that a frame holds too little of its text.
@@ -67,20 +73,7 @@ impl Face for Note {
         };
         sheet(p, r, zoom, color);
         let inner = r.shrink(space::S * zoom);
-        if level == Level::Full
-            && let Some((laid_at, place)) =
-                layout_for(p.ctx(), &self.text, points(self.size), zoom, inner.size())
-        {
-            let scale = zoom / laid_at;
-            let font = theme::ui_font(size::zoomed(points(self.size), laid_at));
-            let words = beginning(self.text.as_str(), place.y / font.size, place.x / font.size);
-            let words = p.layout(words.to_owned(), font, theme::TEXT, place.x);
-            let p = p.with_clip_rect(inner.intersect(p.clip_rect()));
-            if scale == 1.0 {
-                p.galley(inner.min, words, theme::TEXT);
-            } else {
-                p.add(scaled(p.ctx(), &words, inner.min, scale));
-            }
+        if level == Level::Full && paragraph(p, &self.text, points(self.size), zoom, inner) {
             return;
         }
         let (inner, font) = (r.shrink(space::XS), theme::ui_font(size::CAPTION));
@@ -102,21 +95,6 @@ impl Face for Note {
     }
 }
 
-/// At least what shows in a frame, whose height and width are given in sizes of the font: the rest of a
-/// long text would be laid out for nothing.
-fn beginning(text: &str, rows: f32, width: f32) -> &str {
-    /// More than fit side by side, even of the narrowest letters.
-    const LETTERS: f32 = 8.0;
-    let rows = rows.ceil().max(1.0) as usize;
-    let most = rows * (width * LETTERS).ceil().max(1.0) as usize;
-    let mut lines = 0;
-    let end = text.char_indices().enumerate().find_map(|(n, (at, c))| {
-        lines += usize::from(c == '\n');
-        if n == most { Some(at) } else { (lines == rows).then(|| at + c.len_utf8()) }
-    });
-    &text[..end.unwrap_or(text.len())]
-}
-
 struct Draft {
     text: String,
     /// The last one that was not too long.
@@ -126,7 +104,7 @@ struct Draft {
 }
 
 /// Windows ends a line with two characters, and the first would stay as a letter that cannot be seen.
-pub(super) fn plain_breaks(text: &str) -> String {
+fn plain_breaks(text: &str) -> String {
     text.replace("\r\n", "\n").replace('\r', "\n")
 }
 
@@ -160,6 +138,41 @@ impl Editor for Draft {
 }
 
 impl App {
+    /// An empty note at a free place near `at`, ready to be written.
+    pub(in crate::app) fn create_note(&mut self, at: Point) {
+        self.write_new(Some(PAPER), at);
+    }
+
+    /// The same without paper.
+    pub(in crate::app) fn create_text(&mut self, at: Point) {
+        self.write_new(None, at);
+    }
+
+    fn write_new(&mut self, accent: Option<u8>, at: Point) {
+        let Some(id) = self.place_text("", accent, at) else { return };
+        self.begin_edit(&id);
+    }
+
+    /// `None` when the text is too long for one object.
+    fn place_text(&mut self, text: &str, accent: Option<u8>, at: Point) -> Option<String> {
+        let note = Note { accent, ..Text::new(text)?.into() };
+        let o = Object::new(Content::Text(note), self.doc.current().free_slot(NOTE, at));
+        let id = o.id.clone();
+        self.add_objects(vec![o]);
+        Some(id)
+    }
+
+    /// Makes a note of a text from the clipboard, near `at`. It is selected and not edited: a shortcut
+    /// that is pressed next is for the canvas.
+    pub(in crate::app) fn paste_note(&mut self, text: &str, at: Point) {
+        let Some(id) = self.place_text(&plain_breaks(text), Some(PAPER), at) else {
+            self.error(TOO_LONG);
+            return;
+        };
+        self.reveal(&id);
+        self.select_copies(vec![id]);
+    }
+
     /// Color and size of a note, or of all that are selected with it.
     pub(in crate::app) fn note_menu(&mut self, ui: &mut Ui, id: &str) {
         let Some(Content::Text(note)) = self.doc.current().object(id).map(|o| &o.content) else { return };
@@ -196,15 +209,6 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn only_what_may_show_is_laid_out() {
-        assert_eq!(beginning("a\nb\nc\nd", 2.0, 10.0), "a\nb\n");
-        assert_eq!(beginning("a\nb", 9.0, 10.0), "a\nb");
-        let long = "é".repeat(5000);
-        let cut = beginning(&long, 3.0, 10.0);
-        assert!(cut.chars().count() >= 3 * 40 && cut.len() < 1000, "{} characters", cut.chars().count());
-    }
 
     #[test]
     fn a_note_shows_less_from_further_away() {

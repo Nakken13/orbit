@@ -9,7 +9,6 @@ use eframe::egui::{Id, Painter, Rect, Ui};
 
 use crate::objects::Content;
 pub(super) use editing::Editing;
-pub(super) use note::TOO_LONG;
 
 /// What a kind of object does on the canvas. The frame, the selection, moves and undo are the same
 /// for all of them, and are not its concern.

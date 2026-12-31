@@ -1,11 +1,12 @@
 //! Plain text and sticky notes.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use eframe::App as _;
 use eframe::egui::epaint::text::PlacedRow;
 use eframe::egui::epaint::{Shape, Vertex};
-use eframe::egui::{Event, Galley, Key, Modifiers, Pos2, Vec2, pos2};
+use eframe::egui::{Event, Galley, Key, Mesh, Modifiers, Pos2, Vec2, pos2};
 use orbit::geometry::{Camera, Rect, point};
 use orbit::model::Template;
 use orbit::objects::{Content, MAX_TEXT, Note, Object, Text, TextSize};
@@ -100,7 +101,7 @@ fn what_is_typed_goes_either_to_the_terminal_or_to_the_note() {
     ui.settle();
     ui.text("words");
     ui.key(Key::Enter, Modifiers::NONE);
-    std::thread::sleep(std::time::Duration::from_millis(200));
+    std::thread::sleep(Duration::from_millis(200));
     ui.frame(vec![]);
     assert_eq!((says(&ui, &only(&ui)), ui.screen(&t)), ("words\n".to_owned(), before));
 }
@@ -272,6 +273,19 @@ fn a_note_survives_a_restart_a_template_a_group_and_another_workspace() {
     assert_eq!(again.app.doc.workspaces[0].objects, before);
 }
 
+fn zoom_to(ui: &mut Ui, zoom: f64) {
+    ui.app.doc.current_mut().camera.zoom = zoom;
+    ui.frame(vec![]);
+}
+
+/// The letters of a text that is scaled.
+fn letters(s: &Shape) -> Option<&Mesh> {
+    match s {
+        Shape::Mesh(m) if m.vertices.iter().any(|v| v.uv != m.vertices[0].uv) => Some(m),
+        _ => None,
+    }
+}
+
 /// The laid out text of every note, by what it begins with.
 fn laid_out(ui: &Ui, begins: &str) -> Vec<Arc<Galley>> {
     let galley = |(_, s): (_, &Shape)| match s {
@@ -317,11 +331,7 @@ fn at_rest(ui: &Ui, begins: &str) -> Vec<Vec<Corner>> {
 /// The same of texts that are scaled, those of `ids` from back to front.
 fn in_a_zoom(ui: &Ui, ids: &[String]) -> Vec<Vec<Corner>> {
     let zoom = ui.app.doc.current().camera.zoom as f32;
-    let letters = |s: &Shape| match s {
-        Shape::Mesh(m) if m.vertices.iter().any(|v| v.uv != m.vertices[0].uv) => Some(m.vertices.clone()),
-        _ => None,
-    };
-    let all: Vec<_> = ui.flat().into_iter().filter_map(|(_, s)| letters(s)).collect();
+    let all: Vec<_> = ui.flat().into_iter().filter_map(|(_, s)| Some(letters(s)?.vertices.clone())).collect();
     assert_eq!(all.len(), ids.len());
     let place = |(id, all): (&String, Vec<Vertex>)| {
         let origin = ui.at(id, 0.0, 0.0) + Vec2::splat(8.0 * zoom);
@@ -342,7 +352,7 @@ fn a_zoom_scales_the_letters_and_lays_nothing_out() {
     let mut ui = Ui::new();
     let mut ids = Vec::new();
     for i in 0..30 {
-        let r = Rect::new(i as f64 * 50.3, 300.7, 45.0 + i as f64 * 0.7, 80.3);
+        let r = Rect::new(i as f64 * 50.3, 300.7, 45.0 + i as f64 * 0.7, 240.3);
         ids.push(add(&mut ui, plain(&format!("Note {i} has words to wrap in its frame")), r));
     }
     ui.settle();
@@ -350,8 +360,7 @@ fn a_zoom_scales_the_letters_and_lays_nothing_out() {
     assert_eq!(before.len(), 30);
     // Further out letters would be smaller than they may be.
     for step in 1..=20 {
-        ui.app.doc.current_mut().camera.zoom = 1.0 - f64::from(step) * 0.0065;
-        ui.frame(vec![]);
+        zoom_to(&mut ui, 1.0 - f64::from(step) * 0.0065);
         assert!(same(&in_a_zoom(&ui, &ids), &before), "step {step}");
     }
 }
@@ -363,10 +372,9 @@ fn text_is_laid_out_again_after_a_zoom() {
     let font = |ui: &Ui| laid_out(ui, "Note")[0].job.sections[0].format.font_id.size;
     ui.settle();
     let size = font(&ui);
-    ui.app.doc.current_mut().camera.zoom = 1.3;
-    ui.frame(vec![]);
+    zoom_to(&mut ui, 1.3);
     in_a_zoom(&ui, &[id]);
-    assert!(ui.next_frame < std::time::Duration::from_secs(1), "the sharp text comes by itself");
+    assert!(ui.next_frame < Duration::from_secs(1), "the sharp text comes by itself");
     ui.settle();
     assert!(font(&ui) > size);
 }
@@ -381,8 +389,7 @@ fn letter(ui: &Ui) -> f32 {
         Shape::Text(t) if t.galley.text().starts_with("Note") => {
             Some(height(&t.galley.rows[0].row.visuals.mesh.vertices))
         }
-        Shape::Mesh(m) if m.vertices.iter().any(|v| v.uv != m.vertices[0].uv) => Some(height(&m.vertices)),
-        _ => None,
+        s => letters(s).map(|m| height(&m.vertices)),
     };
     ui.flat().into_iter().find_map(|(_, s)| of(s)).expect("the text")
 }
@@ -399,8 +406,7 @@ fn letters_do_not_jump_when_a_zoom_ends() {
         let mut zoom = 1.0f64;
         while (zoom - to).abs() > 0.01 {
             zoom += (to - zoom).clamp(-0.02, 0.02);
-            ui.app.doc.current_mut().camera.zoom = zoom;
-            ui.frame(vec![]);
+            zoom_to(&mut ui, zoom);
         }
         let during = letter(&ui);
         ui.settle();
@@ -418,9 +424,8 @@ fn after_a_zoom_hundreds_of_texts_are_laid_out_over_several_frames() {
         add(&mut ui, plain(&format!("Note {i} has words")), r);
     }
     ui.settle();
-    ui.app.doc.current_mut().camera.zoom = 1.05;
-    ui.frame(vec![]);
-    std::thread::sleep(std::time::Duration::from_millis(100));
+    zoom_to(&mut ui, 1.05);
+    ui.clock -= Duration::from_millis(100);
     let mut sharp = vec![0];
     for _ in 0..10 {
         ui.frame(vec![]);
@@ -428,7 +433,7 @@ fn after_a_zoom_hundreds_of_texts_are_laid_out_over_several_frames() {
         if sharp.last() == Some(&200) {
             break;
         }
-        assert!(ui.next_frame < std::time::Duration::from_millis(20), "the rest comes by itself: {sharp:?}");
+        assert!(ui.next_frame < Duration::from_millis(20), "the rest comes by itself: {sharp:?}");
     }
     assert_eq!(sharp.last(), Some(&200));
     assert!(sharp.windows(2).all(|w| w[1] - w[0] <= 60), "{sharp:?}");
@@ -441,32 +446,25 @@ fn texts_that_come_to_be_read_are_laid_out_over_several_frames() {
         let r = Rect::new((i % 20) as f64 * 158.0, (i / 20) as f64 * 60.0, 150.0, 56.0);
         add(&mut ui, plain(&format!("Note {i}\nhas words")), r);
     }
-    let set = |ui: &mut Ui, zoom: f64| {
-        ui.app.doc.current_mut().camera.zoom = zoom;
-        ui.frame(vec![]);
-    };
-    set(&mut ui, 0.49);
+    zoom_to(&mut ui, 0.49);
     ui.settle();
     // The second time, the layouts of the first are gone.
     for turn in 0..2 {
         let mut whole = vec![0];
         for _ in 0..10 {
-            set(&mut ui, 0.505);
+            zoom_to(&mut ui, 0.505);
             let all = laid_out(&ui, "Note");
             assert_eq!(all.len(), 200, "each note shows its beginning at least");
             whole.push(all.iter().filter(|g| g.text().contains('\n')).count());
             if whole.last() == Some(&200) {
                 break;
             }
-            assert!(
-                ui.next_frame < std::time::Duration::from_millis(20),
-                "the rest comes by itself: {whole:?}"
-            );
+            assert!(ui.next_frame < Duration::from_millis(20), "the rest comes by itself: {whole:?}");
         }
         assert_eq!(whole.last(), Some(&200), "turn {turn}");
         assert!(whole.windows(2).all(|w| w[1] - w[0] <= 60), "turn {turn}: {whole:?}");
         for _ in 0..3 {
-            set(&mut ui, 0.49);
+            zoom_to(&mut ui, 0.49);
         }
     }
 }
@@ -476,12 +474,8 @@ fn a_long_line_of_narrow_letters_ends_with_an_ellipsis() {
     let mut ui = Ui::new();
     add(&mut ui, plain(&".".repeat(900)), Rect::new(0.0, 0.0, 640.0, 300.0));
     for zoom in [0.4, 0.33, 0.21, 0.11] {
-        ui.app.doc.current_mut().camera.zoom = zoom;
-        ui.frame(vec![]);
-        assert!(
-            ui.flat().iter().any(|(_, s)| matches!(s, Shape::Text(t) if t.galley.text() == "…")),
-            "{zoom}"
-        );
+        zoom_to(&mut ui, zoom);
+        assert_eq!(laid_out(&ui, "…").len(), 1, "{zoom}");
     }
 }
 
@@ -507,6 +501,17 @@ fn a_cut_first_line_is_not_laid_out_again_during_a_zoom() {
             assert!(dots.right() <= ui.at(&id, 1.0, 0.0).x, "{level}, step {step}: {dots}");
         }
     }
+}
+
+#[test]
+fn rows_below_the_frame_are_not_scaled() {
+    let mut ui = Ui::new();
+    let id = add(&mut ui, plain(&"Note\n".repeat(200)), at(300.0));
+    ui.settle();
+    zoom_to(&mut ui, 1.02);
+    let all = in_a_zoom(&ui, &[id]);
+    let rows = |c: &&Corner| c.0.y > 160.0;
+    assert!(!all[0].is_empty() && !all[0].iter().any(|c| rows(&c)));
 }
 
 /// Run by hand, in release: `cargo test --release --test ui notes::speed -- --ignored --nocapture`.
@@ -535,11 +540,7 @@ fn speed() {
             let r = Rect::new((i % 25) as f64 * 62.0, (i / 25) as f64 * 48.0, w, h);
             add(&mut ui, Note { accent: Some((i % 6) as u8), ..plain(&format!("{i} {words}")) }, r);
         }
-        let set = |ui: &mut Ui, zoom: f64| {
-            ui.app.doc.current_mut().camera.zoom = zoom;
-            ui.frame(vec![]);
-        };
-        set(&mut ui, near);
+        zoom_to(&mut ui, near);
         ui.settle();
         say(
             &format!("500 notes, {level}, at rest"),
@@ -549,9 +550,9 @@ fn speed() {
         for turn in 0..6 {
             for step in 1..=40 {
                 let part = f64::from(if turn % 2 == 0 { step } else { 40 - step }) / 40.0;
-                moving.push(time(&mut ui, |ui| set(ui, near * (far / near).powf(part))));
+                moving.push(time(&mut ui, |ui| zoom_to(ui, near * (far / near).powf(part))));
             }
-            std::thread::sleep(std::time::Duration::from_millis(100));
+            ui.clock -= Duration::from_millis(100);
             after.extend((0..12).map(|_| time(&mut ui, |ui| ui.frame(vec![]))));
         }
         say(&format!("500 notes, {level}, zooming"), moving);
@@ -572,10 +573,7 @@ fn speed() {
         let mut steps = vec![Vec::new(); 28];
         for _ in 0..9 {
             for (n, all) in steps.iter_mut().enumerate() {
-                all.push(time(&mut ui, |ui| {
-                    ui.app.doc.current_mut().camera.zoom = if n < 14 { from } else { to };
-                    ui.frame(vec![]);
-                }));
+                all.push(time(&mut ui, |ui| zoom_to(ui, if n < 14 { from } else { to })));
             }
         }
         let median = |mut all: Vec<f64>| {
