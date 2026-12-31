@@ -313,7 +313,7 @@ impl App {
     }
 
     /// On screen, where the user types: no notice may cover it.
-    fn cursor_line(&self) -> Option<Rect> {
+    pub(super) fn cursor_line(&self) -> Option<Rect> {
         let id = self.active.as_ref()?;
         let live = self.live.get(id).filter(|l| l.running() && l.detail == Some(Detail::Interactive))?;
         let r = self.doc.current().session(id)?.rect;

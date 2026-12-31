@@ -29,7 +29,7 @@ use eframe::egui::{self, Context, Vec2, ViewportCommand};
 
 use crate::claude::hooks::Cli;
 use crate::claude::server::Hub;
-use crate::geometry::{self as geo, Camera, Detail, Direction};
+use crate::geometry::{self as geo, Detail, Direction};
 use crate::git::GitCache;
 use crate::model::{Document, History};
 use crate::persist::{self, Saved, Writer};
@@ -190,8 +190,7 @@ pub struct App {
     camera_moved: Instant,
     /// Views to go back and forward to, per workspace.
     trails: HashMap<String, Trail>,
-    /// Scale of the minimap while the pointer holds it.
-    minimap_hold: Option<Camera>,
+    corner: chrome::minimap::Corner,
     active: Option<String>,
     selection: Vec<String>,
     selected_group: Option<String>,
@@ -306,7 +305,7 @@ impl App {
             flight: None,
             camera_moved: Instant::now(),
             trails: HashMap::new(),
-            minimap_hold: None,
+            corner: chrome::minimap::Corner::default(),
             active: None,
             selection: Vec::new(),
             selected_group: None,
@@ -532,10 +531,7 @@ impl App {
             Action::Copy => self.copy(),
             Action::Paste => self.paste(),
             Action::Inspector => self.toggle_inspector(),
-            Action::Minimap => {
-                self.settings.show_minimap = !self.settings.show_minimap;
-                self.save_settings();
-            }
+            Action::Minimap => self.toggle_minimap(),
             Action::Settings => self.dialog = Some(Dialog::Settings(dialogs::Tab::General)),
             Action::Undo | Action::Redo => {
                 let w = self.doc.current_mut();

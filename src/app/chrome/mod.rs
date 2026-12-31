@@ -5,7 +5,7 @@ mod empty;
 mod identity;
 mod marks;
 mod menus;
-mod minimap;
+pub(in crate::app) mod minimap;
 pub(crate) mod monitor;
 pub(in crate::app) mod notices;
 mod toolbar;
@@ -14,11 +14,14 @@ use eframe::egui::{Align2, Area, Context, Id, LayerId, Memory, Order, Rect, Sens
 
 use super::App;
 use super::widgets::{line, panel};
+use crate::geometry as geo;
 use crate::settings::Action;
 use crate::theme::{self, bar, border, icon, space};
 
 /// Width of a line between two parts of a bar.
 const DIVIDER: f32 = 5.0;
+/// Strength of a bar that lies over the line where the user types.
+const FADED: f32 = 0.25;
 
 pub(super) fn floating(id: &str, align: Align2, offset: Vec2) -> Area {
     Area::new(Id::unique(id)).anchor(align, offset).order(Order::Middle).fade_in(false)
@@ -34,9 +37,10 @@ fn area(ctx: &Context, id: &str, align: Align2) -> Option<Rect> {
 }
 
 /// A bar of controls in one row.
-fn strip(ctx: &Context, id: &str, align: Align2, offset: Vec2, content: impl FnOnce(&mut Ui)) {
+fn strip(ctx: &Context, id: &str, align: Align2, offset: Vec2, opacity: f32, content: impl FnOnce(&mut Ui)) {
     let last = area(ctx, id, align);
     let shown = floating(id, align, offset).show(ctx, |ui| {
+        ui.set_opacity(opacity);
         panel(ui.ctx()).show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = space::XS;
@@ -81,6 +85,34 @@ impl App {
             self.empty_state(ctx);
         }
         self.notice_bar(ctx);
+    }
+
+    /// Part of the window that the bars leave free, and an open inspector beside the canvas.
+    pub(super) fn free_area(&self) -> geo::Rect {
+        let window = self.ctx.content_rect();
+        let bars = bar::EDGE + bar::HEIGHT + space::S;
+        let launch = if self.launch.shown { bar::HEIGHT + space::M } else { 0.0 };
+        let corner = self.corner_edge(&self.ctx).map_or(window.right() - bar::EDGE, |x| x - space::S);
+        let (left, top) = (f64::from(bar::EDGE), f64::from(bars + launch));
+        let right = f64::from(corner).min(self.view.w - f64::from(bar::EDGE));
+        let bottom = self.view.h - f64::from(bars);
+        geo::Rect::new(left, top, (right - left).max(100.0), (bottom - top).max(100.0))
+    }
+
+    /// Strength of a bar. One over the line where the user types lets it through, until the pointer comes
+    /// to use the bar.
+    fn opacity(&self, ctx: &Context, id: &str) -> f32 {
+        let id = Id::unique(id);
+        let Some(bar) = ctx.memory(|m| m.area_rect(id)) else { return 1.0 };
+        let used = ctx.pointer_latest_pos().is_some_and(|p| bar.contains(p));
+        let session = self.active.as_ref().and_then(|a| self.doc.current().session(a));
+        let near = session.is_some_and(|s| self.screen_rect(s.rect).intersects(bar));
+        if used || !near || self.camera_flying() {
+            return 1.0;
+        }
+        // Reading it locks the terminal.
+        let covers = self.cursor_line().is_some_and(|line| line.intersects(bar));
+        if covers { FADED } else { 1.0 }
     }
 
     pub(super) fn tip(&self, a: Action) -> String {

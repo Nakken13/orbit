@@ -2,7 +2,7 @@
 
 use eframe::egui::{Align2, Context, Rect, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 
-use super::floating;
+use super::{area, compact, floating, monitor};
 use crate::app::App;
 use crate::app::controls::{Button, icon_button};
 use crate::app::status::Kind as StatusKind;
@@ -13,51 +13,162 @@ use crate::model::Workspace;
 use crate::settings::Action;
 use crate::theme::{self, bar, border, icon, radius, space};
 
-/// Inside the panel, which is 200 wide with its margin and border.
-const WIDTH: f32 = 188.0;
+/// The panel with its margin and border.
+const PANEL: f32 = 200.0;
 const MARGIN: f32 = 5.0;
+/// Inside the panel.
+const WIDTH: f32 = PANEL - 2.0 * (MARGIN + border::NORMAL);
 /// Width of the zoom value, so that the buttons beside it do not move.
 const ZOOM: f32 = 48.0;
 
+/// State of the panel in the corner. Not saved.
+#[derive(Default)]
+pub(in crate::app) struct Corner {
+    /// Scale of the minimap while the pointer holds it.
+    hold: Option<Camera>,
+    /// Reduced to one row.
+    small: bool,
+    /// The user opened the minimap above the row.
+    open: bool,
+}
+
+/// Height of the minimap in the panel.
+fn map_height(ctx: &Context) -> f32 {
+    if ctx.content_rect().width() < 1600.0 { 92.0 } else { 112.0 }
+}
+
 impl App {
-    /// Map, zoom, and load of the computer. The inspector and the gallery find the panel by the name of its
-    /// largest part.
+    /// Map, zoom, and load of the computer: a panel, or one row where there is no room for it. The inspector
+    /// and the gallery find both by the name of the largest part.
     pub(super) fn navigation(&mut self, ctx: &Context) {
-        floating("minimap", Align2::RIGHT_BOTTOM, vec2(-bar::EDGE, -bar::EDGE)).show(ctx, |ui| {
-            panel(ui.ctx()).inner_margin(MARGIN).show(ui, |ui| {
-                ui.set_width(WIDTH);
-                ui.spacing_mut().item_spacing.y = space::XS;
-                if self.settings.show_minimap && !self.doc.current().is_empty() {
-                    let height = if ui.ctx().content_rect().width() < 1600.0 { 92.0 } else { 112.0 };
-                    self.minimap(ui, vec2(WIDTH, height));
+        let last = area(ctx, "minimap", Align2::RIGHT_BOTTOM);
+        self.corner.small = self.corner_small(ctx, last);
+        let pressed = ctx.input(|i| i.pointer.any_pressed().then(|| i.pointer.interact_pos()).flatten());
+        let elsewhere = pressed.is_some_and(|p| !last.is_some_and(|r| r.contains(p)));
+        self.corner.open &= self.corner.small && !elsewhere;
+
+        let small = self.corner.small;
+        let map = self.has_map() && (!small || self.corner.open);
+        let load = self.settings.blocks.load.show_load;
+        let opacity = self.opacity(ctx, "minimap");
+        let at = vec2(-bar::EDGE, -bar::EDGE);
+        let shown = floating("minimap", Align2::RIGHT_BOTTOM, at).show(ctx, |ui| {
+            ui.set_opacity(opacity);
+            let margin = if small { space::XS } else { MARGIN };
+            panel(ui.ctx()).inner_margin(margin).show(ui, |ui| {
+                ui.spacing_mut().item_spacing = Vec2::splat(space::XS);
+                let width = if small { self.row_width() } else { WIDTH };
+                ui.set_width(width);
+                if map {
+                    self.minimap(ui, vec2(width, map_height(ctx)));
                 }
-                self.zoom_row(ui);
-                if self.settings.blocks.load.show_load {
+                if small {
+                    ui.horizontal(|ui| {
+                        self.map_button(ui);
+                        self.zoom_buttons(ui);
+                        if load {
+                            self.processor_load(ui);
+                        }
+                    });
+                    return;
+                }
+                ui.horizontal(|ui| {
+                    ui.add_space((WIDTH - 3.0 * (icon::HIT + space::XS) - ZOOM) / 2.0);
+                    self.zoom_buttons(ui);
+                });
+                if load {
                     self.load_line(ui);
                 }
             });
         });
+        // Its place comes from its size in the last frame.
+        if last.is_none_or(|r| (r.size() - shown.response.rect.size()).abs().max_elem() > 0.5) {
+            ctx.request_repaint();
+        }
     }
 
-    fn zoom_row(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = space::XS;
-            ui.add_space((WIDTH - 3.0 * (icon::HIT + space::XS) - ZOOM) / 2.0);
-            if icon_button(ui, Icon::Minus, &self.tip(Action::ZoomOut)).clicked() {
-                self.zoom_by(0.8);
+    fn has_map(&self) -> bool {
+        self.settings.show_minimap && !self.doc.current().is_empty()
+    }
+
+    /// Whether one row must do: in a small window, and when the panel would touch the terminal in use.
+    fn corner_small(&self, ctx: &Context, last: Option<Rect>) -> bool {
+        if compact(ctx) {
+            return true;
+        }
+        let pointer = ctx.pointer_latest_pos().zip(last).is_some_and(|(p, r)| r.contains(p));
+        if pointer || self.corner.hold.is_some() {
+            // Its buttons stay where they are while they are used.
+            return self.corner.small;
+        }
+        let w = self.doc.current();
+        let active = self.active.as_ref().and_then(|id| w.session(id)).filter(|s| !w.is_hidden(s));
+        let Some(s) = active else { return false };
+        let map = if self.has_map() { map_height(ctx) + space::XS } else { 0.0 };
+        let load = if self.settings.blocks.load.show_load { icon::HIT + space::XS } else { 0.0 };
+        let height = map + icon::HIT + load + 2.0 * (MARGIN + border::NORMAL);
+        let window = ctx.content_rect().shrink(bar::EDGE);
+        let panel = Align2::RIGHT_BOTTOM.align_size_within_rect(vec2(PANEL, height), window);
+        let r = self.heading().rect_to_screen(s.rect);
+        let r = Rect::from_min_size(pos2(r.x as f32, r.y as f32), vec2(r.w as f32, r.h as f32));
+        r.intersects(panel)
+    }
+
+    /// Left edge of what a view must leave free in the corner. The row is beside the toolbar, where no view
+    /// reaches. A panel that has shrunk for the terminal in use comes back once that one is out of its way.
+    pub(super) fn corner_edge(&self, ctx: &Context) -> Option<f32> {
+        if !compact(ctx) {
+            return Some(ctx.content_rect().right() - bar::EDGE - PANEL);
+        }
+        let open = self.corner.open && self.has_map();
+        open.then(|| area(ctx, "minimap", Align2::RIGHT_BOTTOM).map(|r| r.left())).flatten()
+    }
+
+    /// Shows or hides the minimap for good, or for a moment above the row.
+    pub(in crate::app) fn toggle_minimap(&mut self) {
+        let on = self.settings.show_minimap;
+        if self.corner.small {
+            self.corner.open = !on || !self.corner.open;
+            if on {
+                return;
             }
-            let zoom = format!("{:.0}%", self.doc.current().camera.zoom * 100.0);
-            let real = Button::quiet(&zoom).at_least(vec2(ZOOM, icon::HIT)).tip("Zoom to 100%");
-            if real.show(ui).clicked() {
-                self.zoom_by(1.0 / self.doc.current().camera.zoom);
-            }
-            if icon_button(ui, Icon::Plus, &self.tip(Action::ZoomIn)).clicked() {
-                self.zoom_by(1.25);
-            }
-            if icon_button(ui, Icon::Fit, &self.tip(Action::FitAll)).clicked() {
-                self.fit_all();
-            }
-        });
+        }
+        self.settings.show_minimap = !on;
+        self.save_settings();
+    }
+
+    fn row_width(&self) -> f32 {
+        let map = if self.has_map() { icon::HIT + space::XS } else { 0.0 };
+        let load = if self.settings.blocks.load.show_load { space::XS + monitor::ONE } else { 0.0 };
+        map + 3.0 * (icon::HIT + space::XS) + ZOOM + load
+    }
+
+    fn map_button(&mut self, ui: &mut Ui) {
+        if !self.has_map() {
+            return;
+        }
+        let tip = self.tip(Action::Minimap);
+        if Button::icon(Icon::Map, &tip).on(self.corner.open).show(ui).clicked() {
+            self.corner.open = !self.corner.open;
+            ui.ctx().request_repaint();
+        }
+    }
+
+    fn zoom_buttons(&mut self, ui: &mut Ui) {
+        if icon_button(ui, Icon::Minus, &self.tip(Action::ZoomOut)).clicked() {
+            self.zoom_by(0.8);
+        }
+        let zoom = format!("{:.0}%", self.doc.current().camera.zoom * 100.0);
+        let real = Button::quiet(&zoom).at_least(vec2(ZOOM, icon::HIT)).tip("Zoom to 100%");
+        if real.show(ui).clicked() {
+            self.zoom_by(1.0 / self.doc.current().camera.zoom);
+        }
+        if icon_button(ui, Icon::Plus, &self.tip(Action::ZoomIn)).clicked() {
+            self.zoom_by(1.25);
+        }
+        if icon_button(ui, Icon::Fit, &self.tip(Action::FitAll)).clicked() {
+            self.fit_all();
+        }
     }
 
     fn minimap(&mut self, ui: &mut Ui, size: Vec2) {
@@ -70,9 +181,9 @@ impl App {
         // Moving the view changes what the map must show. Refitting it under a held pointer would
         // move the view again, faster and faster.
         let pointer = r.interact_pointer_pos();
-        let pressed = pointer.is_some() && self.minimap_hold.is_none();
-        let map = self.minimap_hold.unwrap_or(fitted);
-        self.minimap_hold = pointer.map(|_| map);
+        let pressed = pointer.is_some() && self.corner.hold.is_none();
+        let map = self.corner.hold.unwrap_or(fitted);
+        self.corner.hold = pointer.map(|_| map);
         let place = |r: geo::Rect| {
             let s = map.rect_to_screen(r);
             Rect::from_min_size(

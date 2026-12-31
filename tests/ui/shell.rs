@@ -1,5 +1,7 @@
 //! The bars around the canvas: their places, attention counts and queue, minimap, marks at the edges.
 
+mod compact;
+
 use std::time::{Duration, Instant};
 
 use eframe::egui::epaint::Shape;

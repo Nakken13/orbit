@@ -120,7 +120,8 @@ impl App {
         let middle = window.center().x.min(right - half).max(left + half);
         let at = vec2(middle - window.center().x, bar::EDGE);
 
-        strip(ctx, "attention", Align2::CENTER_TOP, at, |ui| {
+        let opacity = self.opacity(ctx, "attention");
+        strip(ctx, "attention", Align2::CENTER_TOP, at, opacity, |ui| {
             for c in &alerts {
                 self.count_button(ui, c, words, queue);
             }

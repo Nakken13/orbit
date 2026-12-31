@@ -2,7 +2,7 @@
 
 use eframe::egui::{Align2, Context, RichText, Ui, vec2};
 
-use super::{area, divider, strip};
+use super::{area, compact, divider, strip};
 use crate::app::App;
 use crate::app::canvas::Menu;
 use crate::app::controls::{icon_button, icon_label_button, menu};
@@ -13,7 +13,8 @@ use crate::theme::{self, bar, space};
 
 impl App {
     pub(super) fn top_right(&mut self, ctx: &Context) {
-        strip(ctx, "tools", Align2::RIGHT_TOP, vec2(-bar::EDGE, bar::EDGE), |ui| {
+        let opacity = self.opacity(ctx, "tools");
+        strip(ctx, "tools", Align2::RIGHT_TOP, vec2(-bar::EDGE, bar::EDGE), opacity, |ui| {
             // The history of events goes between them (`e12-timeline-panel`).
             for (icon, action) in [(Icon::Search, Action::Palette), (Icon::Settings, Action::Settings)] {
                 if icon_button(ui, icon, &self.tip(action)).clicked() {
@@ -36,10 +37,18 @@ impl App {
         let half = area(ctx, "toolbar", Align2::CENTER_BOTTOM).map_or(0.0, |r| r.width() / 2.0);
         let most = area(ctx, "minimap", Align2::RIGHT_BOTTOM).map_or(middle, |r| r.left() - space::S - half);
         let at = vec2((most - middle).min(0.0), -bar::EDGE);
-        strip(ctx, "toolbar", Align2::CENTER_BOTTOM, at, |ui| {
+        // Icons only, and what the menu also has is left to it.
+        let small = compact(ctx);
+        let opacity = self.opacity(ctx, "toolbar");
+        strip(ctx, "toolbar", Align2::CENTER_BOTTOM, at, opacity, |ui| {
             let label = if selected { "New" } else { "New terminal" };
             let tip = self.tip(Action::NewTerminal);
-            if icon_label_button(ui, Icon::Plus, theme::TEXT, label, &tip).clicked() {
+            let new = if selected && small {
+                icon_button(ui, Icon::Plus, &tip)
+            } else {
+                icon_label_button(ui, Icon::Plus, theme::TEXT, label, &tip)
+            };
+            if new.clicked() {
                 self.actions.push(Action::NewTerminal);
             }
             if !selected {
@@ -55,7 +64,8 @@ impl App {
             let terminals = ids.iter().filter(|id| w.session(id).is_some()).count();
             if n > 1 {
                 ui.add_space(space::S);
-                ui.label(RichText::new(format!("{n} selected")).color(theme::SECONDARY));
+                let count = if small { n.to_string() } else { format!("{n} selected") };
+                ui.label(RichText::new(count).color(theme::SECONDARY));
                 ui.add_space(space::XS);
                 if icon_button(ui, Icon::Grid, "Arrange in a grid").clicked() {
                     self.arrange(Arrange::Grid);
@@ -73,7 +83,9 @@ impl App {
             if icon_button(ui, Icon::Group, &self.tip(Action::Group)).clicked() {
                 self.group_selection();
             }
-            if icon_button(ui, Icon::Copy, &self.tip(Action::Duplicate)).clicked() {
+            // More has it too, but there is no More for several.
+            let duplicate = !small || n > 1;
+            if duplicate && icon_button(ui, Icon::Copy, &self.tip(Action::Duplicate)).clicked() {
                 self.duplicate(&ids);
             }
             if n == 1 {
@@ -86,7 +98,13 @@ impl App {
                 }
                 menu(&r, |ui| self.context_menu(ui));
             }
-            if icon_button(ui, Icon::Close, &self.tip(Action::CloseTerminal)).clicked() {
+            let tip = self.tip(Action::CloseTerminal);
+            let close = if n > 1 {
+                icon_label_button(ui, Icon::Close, theme::SECONDARY, &n.to_string(), &tip)
+            } else {
+                icon_button(ui, Icon::Close, &tip)
+            };
+            if close.clicked() {
                 self.request_close(ids);
             }
         });
