@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{Content, Object};
+use super::{Content, MAX_TEXT, Object};
 use crate::geometry::Rect;
 
 /// Most objects of one copy.
@@ -27,6 +27,14 @@ struct Copied {
     content: Content,
 }
 
+/// What this build cannot read is no longer than a text may be. A text over the limit is such a content.
+fn fits(content: &Content) -> bool {
+    match content {
+        Content::Text { .. } => true,
+        Content::Unknown(raw) => raw.json().len() <= MAX_TEXT,
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refusal {
     /// Not a text of Orbit, or a damaged one.
@@ -39,8 +47,10 @@ pub enum Refusal {
 pub fn encode<'a>(objects: impl Iterator<Item = &'a Object>) -> Option<String> {
     let copy = |o: &Object| Copied { rect: o.rect, content: o.content.clone() };
     let clip = Clip { orbit_objects: VERSION, objects: objects.map(copy).collect() };
-    let text = serde_json::to_string(&clip).ok()?;
-    (clip.objects.len() <= MAX_COPIED && text.len() <= MAX_BYTES).then_some(text)
+    if clip.objects.len() > MAX_COPIED || !clip.objects.iter().all(|o| fits(&o.content)) {
+        return None;
+    }
+    serde_json::to_string(&clip).ok().filter(|t| t.len() <= MAX_BYTES)
 }
 
 /// Objects with an identity of their own, in the order of the copy.
@@ -60,7 +70,7 @@ pub fn decode(text: &str) -> Result<Vec<Object>, Refusal> {
         return Err(Refusal::Newer);
     }
     let clip: Clip = serde_json::from_str(text).map_err(|_| Refusal::Foreign)?;
-    if clip.objects.len() > MAX_COPIED {
+    if clip.objects.len() > MAX_COPIED || !clip.objects.iter().all(|o| fits(&o.content)) {
         return Err(Refusal::TooLarge);
     }
     if clip.objects.is_empty() || clip.objects.iter().any(|o| !o.rect.is_valid()) {
@@ -72,7 +82,7 @@ pub fn decode(text: &str) -> Result<Vec<Object>, Refusal> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::objects::{MAX_TEXT, Text};
+    use crate::objects::Text;
 
     fn note(text: &str) -> Object {
         let content = Content::Text { text: Text::new(text).unwrap() };
@@ -101,5 +111,8 @@ mod tests {
         assert_eq!(encode(std::iter::repeat_n(&one, MAX_COPIED + 1)), None);
         let long = note(&"x".repeat(MAX_TEXT));
         assert_eq!(encode(std::iter::repeat_n(&long, 600)), None, "over 32 MB");
+        // A text over the limit is not a text to this build, and would be kept as it is.
+        let longer = encode([&long].into_iter()).unwrap().replacen("xx", "xxx", 1);
+        assert!(decode(&longer) == Err(Refusal::TooLarge));
     }
 }

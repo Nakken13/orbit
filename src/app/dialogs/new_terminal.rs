@@ -59,7 +59,7 @@ impl App {
     }
 
     pub(in crate::app) fn open_new_at(&mut self, at: geo::Point, kind: Kind) {
-        self.open_new_of(kind, None);
+        self.open_new_of(kind, self.doc.current().group_at(at).map(|g| g.id.clone()));
         if let Some(Dialog::New(n)) = &mut self.dialog {
             n.near = Some(at);
         }
@@ -402,7 +402,7 @@ impl App {
         let mut near = n.near;
         if let Some(g) = n.group.as_ref().and_then(|g| w.group(g)) {
             s.group = Some(g.id.clone());
-            near = Some(g.rect.center());
+            near = near.filter(|p| g.rect.contains(*p)).or(Some(g.rect.center()));
         }
         if let Some(near) = near {
             let taken: Vec<_> = w.items().map(|i| i.rect()).collect();

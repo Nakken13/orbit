@@ -526,6 +526,18 @@ mod clipboard {
     }
 
     #[test]
+    fn a_copy_says_that_it_leaves_terminals_out() {
+        let mut ui = Ui::new();
+        let t = ui.add("t", &["idle"], 100.0);
+        let a = note(&mut ui, "a", 600.0, 100.0);
+        ui.app.test_clipboard = Some("before".into());
+        assert_eq!(copied(&mut ui, vec![t.clone()]), "before");
+        ui.wait_text("Terminals cannot be copied");
+        assert!(copied(&mut ui, vec![t, a]).contains("orbit_objects"));
+        ui.wait_text("Copied without the terminals");
+    }
+
+    #[test]
     fn a_text_that_orbit_did_not_copy_changes_nothing() {
         let mut ui = Ui::new();
         let a = note(&mut ui, "a", 600.0, 100.0);
@@ -626,6 +638,29 @@ mod create {
         assert_eq!(w.sessions.len(), 2);
         let r = w.sessions.last().unwrap().rect;
         assert!(r.contains(point(FREE.x.into(), FREE.y.into())), "{r:?}");
+    }
+
+    #[test]
+    fn what_is_made_in_a_group_belongs_to_it() {
+        for entry in ["Terminal", "Note"] {
+            let mut ui = Ui::new();
+            ui.add("t", &["idle"], 100.0);
+            ui.app.settings.default_kind = orbit::model::Kind::Cmd;
+            let g = Group::new("Release", Rect::new(700.0, 100.0, 800.0, 700.0));
+            ui.app.doc.current_mut().groups.push(g.clone());
+            double_click(&mut ui, FREE);
+            ui.settle();
+            let near = |p: &Pos2| p.distance(FREE) < 200.0;
+            ui.click(ui.texts(entry).into_iter().find(near).unwrap());
+            ui.settle();
+            if entry == "Terminal" {
+                ui.click_text("Open");
+            }
+            let w = ui.app.doc.current();
+            let made = w.items().find(|i| i.group().is_some()).expect(entry);
+            assert_eq!(made.group(), Some(g.id.as_str()), "{entry}");
+            assert!(made.rect().contains(point(FREE.x.into(), FREE.y.into())), "{entry}");
+        }
     }
 
     #[test]

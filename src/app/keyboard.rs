@@ -47,9 +47,10 @@ impl App {
         self.editing.as_ref().filter(|_| self.dialog.is_none()).map(|e| e.id.clone())
     }
 
-    /// Whether what is copied and pasted is for the canvas: no terminal is active and no text is edited.
+    /// Whether what is copied and pasted is for the canvas: no terminal can be typed in, and no text is
+    /// edited. An active terminal that is out of view or too small does not count.
     pub(super) fn canvas_has_keyboard(&self) -> bool {
-        self.active.is_none()
+        !self.expects_text()
             && self.editing.is_none()
             && self.dialog.is_none()
             && !self.inspector.keys.holds
@@ -99,6 +100,24 @@ impl App {
         self.active.as_ref().is_some_and(|id| {
             self.camera_flying() || self.live.get(id).is_some_and(|l| l.detail == Some(Detail::Interactive))
         })
+    }
+
+    /// While an object is edited, its control reads a text only after a press in the same frame has ended
+    /// the edit. What comes after a change from typing to a press, or back, waits for the next frame.
+    pub(super) fn keep_order(&mut self, ctx: &egui::Context, events: &mut Vec<Event>) {
+        events.splice(0..0, std::mem::take(&mut self.later));
+        if self.editing.is_none() {
+            return;
+        }
+        let first = |of: fn(&Event) -> bool| events.iter().position(of);
+        let typed = first(|e| {
+            matches!(e, Event::Key { pressed: true, .. } | Event::Text(_) | Event::Ime(_) | Event::Paste(_))
+        });
+        let pressed = first(|e| matches!(e, Event::PointerButton { pressed: true, .. }));
+        if let (Some(typed), Some(pressed)) = (typed, pressed) {
+            self.later = events.split_off(typed.max(pressed));
+            ctx.request_repaint();
+        }
     }
 
     pub(super) fn route_keyboard(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
@@ -158,11 +177,18 @@ impl App {
                     let repeats = match a {
                         Action::ZoomIn | Action::ZoomOut => true,
                         // Text goes on in a terminal. Objects would pile up.
-                        Action::Paste => self.active.is_some(),
+                        Action::Paste => !self.canvas_has_keyboard(),
                         _ => false,
                     };
                     if first.is_none() || repeats {
-                        self.actions.push(a);
+                        match a {
+                            // The control that edits a text has its own copy and paste.
+                            Action::Copy if edited.is_some() => kept.push(Event::Copy),
+                            Action::Paste if edited.is_some() => {
+                                kept.extend(self.clipboard_text().map(Event::Paste));
+                            }
+                            a => self.actions.push(a),
+                        }
                     }
                     continue;
                 }
@@ -176,6 +202,18 @@ impl App {
                     continue;
                 }
                 swallow_text = false;
+            }
+            if let Event::Ime(ImeEvent::Preedit { .. }) = &e {
+                self.composing = Some(taker.clone());
+            }
+            if let Event::Ime(ImeEvent::Commit(text)) = &e
+                && let Some(begun) = self.composing.take().filter(|t| *t != taker)
+            {
+                // A click has moved the keyboard since. The control of an object is gone then.
+                if let Taker::Terminal(id) = begun {
+                    self.send(&id, text.as_bytes());
+                }
+                continue;
             }
             match (&target, e) {
                 (Some(id), e) => {

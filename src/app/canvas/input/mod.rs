@@ -232,6 +232,9 @@ impl App {
                 self.begin_move(at, Held::Group(id, rect), frames);
             }
             Hit::Edge(id, edge) => {
+                if self.doc.current().object(&id).is_some() {
+                    self.active = None;
+                }
                 if !self.selection.contains(&id) {
                     self.select_only(&id);
                 }
@@ -254,6 +257,8 @@ impl App {
         self.selected_group = None;
         if let Some(i) = self.selection.iter().position(|s| *s == id) {
             self.selection.remove(i);
+            // The keys are for what is still selected.
+            self.active.take_if(|a| *a == id);
         } else {
             self.selection.push(id);
         }

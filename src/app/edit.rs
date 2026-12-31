@@ -170,11 +170,16 @@ impl App {
         self.touch();
     }
 
-    /// Puts new objects above everything else, the last one highest.
+    /// Puts new objects above everything else, the last one highest. One without a group joins the group
+    /// that it lies in.
     pub(super) fn add_objects(&mut self, objects: Vec<Object>) {
         self.edit_layout(|w| {
-            let groups: HashSet<String> = objects.iter().filter_map(|o| o.group.clone()).collect();
-            objects.into_iter().for_each(|o| w.add_object(o));
+            let mut groups = HashSet::new();
+            for mut o in objects {
+                o.group = o.group.or_else(|| w.group_at(o.rect.center()).map(|g| g.id.clone()));
+                groups.extend(o.group.clone());
+                w.add_object(o);
+            }
             groups.iter().for_each(|g| w.fit_group(g));
         });
     }

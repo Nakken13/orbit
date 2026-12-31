@@ -28,10 +28,15 @@ impl App {
 
     /// For an action that has another name in this place.
     fn item_as(&mut self, ui: &mut Ui, label: &str, a: Action) {
-        let shortcut = self.settings.shortcut(a).map(|s| s.to_string());
-        if Entry::new(label).shortcut(shortcut).show(ui).clicked() {
+        if self.chosen(ui, label, a) {
             self.actions.push(a);
         }
+    }
+
+    /// Entry with the shortcut of an action, for a menu that already says what the action is for.
+    fn chosen(&self, ui: &mut Ui, label: &str, a: Action) -> bool {
+        let shortcut = self.settings.shortcut(a).map(|s| s.to_string());
+        Entry::new(label).shortcut(shortcut).show(ui).clicked()
     }
 
     /// What can be made at a place. The first entry has the keyboard when the menu `opens`.
@@ -57,8 +62,7 @@ impl App {
     fn canvas_menu(&mut self, ui: &mut Ui) {
         self.item(ui, Action::NewTerminal);
         // Not the action, which would paste into a terminal that is still active.
-        let shortcut = self.settings.shortcut(Action::Paste).map(|s| s.to_string());
-        if Entry::new("Paste").shortcut(shortcut).show(ui).clicked() {
+        if self.chosen(ui, Action::Paste.label(), Action::Paste) {
             self.paste_objects();
         }
         self.item(ui, Action::FitAll);
@@ -88,8 +92,13 @@ impl App {
         if running {
             // Its menu keeps the keyboard.
             self.active = Some(id.to_owned());
-            self.item(ui, Action::Copy);
-            self.item(ui, Action::Paste);
+            // Also when it is too small to be typed in, where the actions are for the canvas.
+            if self.chosen(ui, Action::Copy.label(), Action::Copy) {
+                self.copy_text(id);
+            }
+            if self.chosen(ui, Action::Paste.label(), Action::Paste) {
+                self.paste_into(id.to_owned());
+            }
             if Entry::new("Select all").show(ui).clicked()
                 && let Some(t) = self.terminal(id)
             {

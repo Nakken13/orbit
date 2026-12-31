@@ -211,6 +211,10 @@ pub struct App {
     focused: bool,
     /// Keys that are down.
     keys_down: HashMap<egui::Key, keyboard::Taker>,
+    /// Who had the keyboard when the input method began a word.
+    composing: Option<keyboard::Taker>,
+    /// Input that waits for the next frame.
+    later: Vec<egui::Event>,
     /// Events of the next frame that `route_keyboard` has already seen.
     routed: usize,
     /// The kind of dialog drawn in the last frame.
@@ -307,6 +311,8 @@ impl App {
             animated: true,
             focused: false,
             keys_down: HashMap::new(),
+            composing: None,
+            later: Vec::new(),
             routed: 0,
             drawn_dialog: None,
             style: None,
@@ -580,7 +586,8 @@ impl App {
 impl eframe::App for App {
     fn raw_input_hook(&mut self, ctx: &Context, input: &mut egui::RawInput) {
         // When eframe cannot draw, it keeps its input and brings it here again with what came since.
-        let new = input.events.split_off(self.routed.min(input.events.len()));
+        let mut new = input.events.split_off(self.routed.min(input.events.len()));
+        self.keep_order(ctx, &mut new);
         let seen = std::mem::replace(&mut input.events, new);
         self.route_keyboard(ctx, input);
         input.events.splice(0..0, seen);

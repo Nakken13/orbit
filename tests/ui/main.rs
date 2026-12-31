@@ -141,6 +141,11 @@ impl Ui {
             app.ui(ui, frame);
         });
         output.textures_delta.clear();
+        for c in output.platform_output.commands {
+            if let egui::OutputCommand::CopyText(text) = c {
+                self.app.test_clipboard = Some(text);
+            }
+        }
         self.next_frame = output.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
         self.shapes = output.shapes;
     }

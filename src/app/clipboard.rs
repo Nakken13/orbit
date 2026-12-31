@@ -9,13 +9,17 @@ use crate::objects::clip::{self, Refusal};
 impl App {
     /// Copies the text selected in the active terminal, or the selected objects.
     pub(super) fn copy(&mut self) {
-        if self.canvas_has_keyboard() {
-            self.copy_objects();
-            return;
+        match self.active.clone() {
+            _ if self.canvas_has_keyboard() => self.copy_objects(),
+            Some(id) => self.copy_text(&id),
+            None => {}
         }
-        let text = self.active.as_ref().and_then(|id| self.live.get(id)?.term.as_ref()?.selected_text());
-        if let Some(t) = text {
-            self.set_clipboard(t);
+    }
+
+    /// Copies the text selected in this terminal.
+    pub(super) fn copy_text(&mut self, id: &str) {
+        if let Some(text) = self.terminal(id).and_then(|t| t.selected_text()) {
+            self.set_clipboard(text);
         }
     }
 
@@ -50,11 +54,20 @@ impl App {
             _ => None,
         };
         let objects: Vec<_> = self.doc.current().stack().into_iter().filter_map(chosen).collect();
+        let terminals = self.doc.current().sessions.iter().any(|s| self.selection.contains(&s.id));
         if objects.is_empty() {
+            if terminals {
+                self.info("Terminals cannot be copied. Duplicate makes another one");
+            }
             return;
         }
         match clip::encode(objects.iter()) {
-            Some(text) => self.set_clipboard(text),
+            Some(text) => {
+                self.set_clipboard(text);
+                if terminals {
+                    self.info("Copied without the terminals");
+                }
+            }
             None => self.error("These objects are too large to copy together"),
         }
     }
@@ -82,18 +95,22 @@ impl App {
         }
         self.selection = objects.iter().map(|o| o.id.clone()).collect();
         self.selected_group = None;
+        self.active = None;
         self.add_objects(objects);
         self.reveal_area(to);
     }
 
-    /// Pastes into the active terminal, or places copied objects on the canvas. Text that a shell
-    /// would run line by line asks first.
+    /// Pastes into the active terminal, or places copied objects on the canvas.
     pub(super) fn paste(&mut self) {
-        if self.canvas_has_keyboard() {
-            self.paste_objects();
-            return;
+        match self.active.clone() {
+            _ if self.canvas_has_keyboard() => self.paste_objects(),
+            Some(id) => self.paste_into(id),
+            None => {}
         }
-        let Some(id) = self.active.clone() else { return };
+    }
+
+    /// Text that a shell would run line by line asks first.
+    pub(super) fn paste_into(&mut self, id: String) {
         let Some(text) = self.clipboard_text() else { return };
         let Some(t) = self.terminal(&id) else { return };
         let mode = t.mode();

@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::geometry::{Camera, Rect, bounds};
+use crate::geometry::{Camera, Point, Rect, bounds};
 use crate::objects::Object;
 use crate::persist::{Saved, Step};
 use crate::platform::{is_uuid, uuid_v4};
@@ -221,6 +221,11 @@ impl Workspace {
     pub fn group(&self, id: &str) -> Option<&Group> {
         self.groups.iter().find(|g| g.id == id)
     }
+    /// The smallest open group around a point.
+    pub fn group_at(&self, p: Point) -> Option<&Group> {
+        let around = self.groups.iter().filter(|g| !g.collapsed && g.rect.contains(p));
+        around.min_by(|a, b| (a.rect.w * a.rect.h).total_cmp(&(b.rect.w * b.rect.h)))
+    }
     pub fn group_mut(&mut self, id: &str) -> Option<&mut Group> {
         self.groups.iter_mut().find(|g| g.id == id)
     }
@@ -368,13 +373,8 @@ impl Workspace {
 
     /// Assigns a session or an object to the expanded group under its centre, if any.
     pub fn regroup(&mut self, id: &str) {
-        let Some(center) = self.items().find(|i| i.id() == id).map(|i| i.rect().center()) else { return };
-        let target = self
-            .groups
-            .iter()
-            .filter(|g| !g.collapsed && g.rect.contains(center))
-            .min_by(|a, b| (a.rect.w * a.rect.h).total_cmp(&(b.rect.w * b.rect.h)))
-            .map(|g| g.id.clone());
+        let Some(center) = self.item(id).map(|i| i.rect().center()) else { return };
+        let target = self.group_at(center).map(|g| g.id.clone());
         if let Some((_, _, group)) = self.frames_mut().find(|(i, ..)| *i == id) {
             *group = target;
         }
