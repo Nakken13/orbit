@@ -150,7 +150,7 @@ impl App {
         let q = Question {
             title,
             listed: ids.iter().filter_map(|id| self.doc.current().session(id)).collect(),
-            consequence: "What they printed is lost. Files are not touched.".into(),
+            consequence: "The output is lost. Files are not touched.".into(),
             action: "Close",
         };
         let Some(yes) = self.ask(ctx, &q) else { return Outcome::Keep };
