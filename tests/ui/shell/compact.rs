@@ -194,7 +194,7 @@ fn the_small_toolbar_has_icons_and_leaves_duplicate_to_its_menu() {
     assert!(small.width() < wide - 32.0, "{} {wide}", small.width());
     ui.click(small.right_center() - vec2(19.0 + 32.0, 0.0));
     ui.settle();
-    assert_eq!(ui.texts("Duplicate").len(), 1, "in More");
+    assert_eq!(ui.texts("Duplicate terminal").len(), 1, "in More");
     ui.key(Key::Escape, Modifiers::NONE);
 
     // There is no such menu for several.
