@@ -140,14 +140,15 @@ impl App {
         };
         let chosen: Vec<_> = w.shown_items().filter(selected).collect();
         let area = bounds(chosen.iter().map(Item::rect));
-        let away = |i: &&Item<'_>| {
+        let hidden = |i: &&Item<'_>| {
             self.canvas.arranging.away.iter().any(|id| id == i.id()) && !i.rect().intersects(&view)
         };
-        let (ids, middles): (Vec<_>, Vec<_>) = chosen
-            .iter()
-            .filter(away)
-            .map(|i| (i.id().to_owned(), self.screen_rect(i.rect()).center()))
-            .unzip();
+        let away: Vec<_> = chosen.iter().filter(hidden).collect();
+        let ids = away.iter().map(|i| i.id().to_owned()).collect();
+        // While the camera moves, some of them may still be on the screen.
+        let now = w.camera.visible(self.view.w, self.view.h);
+        let gone = away.iter().filter(|i| !i.rect().intersects(&now));
+        let middles: Vec<_> = gone.map(|i| self.screen_rect(i.rect()).center()).collect();
         let mut clicked = false;
         for (i, mark) in self.marks(&middles).into_iter().enumerate() {
             let place = Rect::from_center_size(mark.at, Vec2::splat(icon::HIT));

@@ -378,6 +378,8 @@ fn what_is_out_of_the_view_that_the_camera_flies_to_is_marked() {
     ui.app.trigger(Action::Arrange);
     ui.frame(vec![]);
     assert!(ui.app.marked().contains(&ids[5]), "{:?}", ui.app.marked());
+    assert!(ui.sees(ui.rect(&ids[5])));
+    assert_eq!(mark_at(&ui), None, "not over what is still on the screen");
 }
 
 #[test]
