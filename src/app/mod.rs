@@ -129,10 +129,14 @@ impl Live {
 
     /// A session that did not even get to its start.
     fn failed(run: u64, why: String) -> Self {
+        Self { failure: Some(why), ..Self::new(run) }
+    }
+
+    fn new(run: u64) -> Self {
         Self {
             run,
             term: None,
-            failure: Some(why),
+            failure: None,
             mesh: MeshCache::default(),
             detail: None,
             epoch: 0,
@@ -162,6 +166,7 @@ pub struct App {
     live: HashMap<String, Live>,
     /// Closed terminals whose process has not ended yet. Quitting waits for them.
     closing: Vec<Box<Terminal>>,
+    again: sessions::Again,
     runs: u64,
     hub: Option<Arc<Hub>>,
     git: GitCache,
@@ -281,6 +286,7 @@ impl App {
             dirty_since: None,
             live: HashMap::new(),
             closing: Vec::new(),
+            again: sessions::Again::default(),
             runs: 0,
             hub,
             cli: CliState::Searching,
@@ -594,6 +600,7 @@ impl App {
     fn advance(&mut self, focused: bool) {
         self.receive();
         self.track_sessions(focused);
+        self.step_restarts();
         self.step_launch();
         self.closing.retain(|t| t.pty().is_running());
     }
