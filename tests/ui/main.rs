@@ -8,6 +8,7 @@ mod controls;
 mod feedback;
 mod keyboard;
 mod look;
+mod mission;
 mod session;
 mod shell;
 

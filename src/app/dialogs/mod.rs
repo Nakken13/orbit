@@ -14,6 +14,7 @@ use eframe::egui::{self, Context, Id, RichText, Ui};
 
 use super::chrome::notices::Notice;
 use super::controls::let_go;
+use super::mission::Mission;
 use super::widgets::{hint, panel};
 use super::{App, Msg};
 use crate::theme::{self, radius, size, space};
@@ -36,6 +37,7 @@ pub enum Dialog {
     DeleteTemplate(usize),
     Paste { id: String, text: String },
     Palette(Palette),
+    Mission(Box<Mission>),
     Settings(Tab),
     Worktrees(Box<Trees>),
     GroupFolder(String),
@@ -96,6 +98,7 @@ impl App {
             Dialog::DeleteTemplate(i) => self.delete_template_dialog(ctx, *i),
             Dialog::Paste { id, text } => self.paste_dialog(ctx, id, text),
             Dialog::Palette(p) => self.palette(ctx, p),
+            Dialog::Mission(m) => self.mission(ctx, m),
             Dialog::Settings(tab) => self.settings_dialog(ctx, tab),
             Dialog::Worktrees(t) => self.worktree_dialog(ctx, t),
             Dialog::Restore => self.restore_dialog(ctx),

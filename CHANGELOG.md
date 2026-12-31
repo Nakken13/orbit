@@ -11,6 +11,7 @@ What changes for the user, newest first. Nothing has been released yet: Orbit is
 - Double-click the name in the header of a terminal to change it.
 - A bell in the header when a program rang while you were typing elsewhere.
 - An inspector, with Ctrl+Shift+O, from the header or from the menu of a terminal: state and who reported it, last events, folder, branch, conversation, model and processes. A click copies a value.
+- Mission Control, with Ctrl+Shift+E: every session of every workspace in one list, with its state, project, activity, waiting time and last event. Filter it, look at a terminal without leaving yours, go to it, acknowledge or snooze it.
 - Up to three notices show at once. Errors stay until you dismiss them, and a failed save offers Try again.
 - Deleting a template asks first.
 - Several terminals start two at a time, with their progress, the reason of each failure, cancel and retry. Settings change both limits.

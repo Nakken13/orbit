@@ -7,6 +7,7 @@ mod inspector;
 mod launch;
 mod menus;
 mod messages;
+mod mission;
 mod objects;
 pub mod programs;
 mod start;
@@ -63,6 +64,7 @@ pub fn all() -> impl Iterator<Item = &'static Scene> {
         objects::SCENES,
         inspector::SCENES,
         launch::SCENES,
+        mission::SCENES,
         menus::SCENES,
         dialogs::SCENES,
         controls::SCENES,

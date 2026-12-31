@@ -22,6 +22,7 @@
 | `src/app/{keyboard,status,widgets}.rs` | Keyboard owner; session states shown to the user; painting helpers |
 | `src/app/inspector.rs` | Panel about the selected session. `SLOTS` takes the sections of other features |
 | `src/app/composer/` | Starting several sessions: follows the queue (`mod`), its line and list (`panel`) |
+| `src/app/mission/` | Mission Control: keys and actions (`mod`), filters and a stable order (`list`), drawing (`panel`) |
 | `src/app/controls/` | Buttons, fields, choices, menus, lists and parts of forms with all their states, and the ring of the keyboard |
 | `src/app/objects/` | What a kind of object draws and edits (`Face`, `Editor`), one file per kind; the edited object (`editing`) |
 | `src/app/canvas/` | Order of drawing (`mod`), terminal frames (`card/`), pointer input (`input/`), frames of groups and objects (`frames`) |
@@ -58,6 +59,9 @@ and optional toasts. This runs on pipe threads, so it works while minimized. Ter
 inspected to guess a state. `src/claude/EVENTS.md` gives the decision for each Claude Code event. When settings
 turn hooks off, `policy.rs` finds out and the session is Unknown with the reason. What happened, as opposed to
 the current state, goes to `Hub::feed`, a bounded list that any number of readers follow at their own pace.
+
+Mission Control is a dialog, so no terminal has the keyboard while it is open. It reads the states and writes only
+acknowledgements and snoozes. The order of its rows is made when it opens, for a new filter and on request.
 
 Closing: the console is closed, the program gets a grace period, then only its own process is ended.
 Quitting waits for terminals that are still closing.
