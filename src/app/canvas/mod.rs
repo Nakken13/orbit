@@ -13,7 +13,7 @@ use eframe::egui::{self, Painter, Pos2, Rect, Sense, Shape, Ui, Vec2, pos2, vec2
 
 use super::App;
 use super::controls::{context_menu, menu_at};
-use crate::geometry::{self as geo, point};
+use crate::geometry::{self as geo, Camera, point};
 use crate::git::conflicts::Conflicts;
 use crate::model::{Item, Session};
 use crate::objects::Object;
@@ -85,12 +85,12 @@ fn world(p: Pos2) -> geo::Point {
 
 impl App {
     pub(super) fn screen_rect(&self, r: geo::Rect) -> Rect {
-        self.to_screen()(r)
+        self.to_screen(self.doc.current().camera)(r)
     }
 
     /// Places many frames on whole pixels of the screen.
-    fn to_screen(&self) -> impl Fn(geo::Rect) -> Rect + use<> {
-        let (camera, ppp) = (self.doc.current().camera, self.ctx.pixels_per_point());
+    fn to_screen(&self, camera: Camera) -> impl Fn(geo::Rect) -> Rect + use<> {
+        let ppp = self.ctx.pixels_per_point();
         move |r| {
             let snap = |v: f32| (v * ppp).round() / ppp;
             let r = to_egui(camera.rect_to_screen(r));
@@ -190,7 +190,7 @@ impl App {
 
     /// Back to front. Objects out of view are left out; sessions there still have a status to follow.
     fn visible(&self, area: Rect) -> Vec<Shown> {
-        let (w, screen) = (self.doc.current(), self.to_screen());
+        let (w, screen) = (self.doc.current(), self.to_screen(self.doc.current().camera));
         let items = w.stack().into_iter().filter(|i| !w.is_collapsed(i.group()));
         let selected: HashSet<&String> = self.selection.iter().collect();
         let copy = |i: Item<'_>| match i {

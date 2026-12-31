@@ -36,7 +36,7 @@ What changes for the user, newest first. Nothing has been released yet: Orbit is
 - An arrangement that would cover other terminals goes to the nearest free place.
 - A second press on the name of a terminal moves the card when the pointer leaves, instead of doing nothing.
 - The bars have two corners instead of three: previous and next view are beside the workspace name, and minimap, zoom and computer load are one panel at the bottom right. New terminal is at the bottom centre, also while something is selected.
-- The bar at the bottom shows the actions of what is selected, and the first one has a word: Focus, Edit, Fit, or Arrange with the names of the four layouts. It moves up when you type under it.
+- The bar at the bottom shows the actions of what is selected, and the first one has a word: Focus, Edit, Fit, or Arrange with its list. It moves up when you type under it.
 - A click on an attention count highlights its sessions and dims the others, without moving the view or the keyboard. Escape or a second click ends it. A right-click visits the sessions in turn, as a click did before.
 - Escape also closes the attention queue when no terminal is in use.
 - Rate limited sessions have a count of their own, and the most urgent counts come first.

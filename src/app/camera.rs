@@ -130,9 +130,14 @@ impl App {
     }
 
     pub fn fit_all(&mut self) {
-        if let Some(b) = self.doc.current().content() {
-            self.fit(b, 24.0);
+        if let Some(to) = self.view_of_all(self.doc.current()) {
+            self.fly_to(to);
         }
+    }
+
+    /// Where Fit all goes.
+    pub(super) fn view_of_all(&self, w: &model::Workspace) -> Option<Camera> {
+        Some(Camera::fitting(w.content()?.expanded(24.0), self.free_view(), 1.0))
     }
 
     /// Fills the window with one terminal. Its grid is unchanged, so the program is undisturbed.

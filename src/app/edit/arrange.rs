@@ -67,13 +67,14 @@ impl App {
     }
 
     pub(in crate::app) fn arrange_entries(&mut self, ui: &mut Ui, scope: &Scope) {
-        let mut chosen = None;
+        let (mut chosen, mut pointed, mut focused) = (None, None, None);
         let mut entry = |app: &mut Self, ui: &mut Ui, label: &str, how: How, blocked: Option<&str>| {
             let keys = app.settings.shortcut(Action::Arrange);
             let keys = keys.filter(|_| how == How::Place(Arrange::Balanced) && *scope == app.arranged());
             let r = Entry::new(label).shortcut(keys.map(|s| s.to_string())).blocked(blocked).show(ui);
-            if blocked.is_none() && (r.hovered() || r.has_focus()) {
-                app.offer_arrangement(how, scope);
+            if blocked.is_none() {
+                pointed = r.hovered().then_some(how).or(pointed);
+                focused = r.has_focus().then_some(how).or(focused);
             }
             if r.clicked() {
                 chosen = Some(how);
@@ -94,6 +95,7 @@ impl App {
             }
             entry(self, ui, "Same size", How::SameSize, (n < 2).then_some("Needs two or more"));
         }
+        self.offer_arrangement(pointed, focused, scope);
         if let Some(how) = chosen {
             if *scope == Scope::All {
                 self.selection.clear();
@@ -104,6 +106,7 @@ impl App {
     }
 
     fn apply_arrangement(&mut self, how: How, scope: &Scope) {
+        self.withdraw_arrangement();
         // What was typed in an object is a step of its own.
         self.end_edit();
         let new = self.result(how, scope);
@@ -118,7 +121,7 @@ impl App {
             return;
         }
         let w = self.doc.current();
-        let view = w.camera.visible(self.view.w, self.view.h);
+        let view = self.heading().visible(self.view.w, self.view.h);
         let away = w.shown_items().filter(|i| old[i.id()] != i.rect() && !i.rect().intersects(&view));
         self.canvas.arranging.away = away.map(|i| i.id().to_owned()).collect();
     }
@@ -211,14 +214,12 @@ impl App {
         }
         put(w, &order.iter().cloned().zip(new).collect());
         let Some(g) = within else {
-            // Like after a drag, what has left its group is no longer part of it.
-            for id in &order {
-                let Some(i) = w.item(id) else { continue };
-                let group = i.group().and_then(|g| w.group(g));
-                if group.is_some_and(|g| !g.rect.contains(i.rect().center())) {
+            // Like after a drag, each one belongs to the group it is in now.
+            order.iter().zip(&old).for_each(|(id, old)| {
+                if w.item(id).is_some_and(|i| i.rect() != *old) {
                     w.regroup(id);
                 }
-            }
+            });
             return;
         };
         let frame = |w: &Workspace| w.group(&g).map(Group::shown).unwrap_or_default();

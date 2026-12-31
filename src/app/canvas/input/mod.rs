@@ -80,7 +80,7 @@ fn has_edges(i: &Item<'_>, r: Rect) -> bool {
 
 impl App {
     pub(super) fn hit(&self, p: Pos2) -> Hit {
-        let (w, screen) = (self.doc.current(), self.to_screen());
+        let (w, screen) = (self.doc.current(), self.to_screen(self.doc.current().camera));
         let top = w.highest(|i| {
             let r = screen(i.rect());
             (r.contains(p) || (r.expand(5.0).contains(p) && has_edges(i, r))) && !w.is_collapsed(i.group())

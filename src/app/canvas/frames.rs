@@ -7,7 +7,7 @@ use crate::app::App;
 use crate::app::objects::face;
 use crate::app::status::{Kind as StatusKind, count};
 use crate::app::widgets::{line, measure, put, text, whole};
-use crate::geometry::{Guide, point};
+use crate::geometry::{Camera, Guide, point};
 use crate::icons;
 use crate::model::{self, GROUP_TITLE, Session};
 use crate::objects::Object;
@@ -18,8 +18,12 @@ const GAP_END: f32 = 4.0;
 
 impl App {
     pub(super) fn group_title_rect(&self, g: &model::Group) -> Rect {
-        let r = self.screen_rect(g.shown());
-        let h = if g.collapsed { r.height() } else { GROUP_TITLE as f32 * self.zoom() };
+        self.group_title_in(g, self.doc.current().camera)
+    }
+
+    pub(super) fn group_title_in(&self, g: &model::Group, camera: Camera) -> Rect {
+        let r = self.to_screen(camera)(g.shown());
+        let h = if g.collapsed { r.height() } else { GROUP_TITLE as f32 * camera.zoom as f32 };
         if h < 22.0 {
             // Too small to hold text: the title sits on top of the frame instead.
             return Rect::from_min_max(pos2(r.left(), r.top() - 22.0), pos2(r.right(), r.top()));

@@ -99,12 +99,14 @@ pub fn arrange_blocks(blocks: &[Block], gap: f64, aspect: f64) -> Vec<Vec<Rect>>
         now.into_iter().chain((1..=columns).map(|c| in_columns(&b.rects, c))).map(|r| draw(b, r)).collect()
     };
     let kept = |s: Shape| if s == Shape::Kept { Shape::Fixed } else { s };
-    let before: Vec<Vec<Drawn>> = blocks.iter().map(|b| ways(b, kept(b.shape))).collect();
-    let after: Vec<Vec<Drawn>> = blocks.iter().map(|b| ways(b, b.shape)).collect();
-    let (Some(now), Some(new)) = (pack(&before, gap, aspect), pack(&after, gap, aspect)) else {
-        return Vec::new();
-    };
-    let (ways, best) = if new.size * WORTH < now.size { (after, new) } else { (before, now) };
+    let mut all: Vec<Vec<Drawn>> = blocks.iter().map(|b| ways(b, kept(b.shape))).collect();
+    let Some(mut best) = pack(&all, gap, aspect) else { return Vec::new() };
+    if blocks.iter().any(|b| b.shape == Shape::Kept) {
+        let after = blocks.iter().map(|b| ways(b, b.shape)).collect::<Vec<_>>();
+        if let Some(new) = pack(&after, gap, aspect).filter(|new| new.size * WORTH < best.size) {
+            (all, best) = (after, new);
+        }
+    }
     let start = bounds(blocks.iter().map(|b| (b.frame)(bounds(b.rects.iter().copied()).unwrap_or_default())))
         .unwrap_or_default();
     let place = |(ways, (way, at)): (&Vec<Drawn>, (usize, Point))| {
@@ -112,7 +114,7 @@ pub fn arrange_blocks(blocks: &[Block], gap: f64, aspect: f64) -> Vec<Vec<Rect>>
         let (dx, dy) = (start.x + at.x - d.frame.x, start.y + at.y - d.frame.y);
         d.rects.iter().map(|r| r.translated(dx, dy)).collect()
     };
-    ways.iter().zip(best.places).map(place).collect()
+    all.iter().zip(best.places).map(place).collect()
 }
 
 struct Packed {
@@ -174,37 +176,46 @@ pub enum Axis {
 }
 
 /// The same gap between the frames of each row, or of each column. The first and the last frame stay, unless
-/// there is no room between them.
+/// there is no room between them. A row that would then cover something else is left as it is.
 pub fn space_evenly(rects: &[Rect], axis: Axis) -> Vec<Rect> {
     if axis == Axis::Vertical {
         let turned: Vec<_> = rects.iter().map(Rect::turned).collect();
         return space_evenly(&turned, Axis::Horizontal).iter().map(Rect::turned).collect();
     }
-    let mut order: Vec<usize> = (0..rects.len()).collect();
-    order.sort_by(|&a, &b| rects[a].y.total_cmp(&rects[b].y));
-    let mut lines: Vec<(f64, Vec<usize>)> = Vec::new();
-    for i in order {
-        match lines.last_mut() {
-            Some((bottom, line)) if rects[i].y < *bottom => {
-                *bottom = bottom.max(rects[i].bottom());
-                line.push(i);
-            }
-            _ => lines.push((rects[i].bottom(), vec![i])),
-        }
-    }
     let mut out = rects.to_vec();
-    for (_, mut line) in lines {
+    for mut line in lines(rects) {
         line.sort_by(|&a, &b| rects[a].x.total_cmp(&rects[b].x));
         let Some(area) = bounds(line.iter().map(|&i| rects[i])).filter(|_| line.len() > 1) else { continue };
         let room = area.w - line.iter().map(|&i| rects[i].w).sum::<f64>();
         let gap = if room < 0.0 { GAP } else { room / (line.len() - 1) as f64 };
+        let before = out.clone();
         let mut x = area.x;
-        for i in line {
+        for &i in &line {
             out[i].x = x;
             x += out[i].w + gap;
         }
+        let covers = |i: usize, j: usize| out[i].intersects(&out[j]) && !before[i].intersects(&before[j]);
+        if line.iter().any(|&i| (0..out.len()).any(|j| i != j && covers(i, j))) {
+            out = before;
+        }
     }
     out
+}
+
+/// Rows in which each frame is beside every other one: the middle of one of the two faces the other.
+fn lines(rects: &[Rect]) -> Vec<Vec<usize>> {
+    let faces = |a: &Rect, b: &Rect| (b.y..=b.bottom()).contains(&a.center().y);
+    let mut order: Vec<usize> = (0..rects.len()).collect();
+    order.sort_by(|&a, &b| rects[a].y.total_cmp(&rects[b].y));
+    let mut lines: Vec<Vec<usize>> = Vec::new();
+    for i in order {
+        let beside = |j: &usize| faces(&rects[i], &rects[*j]) || faces(&rects[*j], &rects[i]);
+        match lines.iter_mut().find(|line| line.iter().all(beside)) {
+            Some(line) => line.push(i),
+            None => lines.push(vec![i]),
+        }
+    }
+    lines
 }
 
 /// All frames in one size. They stay where they are, or are moved apart when they would overlap.
@@ -389,6 +400,50 @@ mod tests {
         assert_eq!(gaps(0), (474.0, 474.0));
         assert_eq!(gaps(3), (GAP, GAP));
         assert!(out.iter().zip(&rects).all(|(a, b)| a.y == b.y));
+    }
+
+    #[test]
+    fn what_is_beside_a_tall_frame_does_not_become_one_row() {
+        let (w, h) = CARD;
+        let tall = Rect::new(0.0, 0.0, w, 2.0 * h + GAP);
+        let beside = [tall, Rect::new(w + GAP, 0.0, w, h), Rect::new(w + GAP, h + GAP, w, h)];
+        assert_eq!(space_evenly(&beside, Axis::Horizontal), beside);
+        let turned = beside.map(|r| r.turned());
+        assert_eq!(space_evenly(&turned, Axis::Vertical), turned);
+    }
+
+    #[test]
+    fn a_frame_that_reaches_into_the_next_row_does_not_join_both() {
+        let mut rects = cards(6, 3);
+        rects[2].x += 600.0;
+        rects[2].h += GAP + 10.0;
+        let out = space_evenly(&rects, Axis::Horizontal);
+        assert_eq!(out[1].x - out[0].right(), out[2].x - out[1].right());
+        assert_eq!(out[3..], rects[3..]);
+    }
+
+    #[test]
+    fn a_row_may_be_aligned_in_the_middle() {
+        let row = [
+            Rect::new(0.0, 0.0, 100.0, 400.0),
+            Rect::new(130.0, 150.0, 100.0, 100.0),
+            Rect::new(500.0, 0.0, 100.0, 400.0),
+        ];
+        assert_eq!(space_evenly(&row, Axis::Horizontal)[1].x, 250.0);
+    }
+
+    #[test]
+    fn equal_gaps_never_cover_anything() {
+        for (n, cols) in [(7, 2), (9, 3), (10, 4), (12, 5)] {
+            let mut rects = cards(n, 1);
+            for (i, r) in rects.iter_mut().enumerate() {
+                (r.w, r.h) = ([816.0, 300.0, 1500.0][i % 3], [558.0, 1140.0, 200.0][(i / 2) % 3]);
+            }
+            let rects = in_columns(&rects, cols);
+            for axis in [Axis::Horizontal, Axis::Vertical] {
+                assert!(free_of_overlap(&space_evenly(&rects, axis)), "{n} in {cols}, {axis:?}");
+            }
+        }
     }
 
     #[test]

@@ -274,6 +274,113 @@ fn projects_stay_together() {
 }
 
 #[test]
+fn everything_arranged_is_shown_as_the_view_will_be() {
+    let mut ui = Ui::new();
+    let ids: Vec<_> = (0..10)
+        .map(|i| {
+            let rect = Rect::new(i as f64 * (CARD.0 + GAP), 0.0, CARD.0, CARD.1);
+            let folder = PathBuf::from("C:/work").join(["shop", "api"][i % 2]);
+            ui.place(&format!("t{i}"), Kind::PowerShell, Some(folder), rect)
+        })
+        .collect();
+    ui.app.doc.current_mut().camera = Camera::default();
+    ui.frame(vec![]);
+    ui.menu_at(pos2(500.0, 800.0));
+    ui.click_text("Arrange all");
+    let entry = ui.texts("By project")[0];
+    ui.frame(vec![Event::PointerMoved(entry)]);
+    ui.settle();
+    let shown = outlines(&ui);
+    assert_eq!((shown.len(), ui.app.doc.current().camera), (10, Camera::default()));
+    ui.click(entry);
+    ui.settle();
+    let camera = ui.app.doc.current().camera;
+    for r in rects(&ui, &ids) {
+        let r = camera.rect_to_screen(r);
+        let at = pos2(r.x as f32, r.y as f32);
+        assert!(shown.iter().any(|s| s.min.distance(at) < 1.0), "{r:?} was not shown in {shown:?}");
+    }
+}
+
+#[test]
+fn a_click_ends_the_preview_at_once() {
+    let mut ui = Ui::new();
+    let ids = [small(&mut ui, "a", 100.0, 100.0), small(&mut ui, "b", 150.0, 420.0)];
+    open(&mut ui, &ids, "Arrange selection");
+    let row = ui.texts("Row")[0];
+    ui.click(row);
+    ui.frame(vec![]);
+    assert_eq!(outlines(&ui), []);
+}
+
+#[test]
+fn the_preview_follows_the_pointer_or_the_keyboard_whichever_came_last() {
+    let mut ui = Ui::new();
+    let ids = [small(&mut ui, "a", 100.0, 100.0), small(&mut ui, "b", 150.0, 420.0)];
+    open(&mut ui, &ids, "Arrange selection");
+    // Side by side, or one above the other.
+    let beside = |ui: &Ui| {
+        let o = outlines(ui);
+        assert_eq!(o.len(), 2);
+        (o[0].min.y - o[1].min.y).abs() < 1.0
+    };
+    let (row, column) = (ui.texts("Row")[0], ui.texts("Column")[0]);
+    ui.tab_to("Column");
+    ui.settle();
+    assert!(!beside(&ui));
+    ui.frame(vec![Event::PointerMoved(row)]);
+    ui.settle();
+    assert!(beside(&ui), "the pointer came last");
+    ui.tab_to("Column");
+    ui.settle();
+    assert!(!beside(&ui), "the keyboard came last");
+    ui.frame(vec![Event::PointerMoved(column)]);
+    ui.tab_to("Row");
+    ui.settle();
+    assert!(beside(&ui));
+}
+
+#[test]
+fn an_arrangement_across_groups_changes_members_like_a_drag() {
+    let mut ui = Ui::new();
+    let a = [small(&mut ui, "a0", 100.0, 100.0), small(&mut ui, "a1", 424.0, 100.0)];
+    let b = [small(&mut ui, "b0", 100.0, 600.0), small(&mut ui, "b1", 424.0, 600.0)];
+    let loose = small(&mut ui, "loose", 1100.0, 110.0);
+    let (ga, _) = (group(&mut ui, "A", &a), group(&mut ui, "B", &b));
+    let group_of = |ui: &Ui, id: &str| ui.app.doc.current().item(id).unwrap().group().map(str::to_owned);
+    let ids = [a[0].clone(), loose.clone(), b[0].clone()];
+    let state = |ui: &Ui| (rects(ui, &ids), ids.each_ref().map(|id| group_of(ui, id)));
+    let before = state(&ui);
+    ui.app.doc.current_mut().session_mut(&a[1]).unwrap().rect.y = 1200.0;
+    choose(&mut ui, &ids, "Row");
+    let w = ui.app.doc.current();
+    for id in &ids {
+        let i = w.item(id).unwrap();
+        let around = w.group_at(i.rect().center()).map(|g| g.id.clone());
+        assert_eq!(i.group().map(str::to_owned), around, "{id}");
+    }
+    assert_eq!(group_of(&ui, &loose), Some(ga), "it is inside the frame now");
+    act(&mut ui, Action::Undo);
+    assert_eq!(state(&ui), before);
+}
+
+#[test]
+fn what_is_out_of_the_view_that_the_camera_flies_to_is_marked() {
+    let mut ui = Ui::new();
+    let at = |i: usize| Rect::new(i as f64 * 1000.0, i as f64 * 100.0, CARD.0, CARD.1);
+    let ids: Vec<_> = (0..6).map(|i| ui.place(&format!("t{i}"), Kind::PowerShell, None, at(i))).collect();
+    act(&mut ui, Action::FitAll);
+    ui.app.settings.reduced_motion = true;
+    ui.settle();
+    ui.app.settings.reduced_motion = false;
+    ui.app.focus_session(&ids[0]);
+    ui.app.select(ids.clone());
+    ui.app.trigger(Action::Arrange);
+    ui.frame(vec![]);
+    assert!(ui.app.marked().contains(&ids[5]), "{:?}", ui.app.marked());
+}
+
+#[test]
 fn a_group_stays_whole_among_the_states() {
     let mut ui = Ui::new();
     let runs = ui.add("runs", &["idle"], 100.0);

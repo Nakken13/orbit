@@ -1,6 +1,6 @@
 //! The result of an arrangement before it is applied, and marks for what it moved out of view.
 
-use eframe::egui::{Align2, Color32, Painter, Pos2, Rect, Sense, StrokeKind, Ui, Vec2, pos2, vec2};
+use eframe::egui::{Align2, Color32, Event, Painter, Pos2, Rect, Sense, StrokeKind, Ui, Vec2, pos2, vec2};
 
 use super::to_egui;
 use crate::app::App;
@@ -19,6 +19,8 @@ pub(in crate::app) struct Arranging {
     offered: Option<(How, Scope)>,
     /// The one on the screen.
     drawn: Option<(How, Scope)>,
+    /// Whether a key was used after the pointer.
+    by_key: bool,
     /// What the last arrangement moved out of view, until it is seen or no longer selected.
     pub(in crate::app) away: Vec<String>,
 }
@@ -33,8 +35,26 @@ struct Mark {
 }
 
 impl App {
-    pub(in crate::app) fn offer_arrangement(&mut self, how: How, scope: &Scope) {
-        self.canvas.arranging.offered = Some((how, scope.clone()));
+    /// Shows the entry under the pointer or the one with the keyboard, whichever was used last.
+    pub(in crate::app) fn offer_arrangement(
+        &mut self,
+        pointed: Option<How>,
+        focused: Option<How>,
+        scope: &Scope,
+    ) {
+        let (pointer, key) = self.ctx.input(|i| {
+            let key = |e: &Event| matches!(e, Event::Key { pressed: true, .. });
+            (i.pointer.delta() != Vec2::ZERO || i.pointer.any_pressed(), i.events.iter().any(key))
+        });
+        let a = &mut self.canvas.arranging;
+        a.by_key = key || (a.by_key && !pointer);
+        let how = if a.by_key { focused.or(pointed) } else { pointed.or(focused) };
+        a.offered = how.map(|how| (how, scope.clone()));
+    }
+
+    /// It is applied, so there is nothing left to show.
+    pub(in crate::app) fn withdraw_arrangement(&mut self) {
+        self.canvas.arranging.offered = None;
     }
 
     /// Asks for one more frame when what is offered is not what is on the screen. Called once all menus are
@@ -58,6 +78,10 @@ impl App {
 
     fn paint_result(&self, p: &Painter, area: Rect, how: How, scope: &Scope) {
         let (new, now) = (self.result(how, scope), self.doc.current());
+        // As after the click, which also shows everything.
+        let all = (*scope == Scope::All).then(|| self.view_of_all(&new)).flatten();
+        let camera = all.unwrap_or(now.camera);
+        let to_screen = self.to_screen(camera);
         // Nothing stays where it is when all is arranged: what is there now would only confuse.
         p.rect_filled(area, 0.0, if *scope == Scope::All { theme::CANVAS } else { theme::VEIL });
         let edge = line(p.ctx(), border::NORMAL, theme::SELECTED);
@@ -66,10 +90,10 @@ impl App {
             text(p, left, name, theme::ui_font(size::SMALL), theme::SECONDARY, width - 2.0 * space::S);
         };
         let mut outline = |r: geo::Rect, round: f32, fill: Color32| {
-            let r = self.screen_rect(r);
+            let r = to_screen(r);
             let seen = r.intersects(area);
             if seen {
-                p.rect(r, radius::zoomed(round, self.zoom()), fill, edge, StrokeKind::Inside);
+                p.rect(r, radius::zoomed(round, camera.zoom as f32), fill, edge, StrokeKind::Inside);
             } else {
                 away.push(r.center());
             }
@@ -80,7 +104,7 @@ impl App {
             let moves = now.group(&g.id).is_some_and(|old| old.rect != g.rect);
             if (moves || *scope == Scope::All) && outline(g.shown(), radius::DIALOG, theme::SURFACE).is_some()
             {
-                titles.push((self.group_title_rect(g), &g.name));
+                titles.push((self.group_title_in(g, camera), &g.name));
             }
         }
         for i in new.shown_items() {
@@ -109,7 +133,7 @@ impl App {
     /// A click on one of them shows everything that is selected.
     fn mark_away(&mut self, ui: &Ui, p: &Painter) {
         let w = self.doc.current();
-        let view = w.camera.visible(self.view.w, self.view.h);
+        let view = self.heading().visible(self.view.w, self.view.h);
         let group = self.selected_group.as_deref();
         let selected = |i: &Item<'_>| {
             self.selection.iter().any(|id| id == i.id()) || (group.is_some() && i.group() == group)
