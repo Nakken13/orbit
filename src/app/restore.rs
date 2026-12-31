@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
-    Align2, Color32, Context, FontId, Key, Label, Modifiers, Painter, Rangef, RichText, Sense, Ui, pos2, vec2,
+    Align2, Color32, Context, FontId, Key, Modifiers, Painter, Rangef, Response, Sense, Ui, pos2, vec2,
 };
 
 use super::chrome::floating;
@@ -153,6 +153,10 @@ impl Reopen {
         self.picked = self.offered.iter().filter(|id| self.memory.is_chosen(id)).cloned().collect();
     }
 
+    fn decided(&mut self, ids: &[String]) {
+        self.offered.retain(|id| !ids.contains(id));
+    }
+
     /// Starting is a use, even when the state becomes the one of last time.
     pub(super) fn launched(&mut self, id: &str) {
         self.memory.used(id, recovery::now());
@@ -179,12 +183,6 @@ enum Act {
 fn cut(p: &Painter, text: &str, font: FontId, width: f32) -> String {
     let g = elided(p, text, font, Color32::PLACEHOLDER, width);
     g.rows.iter().flat_map(|r| &r.glyphs).map(|g| g.chr).collect()
-}
-
-/// Small text that a click does not select: the terminal keeps the keyboard.
-fn small(ui: &mut Ui, text: impl Into<String>) {
-    let text = RichText::new(text).font(theme::ui_font(size::SMALL)).color(theme::MUTED);
-    ui.add(Label::new(text).selectable(false));
 }
 
 impl App {
@@ -221,7 +219,7 @@ impl App {
             return;
         }
         let all: Vec<String> = self.doc.current().sessions.iter().map(|s| s.id.clone()).collect();
-        self.reopen.offered.retain(|id| !all.contains(id));
+        self.reopen.decided(&all);
         self.start_several(all);
     }
 
@@ -266,17 +264,14 @@ impl App {
 
     /// Sessions of this workspace that are still to be decided about.
     fn reopenable(&self) -> Vec<&Session> {
-        if self.reopen.offered.is_empty() {
-            return Vec::new();
+        let stopped = |s: &&Session| self.reopen.offered.contains(&s.id) && !self.live.contains_key(&s.id);
+        let mut sessions: Vec<_> = self.doc.current().sessions.iter().filter(stopped).collect();
+        if !sessions.is_empty() {
+            let mut coming = self.launches();
+            coming.retain(|(_, state)| state.can_cancel() || state.busy());
+            sessions.retain(|s| !coming.iter().any(|(id, _)| *id == s.id));
         }
-        let mut coming = self.launches();
-        coming.retain(|(_, state)| state.can_cancel() || state.busy());
-        let stopped = |s: &&Session| {
-            self.reopen.offered.contains(&s.id)
-                && !self.live.contains_key(&s.id)
-                && !coming.iter().any(|(id, _)| *id == s.id)
-        };
-        self.doc.current().sessions.iter().filter(stopped).collect()
+        sessions
     }
 
     /// Offers to start the terminals of last time. It never takes the keyboard, and starts nothing alone.
@@ -362,19 +357,19 @@ impl App {
             panel(ui.ctx()).inner_margin(space::S).show(ui, |ui| {
                 ui.set_width(WIDTH);
                 ui.spacing_mut().item_spacing.y = 0.0;
+                // A click on a text leaves the keyboard to the terminal.
+                ui.style_mut().interaction.selectable_labels = false;
                 let n = self.picked(all);
-                let mut every = n == all.len();
-                if checkbox(ui, &mut every, "All terminals", None).changed() {
-                    act = Some(Act::Pick(all.to_vec(), every));
-                }
+                self.pick_box(ui, all, "All terminals", WIDTH, &mut act);
                 let room = ui.ctx().content_rect().bottom() - ui.cursor().top() - BELOW;
                 scroll(ui, "reopen", Rangef::new(0.0, room.clamp(ROWS.min, ROWS.max)), |ui| {
+                    let now = recovery::now();
                     for p in projects {
-                        self.reopen_project(ui, p, &mut act);
+                        self.reopen_project(ui, p, now, &mut act);
                     }
                 });
                 ui.add_space(space::S);
-                small(ui, "Their programs ended when Orbit closed. New ones will start.");
+                hint(ui, "Their programs ended when Orbit closed. New ones will start.");
                 actions(ui, |ui| {
                     let label = if n > 0 { format!("Reopen {n}") } else { "Reopen".into() };
                     let none = (n == 0).then_some("Select at least one terminal");
@@ -388,23 +383,34 @@ impl App {
         act
     }
 
-    fn reopen_project(&self, ui: &mut Ui, project: &Project<'_>, act: &mut Option<Act>) {
-        let font = theme::ui_font(size::BODY);
+    /// A checkbox for all of `ids`, with its name as far as it fits in `width`.
+    fn pick_box(
+        &self,
+        ui: &mut Ui,
+        ids: &[String],
+        name: &str,
+        width: f32,
+        act: &mut Option<Act>,
+    ) -> Response {
+        let label = cut(ui.painter(), name, theme::ui_font(size::BODY), width);
+        let mut on = self.picked(ids) == ids.len();
+        let r = checkbox(ui, &mut on, &label, None);
+        if r.changed() {
+            *act = Some(Act::Pick(ids.to_vec(), on));
+        }
+        if label == name { r } else { r.on_hover_text(name) }
+    }
+
+    fn reopen_project(&self, ui: &mut Ui, project: &Project<'_>, now: u64, act: &mut Option<Act>) {
         let ids: Vec<String> = project.sessions.iter().map(|s| s.id.clone()).collect();
         ui.scope(|ui| {
             let (n, right) = (self.picked(&ids), ui.max_rect().right());
-            let mut every = n == ids.len();
             let name = project.name.as_deref().unwrap_or("No folder");
-            let label = cut(ui.painter(), name, font.clone(), ui.available_width() - 100.0);
-            let r = checkbox(ui, &mut every, &label, None);
-            if r.changed() {
-                *act = Some(Act::Pick(ids.clone(), every));
-            }
+            let r = self.pick_box(ui, &ids, name, ui.available_width() - 100.0, act);
             let at = pos2(right, r.rect.center().y);
             let words = format!("{n} of {}", ids.len());
             ui.painter().text(at, Align2::RIGHT_CENTER, words, theme::ui_font(size::SMALL), theme::SECONDARY);
         });
-        let now = recovery::now();
         for s in &project.sessions {
             let row = |ui: &mut Ui| {
                 ui.add_space(INDENT);
@@ -420,16 +426,8 @@ impl App {
         let way =
             p.layout_no_wrap(way_words(Way::of(s)).into(), theme::ui_font(size::SMALL), theme::SECONDARY);
         let room = ui.available_width() - way.size().x - INDENT - 2.0 * space::S;
-        let name = cut(&p, &s.name, theme::ui_font(size::BODY), room);
-        let mut on = self.reopen.picked.contains(&s.id);
-        let r = checkbox(ui, &mut on, &name, None);
-        if r.changed() {
-            *act = Some(Act::Pick(vec![s.id.clone()], on));
-        }
+        let r = self.pick_box(ui, std::slice::from_ref(&s.id), &s.name, room, act);
         p.galley(pos2(right - way.size().x, r.rect.center().y - way.size().y / 2.0), way, theme::SECONDARY);
-        if name != s.name {
-            r.on_hover_text(&s.name);
-        }
         let words = match self.reopen.memory.last(&s.id) {
             Some(l) => {
                 let age = status::age_ms(l.used, now);
@@ -454,11 +452,11 @@ impl App {
                 self.queue_open &= !self.reopen.open;
             }
             Act::Pick(ids, on) => self.reopen.pick(ids, on),
-            Act::Dismiss => self.reopen.offered.retain(|id| !all.contains(id)),
+            Act::Dismiss => self.reopen.decided(&all),
             Act::Start => {
                 self.reopen.memory.choose(all.iter().map(String::as_str), &self.reopen.picked);
                 self.save_memory();
-                self.reopen.offered.retain(|id| !all.contains(id));
+                self.reopen.decided(&all);
                 self.reopen.open = false;
                 let picked = all.into_iter().filter(|id| self.reopen.picked.contains(id)).collect();
                 self.start_several(picked);

@@ -58,13 +58,25 @@ fn save(dir: &Path, workspaces: Vec<Vec<Session>>) {
     std::fs::write(dir.join("workspaces.json"), persist::encode(&doc).unwrap()).unwrap();
 }
 
+fn open(dir: PathBuf) -> Ui {
+    let mut ui = Ui::open(dir);
+    ui.settle();
+    ui
+}
+
+/// Closes Orbit and keeps its folder.
+fn closed(mut ui: Ui) -> PathBuf {
+    let dir = ui.dir.clone();
+    ui.app.on_exit(None);
+    ui.dir = dir.join("nothing");
+    dir
+}
+
 /// Orbit as it opens in the morning.
 fn opened(sessions: Vec<Session>) -> Ui {
     let dir = Ui::folder();
     save(&dir, vec![sessions]);
-    let mut ui = Ui::open(dir);
-    ui.settle();
-    ui
+    open(dir)
 }
 
 /// Twelve sessions, four in each project.
@@ -76,9 +88,7 @@ fn morning() -> Ui {
         d
     };
     save(&dir, vec![(0..12).map(|i| session(i, tool(&["echo", "E"]), Some(folder(i)))).collect()]);
-    let mut ui = Ui::open(dir);
-    ui.settle();
-    ui
+    open(dir)
 }
 
 fn id(a: &App, name: &str) -> String {
@@ -101,15 +111,8 @@ fn launched(ui: &mut Ui, n: usize) {
 }
 
 /// Closes Orbit and opens it again on the same files.
-fn again(mut ui: Ui) -> Ui {
-    let dir = ui.dir.clone();
-    ui.app.on_exit(None);
-    // Its folder must outlive it.
-    ui.dir = dir.join("nothing");
-    drop(ui);
-    let mut ui = Ui::open(dir);
-    ui.settle();
-    ui
+fn again(ui: Ui) -> Ui {
+    open(closed(ui))
 }
 
 #[test]
@@ -230,18 +233,14 @@ fn starting_a_terminal_counts_as_a_use_although_its_state_is_the_same() {
     pick(&mut ui, "alfa");
     press_reopen(&mut ui, 1);
     launched(&mut ui, 1);
-    let dir = ui.dir.clone();
-    ui.app.on_exit(None);
-    ui.dir = dir.join("nothing");
-    drop(ui);
+    let dir = closed(ui);
     // As if that was long ago.
     let file = dir.join("reopen.json");
     let mut saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
     let last = saved["data"]["last"].as_object_mut().unwrap().values_mut().next().unwrap();
     last["used"] = 1000.into();
     std::fs::write(&file, saved.to_string()).unwrap();
-    let mut ui = Ui::open(dir);
-    ui.settle();
+    let mut ui = open(dir);
     ui.click_text("Reopen 1");
     launched(&mut ui, 1);
     let mut ui = again(ui);
@@ -255,6 +254,8 @@ fn starting_a_terminal_counts_as_a_use_although_its_state_is_the_same() {
 #[test]
 fn quick_clicks_on_choose_do_not_dismiss() {
     let mut ui = morning();
+    // However slow the computer is.
+    ui.ctx.options_mut(|o| o.input_options.max_double_click_delay = 60.0);
     let at = ui.texts("Choose")[0];
     ui.click(at);
     for _ in 0..2 {
@@ -391,9 +392,7 @@ mod memory {
         let dir = Ui::folder();
         save(&dir, vec![vec![session(0, tool(&["echo", "E"]), None)]]);
         std::fs::write(dir.join(FILE), text).unwrap();
-        let mut ui = Ui::open(dir);
-        ui.settle();
-        ui
+        open(dir)
     }
 
     /// Makes a choice, which asks for a save, and closes Orbit.
@@ -448,10 +447,7 @@ mod memory {
         pick(&mut ui, "billing");
         press_reopen(&mut ui, 4);
         launched(&mut ui, 4);
-        let dir = ui.dir.clone();
-        ui.app.on_exit(None);
-        ui.dir = dir.join("nothing");
-        drop(ui);
+        let dir = closed(ui);
         std::fs::copy(dir.join("workspaces.json"), dir.join("workspaces.bak1.json")).unwrap();
         std::fs::write(dir.join("workspaces.json"), "{ cut").unwrap();
         // Closed without an answer.
