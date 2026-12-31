@@ -1,0 +1,434 @@
+//! Choosing which terminals to reopen.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use eframe::App as _;
+use eframe::egui::{Event, Key, Modifiers, Pos2, pos2};
+use orbit::app::App;
+use orbit::app::status::Kind as Status;
+use orbit::geometry::{Rect, point};
+use orbit::launch::State;
+use orbit::model::{Document, Kind, Session, Workspace};
+use orbit::persist;
+use orbit::settings::Action;
+
+use super::{Ui, fixture_runs, tool};
+
+const NAMES: [&str; 12] = [
+    "alfa", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel", "india", "juliett", "kilo",
+    "lima",
+];
+const PROJECTS: [&str; 3] = ["auth", "billing", "storefront"];
+
+/// Under the bar; the cards are at the right of it.
+fn in_list(ui: &Ui, what: &str) -> Vec<Pos2> {
+    ui.texts(what).into_iter().filter(|p| p.x < 440.0 && p.y > 96.0).collect()
+}
+
+fn pick(ui: &mut Ui, what: &str) {
+    ui.settle();
+    let at = in_list(ui, what);
+    assert_eq!(at.len(), 1, "{what}");
+    ui.click(at[0]);
+    ui.settle();
+}
+
+/// The button of the open list, not a name in it.
+fn press_reopen(ui: &mut Ui, n: usize) {
+    pick(ui, &format!("Reopen {n}"));
+}
+
+fn session(i: usize, kind: Kind, cwd: Option<PathBuf>) -> Session {
+    let (col, row) = ((i % 4) as f64, (i / 4) as f64);
+    Session::new(NAMES[i], kind, cwd, Rect::new(col * 360.0, row * 280.0, 336.0, 252.0))
+}
+
+fn save(dir: &Path, workspaces: Vec<Vec<Session>>) {
+    let workspaces = workspaces
+        .into_iter()
+        .map(|sessions| {
+            let mut w = Workspace::new("Client");
+            w.camera.origin = point(-450.0, -100.0);
+            w.sessions = sessions;
+            w
+        })
+        .collect();
+    let doc = Document { workspaces, ..Document::default() };
+    std::fs::write(dir.join("workspaces.json"), persist::encode(&doc).unwrap()).unwrap();
+}
+
+/// Orbit as it opens in the morning.
+fn opened(sessions: Vec<Session>) -> Ui {
+    let dir = Ui::folder();
+    save(&dir, vec![sessions]);
+    let mut ui = Ui::open(dir);
+    ui.settle();
+    ui
+}
+
+/// Twelve sessions, four in each project.
+fn morning() -> Ui {
+    let dir = Ui::folder();
+    let folder = |i: usize| {
+        let d = dir.join(PROJECTS[i / 4]);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    };
+    save(&dir, vec![(0..12).map(|i| session(i, tool(&["echo", "E"]), Some(folder(i)))).collect()]);
+    let mut ui = Ui::open(dir);
+    ui.settle();
+    ui
+}
+
+fn id(a: &App, name: &str) -> String {
+    a.doc.current().sessions.iter().find(|s| s.name == name).unwrap().id.clone()
+}
+
+/// Names of the sessions that are not stopped.
+fn started(a: &App) -> Vec<&str> {
+    let all = a.doc.current().sessions.iter();
+    let mut names: Vec<_> =
+        all.filter(|s| a.status(s).kind != Status::Stopped).map(|s| s.name.as_str()).collect();
+    names.sort_unstable();
+    names
+}
+
+fn launched(ui: &mut Ui, n: usize) {
+    ui.until("the end of the launch", |a| {
+        started(a).len() == n && a.launches().iter().all(|l| l.1 == State::Started)
+    });
+}
+
+/// Closes Orbit and opens it again on the same files.
+fn again(mut ui: Ui) -> Ui {
+    let dir = ui.dir.clone();
+    ui.app.on_exit(None);
+    // Its folder must outlive it.
+    ui.dir = dir.join("nothing");
+    drop(ui);
+    let mut ui = Ui::open(dir);
+    ui.settle();
+    ui
+}
+
+#[test]
+fn five_of_twelve_sessions_start_after_four_clicks() {
+    let mut ui = morning();
+    assert_eq!(ui.texts("12 not running").len(), 1);
+    assert!(ui.focus().is_none(), "the user may be typing");
+    assert!(started(&ui.app).is_empty() && ui.app.launches().is_empty(), "nothing starts by itself");
+    ui.click_text("Choose");
+    pick(&mut ui, "auth");
+    pick(&mut ui, "golf");
+    press_reopen(&mut ui, 5);
+    launched(&mut ui, 5);
+    assert_eq!(started(&ui.app), ["alfa", "bravo", "charlie", "delta", "golf"]);
+    ui.app.discard(&id(&ui.app, "alfa"));
+    ui.until("the end of the line", |a| a.launches().is_empty());
+    ui.settle();
+    assert!(ui.texts("not running").is_empty(), "the user has chosen, so the rest is not offered again");
+    assert_eq!(started(&ui.app).len(), 4, "and it stays as it is");
+}
+
+#[test]
+fn the_choice_is_offered_the_next_time_in_one_click() {
+    let mut ui = morning();
+    ui.click_text("Choose");
+    pick(&mut ui, "billing");
+    pick(&mut ui, "alfa");
+    pick(&mut ui, "hotel");
+    press_reopen(&mut ui, 4);
+    launched(&mut ui, 4);
+    let pid = ui.app.terminal(&id(&ui.app, "alfa")).unwrap().pty().pid();
+    let mut ui = again(ui);
+    assert!(!fixture_runs(pid) && started(&ui.app).is_empty());
+    assert_eq!(ui.texts("12 not running").len(), 1);
+    ui.click_text("Reopen 4");
+    launched(&mut ui, 4);
+    assert_eq!(started(&ui.app), ["alfa", "echo", "foxtrot", "golf"]);
+}
+
+#[test]
+fn all_can_be_selected_and_a_project_that_is_half_selected_becomes_whole() {
+    let mut ui = morning();
+    ui.click_text("Choose");
+    pick(&mut ui, "All terminals");
+    assert_eq!(in_list(&ui, "Reopen 12").len(), 1);
+    pick(&mut ui, "alfa");
+    assert_eq!(in_list(&ui, "3 of 4").len(), 1);
+    pick(&mut ui, "auth");
+    assert_eq!(in_list(&ui, "Reopen 12").len(), 1);
+    pick(&mut ui, "auth");
+    assert_eq!(in_list(&ui, "Reopen 8").len(), 1);
+    pick(&mut ui, "All terminals");
+    pick(&mut ui, "All terminals");
+    // Nothing is selected, and the button does nothing.
+    pick(&mut ui, "Reopen");
+    assert!(started(&ui.app).is_empty() && ui.app.launches().is_empty());
+    assert_eq!(in_list(&ui, "All terminals").len(), 1, "the list is still open");
+}
+
+#[test]
+fn each_session_says_what_reopening_gives() {
+    let resumed =
+        Session { conversation: Some(orbit::platform::uuid_v4()), ..session(0, Kind::Claude, None) };
+    let mut ui = opened(vec![
+        resumed,
+        session(1, Kind::Claude, None),
+        session(2, Kind::PowerShell, None),
+        session(3, tool(&["raw"]), None),
+    ]);
+    ui.click_text("Choose");
+    for (name, words) in [
+        ("alfa", "Resume conversation"),
+        ("bravo", "New conversation"),
+        ("charlie", "New shell, empty history"),
+        ("delta", "Start program"),
+    ] {
+        let (name, words) = (in_list(&ui, name), in_list(&ui, words));
+        assert_eq!((name.len(), words.len()), (1, 1), "{name:?} {words:?}");
+        assert!((name[0].y - words[0].y).abs() < 8.0, "in the same row");
+    }
+    assert_eq!(in_list(&ui, "No folder").len(), 1);
+    assert_eq!(in_list(&ui, "Last state not available").len(), 4);
+    for wrong in ["attach", "reconnect", "still running"] {
+        assert!(ui.texts(wrong).is_empty(), "{wrong}");
+    }
+}
+
+#[test]
+fn the_last_state_and_use_come_from_the_time_before() {
+    let mut ui = opened(vec![session(0, Kind::Claude, None), session(1, tool(&["echo", "E"]), None)]);
+    let script = ui.dir.join("script.jsonl");
+    let hooks = r#"{"hook": "SessionStart"}
+{"hook": "UserPromptSubmit"}
+{"hook": "Stop"}"#;
+    std::fs::write(&script, hooks).unwrap();
+    let alfa = id(&ui.app, "alfa");
+    let env = &mut ui.app.doc.current_mut().session_mut(&alfa).unwrap().env;
+    env.insert("ORBIT_FIXTURE_SCRIPT".into(), script.display().to_string());
+    ui.app.start_several(vec![alfa.clone()]);
+    ui.until("the response", |a| a.status(a.doc.current().session(&alfa).unwrap()).kind == Status::Finished);
+    let mut ui = again(ui);
+    ui.click_text("Choose");
+    assert_eq!(in_list(&ui, "Last state Response ready, used ").len(), 1);
+    assert_eq!(in_list(&ui, "Resume conversation").len(), 1, "it had a turn");
+    assert_eq!(in_list(&ui, "Last state not available").len(), 1);
+    assert!(ui.next_frame <= Duration::from_secs(1), "nothing else would draw the next second");
+}
+
+#[test]
+fn dismissing_leaves_the_buttons_in_the_terminals_until_the_next_time() {
+    let mut ui = opened(vec![session(0, tool(&["echo", "E"]), None), session(1, Kind::Claude, None)]);
+    ui.tab_to("Choose");
+    ui.key(Key::Tab, Modifiers::NONE);
+    ui.key(Key::Space, Modifiers::NONE);
+    ui.settle();
+    assert!(ui.texts("2 not running").is_empty() && ui.app.launches().is_empty());
+    let start = ui.texts("Start");
+    assert_eq!(start.len(), 2);
+    ui.click(start[0]);
+    ui.until("a program", |a| a.doc.current().sessions.iter().any(|s| a.terminal(&s.id).is_some()));
+    let ui = again(ui);
+    assert_eq!(ui.texts("2 not running").len(), 1);
+}
+
+#[test]
+fn a_session_started_from_its_card_leaves_the_list() {
+    let mut ui = morning();
+    ui.click_text("Choose");
+    pick(&mut ui, "auth");
+    let alfa = id(&ui.app, "alfa");
+    ui.app.start(&alfa, orbit::app::Start::Fresh);
+    ui.settle();
+    assert_eq!(ui.texts("11 not running").len(), 1);
+    assert!(in_list(&ui, "alfa").is_empty());
+    assert_eq!(in_list(&ui, "Reopen 3").len(), 1);
+}
+
+#[test]
+fn escape_and_the_attention_queue_close_the_list_and_keep_the_bar() {
+    let mut ui = morning();
+    ui.click_text("Choose");
+    pick(&mut ui, "alfa");
+    ui.key(Key::Escape, Modifiers::NONE);
+    ui.settle();
+    assert!(in_list(&ui, "All terminals").is_empty());
+    assert_eq!(ui.texts("Reopen 1").len(), 1, "the selection is kept");
+    ui.click_text("12 not running");
+    assert_eq!(in_list(&ui, "All terminals").len(), 1);
+    ui.app.trigger(Action::Queue);
+    ui.settle();
+    assert!(in_list(&ui, "All terminals").is_empty());
+    ui.click_text("12 not running");
+    assert!(ui.texts("No session needs your attention").is_empty());
+    assert!(started(&ui.app).is_empty());
+}
+
+#[test]
+fn escape_closes_the_list_before_it_reaches_the_terminal() {
+    let mut ui = opened(vec![session(0, tool(&["echo", "E"]), None), session(1, tool(&["raw"]), None)]);
+    let raw = id(&ui.app, "bravo");
+    ui.app.start(&raw, orbit::app::Start::Fresh);
+    ui.wait(&raw, "raw ready");
+    ui.app.activate(Some(&raw));
+    ui.click_text("1 not running");
+    assert_eq!(in_list(&ui, "All terminals").len(), 1);
+    ui.app.activate(Some(&raw));
+    ui.key(Key::Escape, Modifiers::NONE);
+    ui.settle();
+    assert!(in_list(&ui, "All terminals").is_empty());
+    assert!(!ui.screen(&raw).contains('<'), "this program shows every byte it receives");
+    ui.key(Key::Escape, Modifiers::NONE);
+    ui.wait(&raw, "<");
+}
+
+#[test]
+fn each_workspace_offers_its_own_sessions() {
+    let dir = Ui::folder();
+    let two = |from: usize| (from..from + 2).map(|i| session(i, tool(&["echo", "E"]), None)).collect();
+    save(&dir, vec![two(0), two(2), vec![]]);
+    let mut ui = Ui::open(dir);
+    ui.click_text("Choose");
+    pick(&mut ui, "All terminals");
+    press_reopen(&mut ui, 2);
+    launched(&mut ui, 2);
+    ui.app.doc.active = 2;
+    ui.settle();
+    assert!(ui.texts("not running").is_empty());
+    ui.app.doc.active = 1;
+    ui.until("the end of the line", |a| a.launches().is_empty());
+    ui.settle();
+    assert_eq!(ui.texts("2 not running").len(), 1);
+    assert!(started(&ui.app).is_empty());
+}
+
+#[test]
+fn starting_every_terminal_leaves_nothing_to_offer() {
+    let dir = Ui::folder();
+    save(&dir, vec![(0..3).map(|i| session(i, tool(&["echo", "E"]), None)).collect()]);
+    let file = dir.join("settings.json");
+    let mut settings: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    settings["data"]["reopen_sessions"] = true.into();
+    std::fs::write(&file, settings.to_string()).unwrap();
+    let mut ui = Ui::open(dir);
+    assert_eq!(ui.app.launches().len(), 3);
+    let mut offered = false;
+    ui.until_drawn("the end of the launch", |ui| {
+        offered |= !ui.texts("not running").is_empty();
+        ui.app.launches().is_empty()
+    });
+    assert!(!offered);
+    assert_eq!(started(&ui.app).len(), 3);
+}
+
+#[test]
+fn a_pointer_beside_the_bar_reaches_the_canvas() {
+    let mut ui = morning();
+    let before = ui.app.doc.current().camera.origin.x;
+    ui.drag(pos2(420.0, 76.0), pos2(300.0, 76.0), eframe::egui::PointerButton::Middle);
+    ui.frame(vec![Event::PointerMoved(pos2(800.0, 900.0))]);
+    assert!((ui.app.doc.current().camera.origin.x - before).abs() > 50.0);
+    assert_eq!(ui.texts("12 not running").len(), 1);
+}
+
+mod memory {
+    use super::*;
+
+    const FILE: &str = "reopen.json";
+
+    fn with_file(text: &str) -> Ui {
+        let dir = Ui::folder();
+        save(&dir, vec![vec![session(0, tool(&["echo", "E"]), None)]]);
+        std::fs::write(dir.join(FILE), text).unwrap();
+        let mut ui = Ui::open(dir);
+        ui.settle();
+        ui
+    }
+
+    /// Makes a choice, which asks for a save, and closes Orbit.
+    fn choose_and_close(ui: &mut Ui) -> String {
+        ui.click_text("Choose");
+        pick(ui, "alfa");
+        press_reopen(ui, 1);
+        ui.until("its program", |a| started(a).len() == 1);
+        ui.app.on_exit(None);
+        std::fs::read_to_string(ui.dir.join(FILE)).unwrap()
+    }
+
+    #[test]
+    fn a_damaged_file_asks_nothing_and_is_replaced() {
+        let mut ui = with_file("{ cut");
+        assert!(!ui.app.dialog_open());
+        assert!(choose_and_close(&mut ui).contains("chosen"));
+    }
+
+    #[test]
+    fn a_file_of_a_newer_orbit_is_left_alone() {
+        let newer = r#"{"version":9,"data":{}}"#;
+        let mut ui = with_file(newer);
+        assert!(!ui.app.dialog_open());
+        assert!(ui.app.notices().iter().any(|n| n.contains("reopen")), "{:?}", ui.app.notices());
+        assert_eq!(choose_and_close(&mut ui), newer);
+        assert_eq!(ui.app.notices().len(), 1, "said once");
+    }
+
+    #[test]
+    fn a_failed_save_can_be_tried_again() {
+        let mut ui = with_file(r#"{"version":1,"data":{}}"#);
+        let file = ui.dir.join(FILE);
+        // A folder in its place cannot be replaced by a file.
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        ui.click_text("Choose");
+        pick(&mut ui, "alfa");
+        press_reopen(&mut ui, 1);
+        ui.wait_text("Could not save reopen.json");
+        std::fs::remove_dir(&file).unwrap();
+        ui.until("its program", |a| started(a).len() == 1);
+        ui.click_text("Try again");
+        ui.until_drawn("the file", |_| file.is_file());
+        assert!(std::fs::read_to_string(file).unwrap().contains("chosen"));
+    }
+
+    #[test]
+    fn it_survives_the_question_about_damaged_workspaces() {
+        let mut ui = morning();
+        ui.click_text("Choose");
+        pick(&mut ui, "billing");
+        press_reopen(&mut ui, 4);
+        launched(&mut ui, 4);
+        let dir = ui.dir.clone();
+        ui.app.on_exit(None);
+        ui.dir = dir.join("nothing");
+        drop(ui);
+        std::fs::copy(dir.join("workspaces.json"), dir.join("workspaces.bak1.json")).unwrap();
+        std::fs::write(dir.join("workspaces.json"), "{ cut").unwrap();
+        // Closed without an answer.
+        let mut ui = again(Ui::open(dir));
+        assert!(ui.app.dialog_open() && ui.texts("not running").is_empty());
+        let restore = ui.texts("Restore").into_iter().max_by(|a, b| a.y.total_cmp(&b.y)).unwrap();
+        ui.click(restore);
+        ui.settle();
+        assert_eq!(ui.texts("12 not running").len(), 1);
+        assert_eq!(ui.texts("Reopen 4").len(), 1);
+    }
+
+    #[test]
+    fn sessions_that_were_deleted_are_forgotten() {
+        let mut ui = morning();
+        ui.click_text("Choose");
+        pick(&mut ui, "alfa");
+        press_reopen(&mut ui, 1);
+        ui.until("its program", |a| started(a).len() == 1);
+        let alfa = id(&ui.app, "alfa");
+        ui.until_drawn("the save", |ui| {
+            std::fs::read_to_string(ui.dir.join(FILE)).is_ok_and(|t| t.matches(&alfa).count() == 2)
+        });
+        ui.app.discard(&alfa);
+        ui.app.on_exit(None);
+        assert!(!std::fs::read_to_string(ui.dir.join(FILE)).unwrap().contains(&alfa));
+    }
+}
