@@ -83,6 +83,9 @@ With a good backup it stays in place until the user chooses to restore or start 
 copied to `*.kept-<time>.json`. With a backup that cannot be read at that moment, the file counts as
 unreadable. While a file is not saved, a notice says so until dismissed.
 
+A frame only copies the document; the thread that writes also turns it into JSON, which takes tens of
+milliseconds for many long texts.
+
 Version 2 adds `objects` to workspaces and templates. An object whose kind, or form of a known kind, this
 build cannot read keeps its content as the exact JSON text (`Content::Unknown`): it can be moved, grouped,
 deleted and undone, and is saved unchanged. This covers `content` only: a field that a later build adds to
@@ -103,6 +106,9 @@ whatever took it, and is then recorded as one step.
 Copied objects are JSON text that begins with `{"orbit_objects":`. Any program can write such a text, so
 `clip::decode` limits its size and count, refuses invalid frames and gives every object a new identity.
 Terminals are never copied: their folders and commands would be readable by every program.
+
+A composed word belongs to whoever had the keyboard when it began (`App::word` in `src/app/keyboard.rs`),
+because Windows delivers it after a click elsewhere, with an empty preedit just before it.
 
 Rule for 2.0: one version bump, from 1 to 2, made by the object model. Every later 2.0 field is additive
 with `#[serde(default)]` and changes neither the version nor an existing field. That does not cover a new
