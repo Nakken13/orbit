@@ -1,20 +1,16 @@
 //! Changing the name of a terminal in its header, after a double click on the name.
 
-use std::time::Duration;
-
 use eframe::egui::text::{CCursor, CCursorRange};
 use eframe::egui::text_edit::TextEditState;
 use eframe::egui::{Event, Id, Key, PointerButton, Rect, Ui, UiBuilder, Vec2, pos2, vec2};
 
+use super::{DOUBLE_CLICK, SAME_PLACE};
 use crate::app::App;
 use crate::app::canvas::input::Hit;
 use crate::app::controls::Field;
 use crate::model::Session;
 use crate::theme::{icon, space};
 
-/// Same time and distance as for the other double clicks of the canvas, in `input`.
-const DOUBLE_CLICK: Duration = Duration::from_millis(400);
-const NEAR: f32 = 5.0;
 /// Room for a name in a narrow card. The field may then reach over its edge.
 const WIDTH: f32 = 180.0;
 
@@ -116,7 +112,7 @@ impl App {
             && ui.ctx().layer_id_at(at) == Some(ui.layer_id())
             && matches!(self.hit(at), Hit::Header(id) if id == s.id)
         {
-            let place = Rect::from_center_size(at, Vec2::splat(2.0 * NEAR)).intersect(name);
+            let place = Rect::from_center_size(at, Vec2::splat(2.0 * SAME_PLACE)).intersect(name);
             self.canvas.buttons.push(place);
             self.canvas.rename.second = Some(Second { id: s.id.clone(), place, held: false });
             // Afterwards the name can be dragged again, even if the pointer has not moved.

@@ -76,6 +76,22 @@ const CARDS: [Demo; 20] = [
     ("Formatter", "billing", "main", Does::Missing),
 ];
 
+/// Every kind of action, then small cards.
+const PREVIEWS: [Demo; 12] = [
+    ("Checkout flow", "storefront", "feat/checkout", Does::Permission),
+    ("Search index", "storefront", "main", Does::Work),
+    ("Test run", "storefront", "main", Does::Exit),
+    ("Cart totals", "storefront", "fix/rounding", Does::Finish),
+    ("Dev server", "storefront", "main", Does::Shell),
+    ("Token refresh", "auth-service", "fix/expiry", Does::Fail),
+    ("Old review", "billing", "main", Does::Nothing),
+    ("Formatter", "billing", "main", Does::Missing),
+    ("Login limits", "auth-service", "feat/limits", Does::Question),
+    ("Old review", "billing", "main", Does::Nothing),
+    ("Formatter", "billing", "main", Does::Missing),
+    ("Migration", "billing", "feat/invites", Does::Permission),
+];
+
 /// The same header with less and less room, from top to bottom and then in the second column.
 const WIDTHS: [(Demo, f64); 10] = [
     (("Checkout flow", "storefront", "feat/checkout", Does::Permission), 640.0),
@@ -170,6 +186,9 @@ pub const SCENES: &[Scene] = &[
         show: |_| vec![Step::run(|s| camera(s, -60.0, -120.0, 0.38))],
         ..SCENE
     },
+    Scene { name: "previews", build: previews, show: |_| pointed(0), shows: "Answer", ..SCENE },
+    Scene { name: "previews-ended", build: previews, show: |_| pointed(2), shows: "Restart", ..SCENE },
+    Scene { name: "previews-small", build: previews, show: |_| pointed(11), shows: "Answer", ..SCENE },
     // The smallest text one can type in, on a screen at 100% and at 150%.
     Scene { name: "readable", build: four, show: |_| smallest(0.65), ..SCENE },
     Scene { name: "readable-dense", build: four, show: |_| smallest(0.44), ..SCENE },
@@ -288,6 +307,25 @@ fn place(s: &mut Stage, at: impl Fn(usize) -> Rect) {
     for (i, id) in s.ids.clone().iter().enumerate() {
         s.app.doc.current_mut().session_mut(id).unwrap().rect = at(i);
     }
+}
+
+/// Here cards are previews at every scale of the gallery.
+const PREVIEWS_ZOOM: f64 = 0.4;
+
+fn previews(s: &mut Stage) {
+    grid(s, &PREVIEWS, 4);
+    place(s, |i| {
+        let (row, col) = (i / 4, (i % 4) as f64);
+        let (y, w, h) = [(0.0, 290.0, 200.0), (212.0, 290.0, 150.0), (374.0, 172.0, 84.0)][row];
+        let at = |v: f64| v / PREVIEWS_ZOOM;
+        Rect::new(at(col * (w + 12.0)), at(y), at(w), at(h))
+    });
+}
+
+/// One preview has the pointer.
+fn pointed(one: usize) -> Vec<Step> {
+    let far = |s: &mut Stage| camera(s, -60.0, -260.0, PREVIEWS_ZOOM);
+    vec![Step::run(far), Step::Still, Step::Point(Spot::Session(one, 0.3, 0.6))]
 }
 
 const CARDS_ZOOM: f64 = 0.25;

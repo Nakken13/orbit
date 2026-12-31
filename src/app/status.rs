@@ -181,8 +181,13 @@ impl Status {
 
     /// The user must act: the strongest look of a card too small to be read as a terminal.
     pub fn strong(&self) -> bool {
-        let request = matches!(self.kind, Kind::Error | Kind::Permission | Kind::Question);
+        let request = self.kind == Kind::Error || self.asks();
         self.failed() || request && self.alerting()
+    }
+
+    /// The program waits for an answer that only the user can give.
+    pub fn asks(&self) -> bool {
+        matches!(self.kind, Kind::Permission | Kind::Question)
     }
 
     /// Nothing runs, and nothing went wrong.

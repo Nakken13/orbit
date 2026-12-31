@@ -29,6 +29,8 @@ pub struct State {
     /// Cell last reported to a program that tracks pointer motion.
     reported: Option<(usize, usize)>,
     rename: card::Rename,
+    previews: card::Previews,
+    pressed: Option<card::Pressed>,
     conflicts: Conflicts,
     pub menu: Menu,
     /// Where the edited object was drawn last; presses and the wheel there are for its text.
@@ -150,6 +152,7 @@ impl App {
             }
         }
         self.end_hidden_rename();
+        self.go_where_pressed(ui, &shown);
         if self.canvas.editor.is_none() {
             // Its object is gone, or hidden in a collapsed group.
             self.end_edit();
@@ -163,6 +166,7 @@ impl App {
                 l.detail = None;
             }
         }
+        self.canvas.previews.retain(|run| self.live.values().any(|l| l.run == run));
         self.paint_gesture(&p, area);
     }
 

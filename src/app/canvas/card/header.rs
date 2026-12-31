@@ -20,7 +20,7 @@ use crate::theme::{self, border, icon, radius, space};
 
 /// Heights at which a header has all its sizes, from `DESIGN_SYSTEM.md` § Density.
 const REGULAR: f32 = 34.0;
-const COMPACT: f32 = 28.0;
+pub(super) const COMPACT: f32 = 28.0;
 /// From this height a header is Regular. Its line takes one point of the strip it has at 85% zoom.
 const FULL: f32 = REGULAR - 1.01;
 /// What a long name keeps while other fields leave.

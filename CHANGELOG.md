@@ -30,6 +30,8 @@ What changes for the user, newest first. Nothing has been released yet: Orbit is
 - Marks at the window edge are smaller, stay clear of the bars, and show only errors, permissions and questions.
 - The terminal that takes your typing has a white band on its left and a Typing tag. Selected terminals have grey corners, and both stay visible beside an alert.
 - Zoomed-out cards show name, state, how long it has lasted, project, what the session is doing and branch. What needs you is tinted, working sessions stay quiet, and a state that Orbit concluded by itself is marked.
+- Small terminals show their last useful lines: empty rows, frames and an empty prompt leave their place to text. Under the pointer they have one button: Focus, Answer, Resume or Restart. Answer only goes to the terminal, Orbit sends nothing.
+- A small terminal whose program ended no longer hides its last lines behind a bar.
 - Ready and idle sessions show for how long, so that a forgotten one is found.
 - Headers keep a readable size at every zoom, and give up the branch, the project and the duration before the name.
 - Copying a selection leaves its terminals out, and says so: their folders and commands would be readable by every program.

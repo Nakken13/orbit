@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use alacritty_terminal::grid::Dimensions;
+use alacritty_terminal::grid::{Dimensions, Grid};
 use alacritty_terminal::index::{Column, Line, Point};
 use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::term::{TermMode, cell::Cell};
@@ -182,8 +182,7 @@ pub struct Spec {
     /// Font size in half physical pixels.
     pub font: u16,
     pub ppp: f32,
-    /// First viewport line and number of lines and columns.
-    pub first: usize,
+    /// Most lines and columns.
     pub rows: usize,
     pub cols: usize,
     pub cursor: CursorLook,
@@ -193,7 +192,7 @@ impl Spec {
     /// Rounds the font down so that a glyph never exceeds its cell.
     pub fn new(cell: Vec2, ratio: f32, ppp: f32, rows: usize, cols: usize, cursor: CursorLook) -> Self {
         let font = ((cell.x / ratio * ppp * 2.0) + 0.05).floor().max(4.0) as u16;
-        Self { cell, font, ppp, first: 0, rows, cols, cursor }
+        Self { cell, font, ppp, rows, cols, cursor }
     }
 }
 
@@ -201,25 +200,49 @@ fn color(c: Rgb) -> Color32 {
     Color32::from_rgb(c.r, c.g, c.b)
 }
 
-/// Viewport line of the last row with visible content.
-pub fn last_content_row(term: &Emulator) -> usize {
-    let grid = term.grid();
+/// Viewport lines of an excerpt, from top to bottom: the last ones that say something in their first `cols`
+/// columns, with fewer than `signs` characters in all. When those of the whole screen fit with what is between
+/// them, nothing is left out.
+pub fn excerpt(grid: &Grid<Cell>, rows: usize, cols: usize, signs: usize) -> Vec<usize> {
     let offset = grid.display_offset() as i32;
-    (0..grid.screen_lines())
-        .rev()
-        .find(|&row| {
-            let line = &grid[Line(row as i32 - offset)];
-            (0..grid.columns()).any(|c| {
-                let cell = &line[Column(c)];
-                cell.c != ' ' && cell.c != '\0'
-            })
-        })
-        .unwrap_or(0)
+    let cols = Column(cols.min(grid.columns()));
+    let mut left = signs;
+    let useful = (0..grid.screen_lines()).rev().filter(|&row| {
+        let cells = &grid[Line(row as i32 - offset)][..cols];
+        left = left.saturating_sub(cells.iter().filter(|c| is_drawn(c)).count());
+        left > 0 && says_something(cells)
+    });
+    let mut lines: Vec<usize> = useful.collect();
+    lines.reverse();
+    match (lines.first(), lines.last()) {
+        (Some(&first), Some(&last)) if last - first < rows => (first..=last).collect(),
+        _ => lines.split_off(lines.len().saturating_sub(rows)),
+    }
 }
 
-/// Builds the mesh with its origin at the top-left cell corner. The caller places it on a whole
-/// physical pixel.
-pub fn build(term: &Emulator, spec: &Spec, glyphs: &mut Glyphs, ctx: &Context) -> Mesh {
+fn is_drawn(cell: &Cell) -> bool {
+    cell.c != '\0' && !cell.c.is_whitespace() && !cell.flags.contains(Flags::HIDDEN)
+}
+
+/// False for an empty row, a part of a frame, and a prompt where nothing is typed.
+fn says_something(cells: &[Cell]) -> bool {
+    let mut signs = cells.iter().filter(|c| is_drawn(c) && !('\u{2500}'..='\u{257f}').contains(&c.c));
+    match (signs.next(), signs.next()) {
+        (None, _) => false,
+        (Some(only), None) => !matches!(only.c, '>' | '❯' | '›' | '$' | '%' | '#'),
+        _ => true,
+    }
+}
+
+/// Builds the mesh of these viewport lines, one under the other, with its origin at the top-left cell
+/// corner. The caller places it on a whole physical pixel.
+pub fn build(
+    term: &Emulator,
+    lines: impl IntoIterator<Item = usize>,
+    spec: &Spec,
+    glyphs: &mut Glyphs,
+    ctx: &Context,
+) -> Mesh {
     let palette = Palette::default();
     let grid = term.grid();
     let overrides = term.colors();
@@ -240,11 +263,10 @@ pub fn build(term: &Emulator, spec: &Spec, glyphs: &mut Glyphs, ctx: &Context) -
     } else {
         CursorShape::Hidden
     };
-    let rows = spec.rows.min(grid.screen_lines().saturating_sub(spec.first));
     let cols = spec.cols.min(grid.columns());
 
-    for row in 0..rows {
-        let line = Line((spec.first + row) as i32 - offset);
+    for (row, line) in lines.into_iter().filter(|&l| l < grid.screen_lines()).enumerate() {
+        let line = Line(line as i32 - offset);
         let cells = &grid[line];
         let (y0, y1) = (px(row as f32 * ch), px((row + 1) as f32 * ch));
         let mut run: Option<(usize, Color32)> = None;
@@ -543,12 +565,45 @@ fn box_glyph(mesh: &mut Mesh, c: char, r: Rect, fg: Color32, hair: f32, ppp: f32
     true
 }
 
+/// A mesh built by [`build`], and its copy where it was last drawn.
+#[derive(Default)]
+pub struct Geometry {
+    local: Mesh,
+    placed: Option<(Pos2, f32, Arc<Mesh>)>,
+}
+
+impl Geometry {
+    pub fn new(local: Mesh) -> Self {
+        Self { local, placed: None }
+    }
+
+    /// Memory of both copies, whether or not the second one was made.
+    pub fn bytes(&self) -> usize {
+        2 * self.local.bytes_used()
+    }
+
+    pub fn at(&mut self, origin: Pos2, scale: f32) -> Arc<Mesh> {
+        if let Some((at, s, mesh)) = &self.placed
+            && *at == origin
+            && *s == scale
+        {
+            return mesh.clone();
+        }
+        let mut mesh = self.local.clone();
+        for v in &mut mesh.vertices {
+            v.pos = origin + v.pos.to_vec2() * scale;
+        }
+        let mesh = Arc::new(mesh);
+        self.placed = Some((origin, scale, mesh.clone()));
+        mesh
+    }
+}
+
 /// Mesh of one terminal, rebuilt only when something it depends on changed.
 #[derive(Default)]
 pub struct MeshCache {
     key: Option<(u64, u64, Spec)>,
-    local: Mesh,
-    placed: Option<(Pos2, f32, Arc<Mesh>)>,
+    geometry: Geometry,
     pub rebuilds: u64,
 }
 
@@ -576,24 +631,11 @@ impl MeshCache {
         }
         let key = (generation, glyphs.epoch(), spec);
         if self.key != Some(key) {
-            self.local = term.with(|t| build(t, &spec, glyphs, ctx));
+            self.geometry = Geometry::new(term.with(|t| build(t, 0..spec.rows, &spec, glyphs, ctx)));
             self.key = Some(key);
-            self.placed = None;
             self.rebuilds += 1;
         }
-        if let Some((at, s, mesh)) = &self.placed
-            && *at == origin
-            && *s == scale
-        {
-            return mesh.clone();
-        }
-        let mut mesh = self.local.clone();
-        for v in &mut mesh.vertices {
-            v.pos = origin + v.pos.to_vec2() * scale;
-        }
-        let mesh = Arc::new(mesh);
-        self.placed = Some((origin, scale, mesh.clone()));
-        mesh
+        self.geometry.at(origin, scale)
     }
 
     /// Releases geometry of a terminal that is no longer drawn.
@@ -604,7 +646,13 @@ impl MeshCache {
 
 #[cfg(test)]
 mod tests {
+    use alacritty_terminal::event::VoidListener;
+    use alacritty_terminal::grid::Scroll;
+    use alacritty_terminal::term::{Config, Term};
+    use alacritty_terminal::vte::ansi::{Processor, StdSyncHandler};
+
     use super::*;
+    use crate::terminal::GridSize;
 
     /// The same physical size at another scale has another size in points.
     #[test]
@@ -659,5 +707,76 @@ mod tests {
         let b = m.calc_bounds();
         assert_eq!((b.min.x, b.max.x), (0.0, 8.0));
         assert!(!box_glyph(&mut m, 'a', r, Color32::WHITE, 1.0, 1.0));
+    }
+
+    /// A grid of 12 columns with this text, and as many empty rows under it.
+    fn grid(rows: usize, lines: &[&str]) -> Term<VoidListener> {
+        let size = GridSize { cols: 12, rows: rows as u16 };
+        let mut term = Term::new(Config::default(), &size, VoidListener);
+        Processor::<StdSyncHandler>::new().advance(&mut term, lines.join("\r\n").as_bytes());
+        term
+    }
+
+    #[test]
+    fn an_excerpt_has_the_last_rows_that_say_something() {
+        let answer = [
+            "one",
+            "",
+            "two",
+            "",
+            "three",
+            "",
+            "╭──────────╮",
+            "│ >\u{a0}       │",
+            "╰──────────╯",
+            "  ? help",
+        ];
+        for (rows, lines, room, want) in [
+            // Everything fits, so nothing is left out but the empty end.
+            (14, &answer[..], 10, (0..10).collect()),
+            (14, &answer[..9], 5, (0..5).collect::<Vec<_>>()),
+            (14, &["", "", "a", "", "b"], 3, vec![2, 3, 4]),
+            // Room for less: gaps, frames and a prompt without a text go first.
+            (14, &answer[..], 4, vec![0, 2, 4, 9]),
+            (14, &answer[..], 9, vec![0, 2, 4, 9]),
+            (14, &answer[..], 2, vec![4, 9]),
+            (14, &answer[..], 1, vec![9]),
+            // Text that is only signs still says something.
+            (6, &["if a {", "}", "", "---", "█████░░░", "❯"], 3, vec![1, 3, 4]),
+            (6, &["", "漢字", "", "é"], 2, vec![1, 3]),
+            (6, &["$", "", ">"], 4, vec![]),
+            (6, &[], 4, vec![]),
+        ] {
+            assert_eq!(excerpt(grid(rows, lines).grid(), room, 12, 1000), want, "{lines:?} in {room}");
+        }
+    }
+
+    #[test]
+    fn an_excerpt_ignores_what_its_right_edge_cuts() {
+        let term = grid(4, &["left", "       right", "both   both", ""]);
+        assert_eq!(excerpt(term.grid(), 2, 6, 1000), [0, 2]);
+        assert_eq!(excerpt(term.grid(), 2, 12, 1000), [1, 2]);
+        assert_eq!(excerpt(term.grid(), 2, 500, 1000), [1, 2]);
+    }
+
+    #[test]
+    fn an_excerpt_follows_the_view_of_the_history_and_of_a_full_screen_program() {
+        let mut term = grid(3, &["1", "2", "3", "4", "5", "6"]);
+        term.scroll_display(Scroll::Delta(2));
+        assert_eq!(excerpt(term.grid(), 2, 12, 1000), [1, 2]);
+        let last = |t: &Term<VoidListener>| t.grid()[Line(2 - t.grid().display_offset() as i32)][Column(0)].c;
+        assert_eq!(last(&term), '4');
+        let term = grid(4, &["shell", "\x1b[?1049h\x1b[Hfile", "~", "\x1b[4;1Hstatus"]);
+        assert_eq!(excerpt(term.grid(), 2, 12, 1000), [1, 3]);
+    }
+
+    #[test]
+    fn an_excerpt_stops_at_its_number_of_characters() {
+        let term = grid(6, &["aaaa", "", "bbbb", "", "cccc"]);
+        let of = |signs| excerpt(term.grid(), 6, 12, signs);
+        assert_eq!(of(13), [0, 1, 2, 3, 4]);
+        assert_eq!(of(12), [2, 3, 4]);
+        assert_eq!(of(5), [4]);
+        assert!(of(4).is_empty());
     }
 }

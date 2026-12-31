@@ -18,7 +18,7 @@ fn agent(ui: &mut Ui, name: &str, scene: &str, state: Status, x: f64) -> String 
     s.env.insert("ORBIT_FIXTURE_SCENE".into(), scene.into());
     let id = ui.app.add_session(s, Start::Fresh);
     ui.app.doc.current_mut().camera = Camera::default();
-    ui.until("the state", |a| a.status(a.doc.current().session(&id).unwrap()).kind == state);
+    ui.until("the state", |a| status(a, &id) == state);
     ui.until_drawn("the branch", |ui| words(ui, &id).iter().any(|w| w.0.contains("feat/checkout")));
     width(ui, &id, 640.0);
     id
@@ -331,7 +331,7 @@ fn an_exit_code_is_shown_and_a_failure_stands_out() {
     let mut ui = Ui::new();
     let mut end = |name: &str, code: &str, x: f64| {
         let id = ui.add(name, &["exit", code], x);
-        ui.until("the end", |a| a.status(a.doc.current().session(&id).unwrap()).kind == Status::Exited);
+        ui.until("the end", |a| status(a, &id) == Status::Exited);
         id
     };
     let (good, bad) = (end("good", "0", 100.0), end("bad", "3", 500.0));
@@ -456,7 +456,7 @@ mod bell {
         look(&mut ui, 1.0);
         ui.click(ui.at(&other, 0.5, 0.6));
         assert!(!rings(&ui, &id));
-        let state = |ui: &Ui| ui.app.status(ui.app.doc.current().session(&id).unwrap()).kind;
+        let state = |ui: &Ui| status(&ui.app, &id);
         let before = state(&ui);
         ring(&mut ui, &id, 1);
         assert!(rings(&ui, &id) && !rings(&ui, &other));
@@ -491,7 +491,7 @@ mod conflict {
         look(ui, 1.0);
         for id in &ids {
             ui.until_drawn("the branch", |ui| words(ui, id).iter().any(|w| w.0.contains("main")));
-            ui.until("the program", |a| a.status(a.doc.current().session(id).unwrap()).kind == Status::Ready);
+            ui.until("the program", |a| status(a, id) == Status::Ready);
         }
         ui.settle();
         ids

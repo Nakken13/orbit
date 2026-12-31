@@ -1,11 +1,14 @@
 //! Terminal frames: level of detail, border, signs of selection and keyboard, and overview card.
 
+mod action;
 mod content;
 mod header;
 mod overview;
+mod preview;
 mod rename;
 
 use std::collections::HashSet;
+use std::time::Duration;
 
 use eframe::egui::{CornerRadius, Painter, Pos2, Rect, Sense, Shape, StrokeKind, Ui, pos2, vec2};
 
@@ -19,6 +22,9 @@ use crate::git::conflicts::{self, Level};
 use crate::model::Session;
 use crate::terminal::NEVER;
 use crate::theme::{self, border, motion, radius};
+pub(super) use action::Pressed;
+use preview::PACE;
+pub(super) use preview::Previews;
 pub(super) use rename::Rename;
 
 /// Corners around a selected card: length of a side, distance to the card, and to its inside when the next
@@ -26,8 +32,16 @@ pub(super) use rename::Rename;
 const CORNER: f32 = 14.0;
 const OUTSIDE: f32 = 5.0;
 const WITHIN: f32 = 4.0;
+/// Time and distance between the two presses of a double click, as on the rest of the canvas, in `input`.
+const DOUBLE_CLICK: Duration = Duration::from_millis(400);
+const SAME_PLACE: f32 = 5.0;
 /// Under this zoom two cards side by side leave less than 12 points between them.
 const NEAR: f32 = 0.5;
+
+/// What is under the header of a card, inside its border.
+fn body(r: Rect, header: f32) -> Rect {
+    Rect::from_min_max(pos2(r.left(), r.top() + header), r.max).shrink(1.0)
+}
 
 impl App {
     pub(super) fn detail_of(&self, id: &str) -> Detail {
@@ -133,13 +147,17 @@ impl App {
             |p: Pos2| matches!(self.hit(p), Hit::Header(id) | Hit::Body(id) | Hit::Edge(id, _) if id == s.id);
         let hovered = pointer.is_some_and(|q| r.contains(q) && on_top(q))
             && ui.ctx().layer_id_at(pointer.unwrap()) == Some(ui.layer_id());
+        let reduced = self.reduced_motion();
         if let Some(l) = self.live.get_mut(&s.id) {
-            l.detail = Some(level);
+            let before = l.detail.replace(level);
+            if (before, level) == (Some(Detail::Preview), Detail::Interactive) && !reduced {
+                self.canvas.previews.leave(l.run);
+            }
             if let Some(t) = &l.term {
                 t.set_cadence(match level {
                     Detail::Interactive if active => 4,
                     Detail::Interactive => 33,
-                    Detail::Preview => 250,
+                    Detail::Preview => PACE.as_millis() as u32,
                     Detail::Overview => NEVER,
                 });
             }
@@ -156,7 +174,10 @@ impl App {
                 self.paint_content(ui, p, area, s, r, h, level, status, active);
             }
         }
-        if level == Detail::Overview
+        if level == Detail::Preview && hovered {
+            self.paint_action(ui, s, r, status);
+        }
+        if level != Detail::Interactive
             && let Some(l) = self.live.get_mut(&s.id)
         {
             l.mesh.clear();
