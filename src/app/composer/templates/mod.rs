@@ -1,6 +1,7 @@
 //! The dialog of the templates: the list, saving one, and looking at a file before it is added.
 
 mod browse;
+mod details;
 mod parts;
 mod review;
 mod save;
@@ -88,6 +89,9 @@ impl App {
     }
 
     pub(in crate::app) fn templates_dialog(&mut self, ctx: &Context, t: &mut Templates) -> Outcome {
+        if !matches!(t.view, View::List) {
+            t.list.opening = false;
+        }
         let next = match &mut t.view {
             View::List => self.browse_templates(ctx, &mut t.list),
             View::Save(s) => self.save_template(ctx, &mut t.list, s),
@@ -116,17 +120,19 @@ impl App {
             (again, back)
         });
         if again {
-            self.choose_import();
+            self.read_template(None);
         }
         if back || dismissed { Next::Go(View::List) } else { Next::Stay }
     }
 
-    fn choose_import(&self) {
+    /// Asks which file to read, unless a test tells.
+    fn read_template(&self, from: Option<PathBuf>) {
         let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
         std::thread::spawn(move || {
-            let file = rfd::FileDialog::new().add_filter("Orbit template", &["json"]).pick_file();
-            if let Some(path) = file {
-                let _ = tx.send(Msg::TemplateRead(path.clone(), read(&path)));
+            let ask = || rfd::FileDialog::new().add_filter("Orbit template", &["json"]).pick_file();
+            if let Some(path) = from.or_else(ask) {
+                let result = read(&path);
+                let _ = tx.send(Msg::TemplateRead(path, result));
                 ctx.request_repaint();
             }
         });
@@ -134,35 +140,34 @@ impl App {
 
     #[doc(hidden)]
     pub fn import_template(&self, path: PathBuf) {
+        self.read_template(Some(path));
+    }
+
+    /// Asks where to write it, unless a test tells. Long notes take too much time for a frame.
+    fn write_template(&self, t: Template, to: Option<PathBuf>) {
         let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
         std::thread::spawn(move || {
-            let result = read(&path);
-            let _ = tx.send(Msg::TemplateRead(path, result));
+            let ask = || {
+                let name = crate::prompts::file_stem(&t.name, "template");
+                let dialog = rfd::FileDialog::new().add_filter("Orbit template", &["json"]);
+                dialog.set_file_name(format!("{name}.json")).save_file()
+            };
+            let (path, result) = match t.export() {
+                Err(why) => (PathBuf::new(), Err(why)),
+                Ok(text) => {
+                    let Some(path) = to.or_else(ask) else { return };
+                    let written = persist::write_atomic(&path, text.as_bytes());
+                    (path, written.map_err(|e| format!("The template could not be written: {e}")))
+                }
+            };
+            let _ = tx.send(Msg::TemplateWritten(path, result));
             ctx.request_repaint();
         });
     }
 
-    /// Asks where to write it, unless a test tells.
-    fn write_template(&self, t: &Template, to: Option<PathBuf>) -> Result<(), String> {
-        let (text, name) = (t.export()?, crate::prompts::file_stem(&t.name, "template"));
-        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
-        std::thread::spawn(move || {
-            let ask = || {
-                let dialog = rfd::FileDialog::new().add_filter("Orbit template", &["json"]);
-                dialog.set_file_name(format!("{name}.json")).save_file()
-            };
-            if let Some(path) = to.or_else(ask) {
-                let result = persist::write_atomic(&path, text.as_bytes()).map_err(|e| e.to_string());
-                let _ = tx.send(Msg::TemplateWritten(path, result));
-                ctx.request_repaint();
-            }
-        });
-        Ok(())
-    }
-
     #[doc(hidden)]
-    pub fn export_template(&self, i: usize, to: PathBuf) -> Result<(), String> {
-        self.write_template(&self.doc.templates[i], Some(to))
+    pub fn export_template(&self, i: usize, to: PathBuf) {
+        self.write_template(self.doc.templates[i].clone(), Some(to));
     }
 
     pub(in crate::app) fn template_read(&mut self, path: PathBuf, result: Result<Imported, String>) {
@@ -182,10 +187,10 @@ impl App {
                 t.list.said = Some((words, path.parent().map(Path::to_owned)));
             }
             (Some(Dialog::Templates(t)), Err(why)) => {
-                t.list.said = Some((format!("The template could not be written: {why}"), None));
+                t.list.said = Some((why, None));
             }
             (_, Ok(())) => self.info("Template exported"),
-            (_, Err(why)) => self.error(format!("The template could not be written: {why}")),
+            (_, Err(why)) => self.error(why),
         }
     }
 

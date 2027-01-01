@@ -2,72 +2,57 @@
 
 use std::path::PathBuf;
 
-use eframe::egui::{Align, Context, Key, Label, Layout, Modifiers, Rangef, RichText, Ui, pos2, vec2};
+use eframe::egui::{Align, Context, Event, Key, Label, Layout, Modifiers, Rangef, RichText, Ui, pos2, vec2};
 
 use super::super::dialog::{FOOTER, Room, column, small};
 use super::super::facts::Facts;
-use super::parts::{places, terminal};
 use super::save::Save;
 use super::{Next, View, cleaned, holds, pressed, same_name};
 use crate::app::App;
 use crate::app::controls::{
-    Blocked, Button, Entry as Choice, Field, answer, autofocus, by_key, field, icon_button, menu, row, scroll,
+    Blocked, Button, Entry as Choice, answer, by_key, icon_button, menu, row, scroll,
 };
 use crate::app::dialogs::{Dialog, modal};
-use crate::app::status::count;
-use crate::app::widgets::{hint, note, text};
+use crate::app::widgets::text;
 use crate::icons::Icon;
 use crate::model::{Folders, Template, Workspace, numbered};
 use crate::platform::shell::open_directory;
 use crate::theme::{self, icon, size, space};
 
 const ROW: f32 = 44.0;
-const PLACES: f32 = 148.0;
 const BUILT_IN: &str = "Duplicate this example to change it";
 
 pub(super) struct Browse {
     /// The example comes after the last template.
-    at: usize,
-    base: String,
+    pub(super) at: usize,
+    pub(super) base: String,
     /// The folder was chosen by the user, for whatever template comes next.
-    typed: bool,
+    pub(super) typed: bool,
     /// The folder was proposed for this template.
-    proposed: Option<usize>,
-    workspace: String,
+    pub(super) proposed: Option<usize>,
+    pub(super) workspace: String,
     /// Terminals whose folder does not exist go to the base folder.
-    flat: bool,
-    rename: Option<Rename>,
+    pub(super) flat: bool,
+    pub(super) rename: Option<Rename>,
     /// Beside the title, with a folder to open.
     pub(super) said: Option<(String, Option<PathBuf>)>,
-    folders: Facts<PathBuf, bool>,
+    pub(super) folders: Facts<PathBuf, bool>,
     /// The window had the keyboard in the last frame.
-    focused: bool,
+    pub(super) focused: bool,
     /// Open was pressed before the answer about the folder.
-    opening: bool,
+    pub(super) opening: bool,
     /// A row had the keyboard in the last frame.
-    on_row: bool,
-    row_next: bool,
-    base_next: bool,
+    pub(super) on_row: bool,
+    pub(super) row_next: bool,
+    pub(super) base_next: bool,
     /// The row that was last brought into view.
-    in_view: Option<usize>,
+    pub(super) in_view: Option<usize>,
 }
 
-struct Rename {
-    typed: String,
+pub(super) struct Rename {
+    pub(super) typed: String,
     /// The field was given the keyboard.
-    begun: bool,
-}
-
-/// What follows from the folder.
-struct Now {
-    base: PathBuf,
-    /// Nothing can be opened, for this reason.
-    blocked: Option<&'static str>,
-    /// Nobody knows yet whether the folder exists.
-    unknown: bool,
-    /// Folders below it that do not exist.
-    missing: Vec<PathBuf>,
-    fixed: bool,
+    pub(super) begun: bool,
 }
 
 impl Browse {
@@ -114,25 +99,6 @@ impl Browse {
         self.flat = false;
         self.opening = false;
     }
-
-    fn look(&self, ctx: &Context, t: &Template) -> Now {
-        let base = PathBuf::from(self.base.trim().trim_matches('"'));
-        let fixed = t.folders() == Folders::Fixed;
-        let gone = |dir: &PathBuf| self.folders.get(ctx, dir.clone()) == Some(false);
-        let blocked = if fixed {
-            None
-        } else if base.as_os_str().is_empty() {
-            Some("Choose a folder")
-        } else if !base.is_absolute() {
-            Some(r"Enter a whole path, such as C:\projects")
-        } else {
-            gone(&base).then_some("This folder does not exist")
-        };
-        let mut missing = if blocked.is_none() { t.used_in(&base) } else { vec![] };
-        missing.retain(|dir| *dir != base && gone(dir));
-        let unknown = !fixed && blocked.is_none() && self.folders.get(ctx, base.clone()).is_none();
-        Now { base, blocked, unknown, missing, fixed }
-    }
 }
 
 impl App {
@@ -144,6 +110,8 @@ impl App {
             b.folders.again();
         }
         b.focused = focused;
+        // Whatever the user does next ends the wait for the answer, which could be long.
+        b.opening &= !ctx.input(|i| i.events.iter().any(acts));
         self.template_keys(ctx, b);
         b.select(b.at.min(last));
         let t = self.doc.templates.get(b.at).unwrap_or(&example).clone();
@@ -177,10 +145,10 @@ impl App {
                 });
             });
             ui.add_space(space::XS);
-            footer(ui, now.blocked, room)
+            footer(ui, now.blocked, b.opening, room)
         });
         b.folders.sweep();
-        b.opening = (b.opening || open) && now.blocked.is_none();
+        b.opening = (b.opening || open) && now.blocked.is_none() && !(close || dismissed);
         if b.opening && !now.unknown {
             let mut w = t.open_in(&now.base);
             if b.flat {
@@ -233,7 +201,7 @@ impl App {
     }
 
     /// Why the name that is being typed cannot be the one of the chosen template.
-    fn name_refused(&self, b: &Browse) -> Option<&'static str> {
+    pub(super) fn name_refused(&self, b: &Browse) -> Option<&'static str> {
         let typed = &b.rename.as_ref()?.typed;
         if typed.trim().is_empty() {
             return Some("Enter a name");
@@ -243,7 +211,7 @@ impl App {
     }
 
     /// Takes the name that was typed, unless it is refused.
-    fn end_rename(&mut self, b: &mut Browse) {
+    pub(super) fn end_rename(&mut self, b: &mut Browse) {
         let refused = self.name_refused(b).is_some();
         if let Some(rename) = b.rename.take()
             && let Some(t) = self.doc.templates.get_mut(b.at)
@@ -302,7 +270,7 @@ impl App {
         ui.allocate_ui_with_layout(line, Layout::left_to_right(Align::Center), |ui| {
             let tip = "Reads a template from a file and shows it before it is added";
             if Button::new("Import").tip(tip).at_least(vec2(72.0, icon::HIT)).show(ui).clicked() {
-                self.choose_import();
+                self.read_template(None);
             }
             if icon_button(ui, Icon::Copy, "Duplicate this template (Ctrl+D)").clicked() {
                 self.duplicate_template(b);
@@ -320,11 +288,8 @@ impl App {
                     let save = Save::update(b.at, &self.doc.templates[b.at], w.clone());
                     next = Some(Next::Go(View::Save(Box::new(save))));
                 }
-                if Choice::new("Export").show(ui).clicked()
-                    && let Err(why) =
-                        self.write_template(self.doc.templates.get(b.at).unwrap_or(example), None)
-                {
-                    b.said = Some((why, None));
+                if Choice::new("Export").show(ui).clicked() {
+                    self.write_template(self.doc.templates.get(b.at).unwrap_or(example).clone(), None);
                 }
                 ui.separator();
                 if Choice::new("Delete").shortcut(shortcut("Delete")).blocked(blocked).show(ui).clicked() {
@@ -368,132 +333,33 @@ impl App {
         });
         next
     }
-
-    fn template_details(
-        &mut self,
-        ui: &mut Ui,
-        b: &mut Browse,
-        t: &Template,
-        now: &Now,
-        name: &str,
-        room: Room,
-    ) {
-        self.template_heading(ui, b, t);
-        field(ui, "Base folder", |ui| {
-            let blocked = now.fixed.then_some(if t.folders_in(&now.base).iter().any(Option::is_some) {
-                "Its folders have nothing in common"
-            } else {
-                "No terminal has a folder"
-            });
-            let before = b.base.clone();
-            let width = ui.available_width() - 2.0 * (icon::HIT + space::S);
-            let base = Field::new(&mut b.base).path().width(width).blocked(blocked);
-            let r = if b.rename.is_some() { base.show(ui) } else { autofocus(ui, base) };
-            if std::mem::take(&mut b.base_next) {
-                r.request_focus();
-            }
-            if b.base != before {
-                b.set_base(b.base.clone());
-            }
-            if Button::icon(Icon::Folder, "Browse").blocked(blocked).show(ui).clicked() {
-                self.pick_folder();
-            }
-            let r = Button::icon(Icon::ChevronDown, "Known folders").blocked(blocked).show(ui);
-            menu(&r, |ui| {
-                if let Some(dir) = self.known_folders(ui) {
-                    b.set_base(dir);
-                }
-            });
-        });
-        field(ui, "Workspace", |ui| {
-            Field::new(&mut b.workspace).hint(name).show(ui);
-        });
-        let left = ui.available_height();
-        scroll(ui, "template", Rangef::new(left, left), |ui| {
-            if let Some(why) = now.blocked {
-                note(ui, why, theme::ERROR);
-            }
-            if !now.missing.is_empty() {
-                ui.scope(|ui| missing(ui, b, now));
-            }
-            if !room.low {
-                places(ui, t, PLACES);
-            }
-            for (s, dir) in t.sessions.iter().zip(t.folders_in(&now.base)) {
-                let dir = dir.map(|d| if b.flat && now.missing.contains(&d) { now.base.clone() } else { d });
-                let words = match dir {
-                    None => "No folder".into(),
-                    Some(d) if d.as_os_str().is_empty() => "Base folder".into(),
-                    Some(d) => d.display().to_string(),
-                };
-                ui.scope(|ui| terminal(ui, s, &words, false));
-            }
-            if room.low {
-                places(ui, t, PLACES);
-            }
-            if self.doc.templates.is_empty() {
-                hint(ui, "Save a workspace as a template to see it here.");
-            }
-        });
-    }
-
-    fn template_heading(&mut self, ui: &mut Ui, b: &mut Browse, t: &Template) {
-        let Some(rename) = &mut b.rename else {
-            let words = RichText::new(&t.name).font(theme::semibold(size::STRONG)).color(theme::TEXT);
-            ui.add(Label::new(words).truncate());
-            return;
-        };
-        let r = Field::new(&mut rename.typed).hint("Name").show(ui);
-        if !std::mem::replace(&mut rename.begun, true) {
-            r.request_focus();
-        }
-        let refused = self.name_refused(b);
-        if let Some(why) = refused {
-            note(ui, why, theme::ERROR);
-        }
-        // The field gives up the keyboard at Escape too.
-        if ui.input(|i| i.key_pressed(Key::Escape)) {
-            b.rename = None;
-            b.base_next = true;
-        } else if r.lost_focus() {
-            if refused.is_some() {
-                r.request_focus();
-            } else {
-                self.end_rename(b);
-                b.base_next = true;
-            }
-        }
-    }
 }
 
 pub(in crate::app) fn nothing_in(w: &Workspace) -> Blocked<'static> {
-    let empty = w.sessions.is_empty() && w.groups.is_empty() && w.objects.is_empty();
-    empty.then_some("This workspace is empty")
+    w.is_empty().then_some("This workspace is empty")
 }
 
-fn missing(ui: &mut Ui, b: &mut Browse, now: &Now) {
-    let n = now.missing.len();
-    if b.flat {
-        note(ui, format!("{} will be the base folder", count(n, "missing folder")), theme::SECONDARY);
-        return;
-    }
-    let verb = if n == 1 { "does" } else { "do" };
-    let place = if now.fixed { "" } else { " here" };
-    let words = format!("{} {verb} not exist{place}. Terminals there cannot start.", count(n, "folder"));
-    note(ui, words, theme::WAITING);
-    if !now.fixed && Button::new("Use the base folder").at_least(vec2(0.0, icon::HIT)).show(ui).clicked() {
-        b.flat = true;
-    }
+fn acts(e: &Event) -> bool {
+    matches!(
+        e,
+        Event::Key { pressed: true, .. }
+            | Event::PointerButton { pressed: true, .. }
+            | Event::Text(_)
+            | Event::Paste(_)
+    )
 }
 
 /// Returns whether Open and Close were pressed.
-fn footer(ui: &mut Ui, blocked: Blocked<'_>, room: Room) -> (bool, bool) {
+fn footer(ui: &mut Ui, blocked: Blocked<'_>, opening: bool, room: Room) -> (bool, bool) {
     let line = vec2(ui.available_width(), FOOTER);
     let content = |ui: &mut Ui| {
         let open = answer(ui, "Open workspace", blocked);
         let close = Button::new("Close").show(ui).clicked();
-        let words =
-            if room.narrow { "Nothing starts yet." } else { "Nothing starts until you press Start all." };
+        let words = match (opening, room.narrow) {
+            (true, _) => "Looking for the folder",
+            (_, true) => "Nothing starts yet.",
+            _ => "Nothing starts until you press Start all.",
+        };
         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
             ui.add(Label::new(small(words)).truncate());
         });

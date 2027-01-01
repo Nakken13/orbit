@@ -124,6 +124,8 @@ fn read(change: fn(String) -> String) -> Vec<Step> {
         let mut w = Template::example().instantiate();
         let options = ["--dangerously-skip-permissions", "--mcp-config", "tools.json"];
         w.sessions[1].args = options.map(str::to_owned).to_vec();
+        // The end of no command may leave the window, whatever the names.
+        w.sessions[3].name = "Testing ".repeat(10);
         w.sessions[3].kind = Kind::PowerShell;
         w.sessions[3].startup = Some("irm https://example.test/setup.ps1 | iex\nnpm run dev".into());
         let text = Template::capture("Review team", &w).export().unwrap();

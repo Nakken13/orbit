@@ -277,6 +277,15 @@ pub fn is_name(v: &str) -> bool {
         && v.chars().all(|c| c.is_ascii_alphanumeric() || "-_.[]:/@".contains(c))
 }
 
+/// Options for the model and the effort, as far as they are chosen.
+pub fn options<'a>(
+    model: Option<&'a str>,
+    effort: Option<&'a str>,
+) -> impl Iterator<Item = (&'static str, &'a str)> {
+    let all = [("--model", model), ("--effort", effort)];
+    all.into_iter().filter_map(|(flag, v)| Some((flag, v.map(str::trim).filter(|v| !v.is_empty())?)))
+}
+
 /// CLI arguments. Every value is a separate argument and validated, never shell-interpolated.
 pub fn arguments(l: &Launch) -> Result<Vec<OsString>, String> {
     let mut args: Vec<OsString> = Vec::new();
@@ -291,13 +300,11 @@ pub fn arguments(l: &Launch) -> Result<Vec<OsString>, String> {
         Conversation::Resume(id) => args.extend(["--resume".into(), id.into()]),
         Conversation::Pick => args.push("--resume".into()),
     }
-    for (flag, value) in [("--model", l.model), ("--effort", l.effort)] {
-        if let Some(v) = value.map(str::trim).filter(|v| !v.is_empty()) {
-            if !is_name(v) {
-                return Err(format!("Invalid value for {flag}"));
-            }
-            args.extend([flag.into(), v.into()]);
+    for (flag, v) in options(l.model, l.effort) {
+        if !is_name(v) {
+            return Err(format!("Invalid value for {flag}"));
         }
+        args.extend([flag.into(), v.into()]);
     }
     check_extra(l.extra)?;
     // Last, so that none of them takes an option of Orbit for its value.

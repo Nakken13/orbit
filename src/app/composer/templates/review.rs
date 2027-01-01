@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use eframe::egui::{Context, Key, Modifiers, Rangef, vec2};
 
 use super::browse::Browse;
-use super::parts::{has_long_texts, terminal, warnings};
+use super::parts::{has_long_texts, place, terminal, warnings};
 use super::{Next, View, free_name, holds, pressed};
 use crate::app::App;
 use crate::app::controls::{Button, actions, safe, scroll};
@@ -21,9 +21,7 @@ const AROUND: f32 = 250.0;
 
 pub(super) struct Review {
     path: PathBuf,
-    template: Template,
-    left_out: usize,
-    cleaned: bool,
+    read: Imported,
     /// The end of the list was on screen.
     seen: bool,
     whole: bool,
@@ -31,17 +29,7 @@ pub(super) struct Review {
 
 impl Review {
     pub(super) fn new(path: PathBuf, read: Imported) -> Self {
-        let Imported { template, left_out, cleaned } = read;
-        Self { path, template, left_out, cleaned, seen: false, whole: false }
-    }
-}
-
-/// Where a terminal of a file would start. The folder itself is not looked for: nothing in the file is.
-fn place(dir: Option<&PathBuf>) -> String {
-    match dir {
-        None => "No folder".into(),
-        Some(d) if d.as_os_str().is_empty() => "Base folder".into(),
-        Some(d) => format!("Folder {} in the base folder", d.display()),
+        Self { path, read, seen: false, whole: false }
     }
 }
 
@@ -66,7 +54,8 @@ impl App {
             title(ui, "Check this template");
             note(ui, r.path.display().to_string(), theme::SECONDARY);
             ui.label("Nothing has been added or started. Orbit cannot tell whether a command is safe.");
-            let t = &r.template;
+            let t = &r.read.template;
+            // The folders themselves are not looked for: nothing in the file is.
             let folders = t.folders_in(Path::new(""));
             let (risky, others): (Vec<_>, Vec<_>) =
                 t.sessions.iter().zip(&folders).partition(|(s, _)| !warnings(s).is_empty());
@@ -76,13 +65,13 @@ impl App {
                 summary.push_str(&format!(" {} {verb} attention.", risky.len()));
             }
             note(ui, summary, theme::TEXT);
-            if r.left_out > 0 {
-                let what = count(r.left_out, "object");
-                let (kind, verb) = if r.left_out == 1 { ("a kind", "was") } else { ("kinds", "were") };
+            if r.read.left_out > 0 {
+                let what = count(r.read.left_out, "object");
+                let (kind, verb) = if r.read.left_out == 1 { ("a kind", "was") } else { ("kinds", "were") };
                 let words = format!("{what} of {kind} that this Orbit does not know {verb} left out");
                 note(ui, words, theme::SECONDARY);
             }
-            if r.cleaned {
+            if r.read.cleaned {
                 note(ui, "Characters that cannot be seen were removed from its texts", theme::WAITING);
             }
             if has_long_texts(t) {
@@ -111,10 +100,10 @@ impl App {
             result
         });
         if add {
-            let name = free_name(&r.template.name, &self.doc.templates);
+            let name = free_name(&r.read.template.name, &self.doc.templates);
             list.select(self.doc.templates.len());
             list.said = Some((format!("{name} added"), None));
-            self.doc.templates.push(Template { name, ..r.template.clone() });
+            self.doc.templates.push(Template { name, ..r.read.template.clone() });
             self.touch();
         }
         if add || cancel || dismissed { Next::Go(View::List) } else { Next::Stay }

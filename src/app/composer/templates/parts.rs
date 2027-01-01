@@ -1,16 +1,33 @@
 //! What a template holds, drawn the same way before it is opened and before it is added.
 
+use std::path::PathBuf;
+
 use eframe::egui::{Label, RichText, Role, Sense, StrokeKind, Ui, WidgetInfo, vec2};
 
 use super::super::entry::{Type, risks};
 use crate::app::widgets::{line, note};
-use crate::geometry::{Rect, bounds};
+use crate::geometry::{Camera, Rect, bounds};
 use crate::launch;
 use crate::model::{Session, Template};
 use crate::theme::{self, border, radius, size, space};
 
 /// Of a text to insert, before the user asks for all of it.
 const LINES: usize = 3;
+const CHARS: usize = 300;
+
+fn is_long(text: &str) -> bool {
+    text.lines().count() > LINES || text.chars().count() > CHARS
+}
+
+/// Where a terminal starts.
+pub(super) fn place(dir: Option<&PathBuf>) -> String {
+    match dir {
+        None => "No folder".into(),
+        Some(d) if d.as_os_str().is_empty() => "Base folder".into(),
+        Some(d) if d.is_relative() => format!("Folder {} in the base folder", d.display()),
+        Some(d) => d.display().to_string(),
+    }
+}
 
 pub(super) fn warnings(s: &Session) -> Vec<&'static str> {
     risks(&s.kind, &s.args)
@@ -48,12 +65,11 @@ pub(super) fn terminal(ui: &mut Ui, s: &Session, folder: &str, whole: bool) {
     }
     for (what, text) in [("Instructions", &s.instructions), ("Prompt", &s.prompt)] {
         let Some(text) = text else { continue };
-        let cut = text.lines().count() > LINES || text.len() > 300;
-        let shown = if whole || !cut {
+        let shown = if whole || !is_long(text) {
             text.clone()
         } else {
             let start: String = text.lines().take(LINES).collect::<Vec<_>>().join("\n");
-            format!("{} …", start.chars().take(300).collect::<String>())
+            format!("{} …", start.chars().take(CHARS).collect::<String>())
         };
         note(ui, format!("{what}: {shown}"), theme::MUTED);
     }
@@ -62,7 +78,7 @@ pub(super) fn terminal(ui: &mut Ui, s: &Session, folder: &str, whole: bool) {
 /// Whether some text is longer than what [`terminal`] shows at first.
 pub(super) fn has_long_texts(t: &Template) -> bool {
     let texts = t.sessions.iter().flat_map(|s| [&s.instructions, &s.prompt]).flatten();
-    texts.into_iter().any(|t| t.lines().count() > LINES || t.len() > 300)
+    texts.into_iter().any(|t| is_long(t))
 }
 
 /// Where everything lies, without names.
@@ -75,13 +91,12 @@ pub(super) fn places(ui: &mut Ui, t: &Template, height: f32) {
     let all = groups.chain(t.sessions.iter().map(|s| s.rect)).chain(t.objects.iter().map(|o| o.rect));
     if let Some(around) = bounds(all) {
         let inside = view.shrink(space::S);
-        let scale = (f64::from(inside.width()) / around.w).min(f64::from(inside.height()) / around.h);
-        let middle = around.center();
+        let room = Rect::new(0.0, 0.0, inside.width().into(), inside.height().into());
+        let camera = Camera::fitting_free(around, room);
         let to_view = |r: &Rect| {
-            let c = r.center();
-            let at = vec2(((c.x - middle.x) * scale) as f32, ((c.y - middle.y) * scale) as f32);
-            let size = vec2((r.w * scale) as f32, (r.h * scale) as f32);
-            eframe::egui::Rect::from_center_size(view.center() + at, size)
+            let r = camera.rect_to_screen(*r);
+            let at = inside.min + vec2(r.x as f32, r.y as f32);
+            eframe::egui::Rect::from_min_size(at, vec2(r.w as f32, r.h as f32))
         };
         let edge = line(ui.ctx(), border::NORMAL, theme::BORDER_HOVER);
         for g in &t.groups {

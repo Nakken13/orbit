@@ -245,6 +245,38 @@ mod opening {
     }
 
     #[test]
+    fn what_the_user_does_next_ends_the_wait_for_a_folder() {
+        for typed in [true, false] {
+            let mut ui = Ui::new();
+            with_template(&mut ui, "Shop");
+            let file = ui.dir.join("none.json");
+            std::fs::write(&file, "{}").unwrap();
+            from_menu(&mut ui, "Templates");
+            ui.settle();
+            retype(&mut ui, "");
+            ui.text(&folder(&ui, "client").display().to_string());
+            ui.key(Key::Enter, Modifiers::NONE);
+            if typed {
+                ui.key(Key::F2, Modifiers::NONE);
+            } else {
+                ui.app.import_template(file);
+                ui.wait_text("This file is not a template of Orbit");
+            }
+            // Long after the answer, which comes within some hundred milliseconds.
+            let end = Instant::now() + Duration::from_millis(1200);
+            while Instant::now() < end {
+                ui.frame(vec![]);
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            if !typed {
+                press(&mut ui, "Back");
+            }
+            ui.settle();
+            assert!(ui.app.dialog_open() && ui.app.doc.workspaces.len() == 1, "{typed}");
+        }
+    }
+
+    #[test]
     fn a_folder_that_was_made_meanwhile_is_found() {
         let mut ui = Ui::new();
         with_template(&mut ui, "Shop");
@@ -603,7 +635,7 @@ mod files {
         with_template(&mut ui, "Shop");
         let file = ui.dir.join("out.json");
         from_menu(&mut ui, "Templates");
-        ui.app.export_template(0, file.clone()).unwrap();
+        ui.app.export_template(0, file.clone());
         ui.wait_text("Read it before you share it");
         let text = std::fs::read_to_string(&file).unwrap();
         let private = [CONVERSATION.to_owned(), ui.dir.display().to_string().replace('\\', "\\\\")];

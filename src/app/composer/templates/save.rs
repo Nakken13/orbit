@@ -6,7 +6,7 @@ use super::browse::Browse;
 use super::{Next, View, cleaned, holds, same_name};
 use crate::app::App;
 use crate::app::controls::{Button, Field, actions, answer, autofocus, option, safe};
-use crate::app::dialogs::{Dialog, modal, title};
+use crate::app::dialogs::{Dialog, confirm, modal, title};
 use crate::app::widgets::{hint, note};
 use crate::model::{Folders, Keep, Template, Workspace};
 use crate::theme;
@@ -61,10 +61,11 @@ impl App {
             );
             if let Some(old) = old {
                 let words = if s.update.is_some() {
-                    let new = Template::capture_only("", &s.from, s.keep);
+                    let objects = if s.keep.objects { s.from.objects.len() } else { 0 };
+                    let new = confirm::contents(s.from.sessions.len(), objects);
                     let one = old.sessions.len() == 1 && old.objects.is_empty();
                     let become_ = if one { "becomes" } else { "become" };
-                    format!("{} {become_} {}", holds(old), holds(&new))
+                    format!("{} {become_} {new}", holds(old))
                 } else {
                     format!("A template has this name. Saving replaces its {}", holds(old))
                 };

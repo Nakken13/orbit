@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
+use crate::claude::hooks::options;
 use crate::model::{Kind, Session};
 use crate::platform::shell::{join_args, resolve};
 
@@ -241,19 +242,14 @@ impl Check {
 /// What a session runs, in full, for the user to read before it starts. Nothing for a program that gets
 /// nothing but what Orbit always gives it.
 pub fn shown_command(s: &Session) -> Option<String> {
-    let line = |words: Vec<&String>| join_args(words.into_iter().map(String::as_str));
     match &s.kind {
-        Kind::Custom { program, args } => Some(line(std::iter::once(program).chain(args).collect())),
+        Kind::Custom { program, args } => {
+            Some(join_args(std::iter::once(program).chain(args).map(String::as_str)))
+        }
         Kind::Claude => {
-            let named = [("--model", &s.model), ("--effort", &s.effort)];
-            let mut words: Vec<String> = vec!["claude".into()];
-            for (option, value) in named {
-                if let Some(v) = value.as_ref().filter(|v| !v.trim().is_empty()) {
-                    words.extend([option.to_owned(), v.clone()]);
-                }
-            }
-            words.extend(s.args.iter().cloned());
-            (words.len() > 1).then(|| line(words.iter().collect()))
+            let chosen = options(s.model.as_deref(), s.effort.as_deref()).flat_map(|(flag, v)| [flag, v]);
+            let words: Vec<&str> = chosen.chain(s.args.iter().map(String::as_str)).collect();
+            (!words.is_empty()).then(|| join_args(std::iter::once("claude").chain(words)))
         }
         Kind::PowerShell | Kind::Cmd => s.startup.clone().filter(|c| !c.trim().is_empty()),
     }

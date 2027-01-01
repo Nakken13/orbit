@@ -2,7 +2,7 @@
 
 mod file;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -147,15 +147,9 @@ impl Template {
     }
 
     /// Every folder that is used in this base folder, also by a group, once each.
-    pub fn used_in(&self, base: &Path) -> Vec<PathBuf> {
+    pub fn used_in(&self, base: &Path) -> BTreeSet<PathBuf> {
         let groups = self.groups.iter().filter_map(|g| g.dir.as_ref()).map(self.mover(base));
-        let mut all: Vec<PathBuf> = Vec::new();
-        for dir in self.folders_in(base).into_iter().flatten().chain(groups) {
-            if !all.contains(&dir) {
-                all.push(dir);
-            }
-        }
-        all
+        self.folders_in(base).into_iter().flatten().chain(groups).collect()
     }
 
     /// New workspace with fresh identities and the folders as saved. Nothing is started.
