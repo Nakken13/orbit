@@ -213,7 +213,8 @@ pub(super) fn records(root: &Path, common: &Path) -> Vec<Record> {
         let near = |link: &str| Some(dir.join(link)).filter(|target| is_near(target, root));
         let link = match std::fs::read_to_string(dir.join("gitdir")) {
             Ok(text) if text.is_empty() => return None,
-            Ok(text) => tree_pointer(&text).and_then(near),
+            // Before 2.48, Git took a relative path from the folder it runs in, not from the record.
+            Ok(text) => tree_pointer(&text).filter(|link| is_near(&root.join(link), root)).and_then(near),
             Err(e) if e.kind() == ErrorKind::NotFound => return None,
             Err(_) => None,
         };
