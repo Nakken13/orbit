@@ -42,6 +42,7 @@ use crate::terminal::{NEVER, Terminal, Waker};
 use crate::theme;
 use camera::{Flight, Trail, Way};
 use canvas::Step;
+use chrome::empty::Gestures;
 use chrome::notices::{Notice, Notices};
 use dialogs::Dialog;
 use restore::{Offer, Opening, Restored};
@@ -103,6 +104,7 @@ enum Msg {
     SaveFailed(&'static str, Option<PathBuf>, String),
 }
 
+const CLAUDE_MISSING: &str = "Claude Code was not found";
 const NO_CLAUDE: &str = "Claude Code was not found. Set its location in Settings.";
 
 enum CliState {
@@ -187,6 +189,10 @@ pub struct App {
     load: Option<Monitor>,
     cli: CliState,
     searches: u64,
+    /// The location in the settings when the last search began.
+    searched: Option<String>,
+    /// The settings open for the location of Claude Code, whose field takes the keyboard.
+    locating: bool,
     waiting_for_cli: Vec<(String, Start)>,
     launch: composer::Launch,
     tx: Sender<Msg>,
@@ -224,6 +230,7 @@ pub struct App {
     inspector: inspector::Inspector,
     choice: Option<dialogs::Choice>,
     notices: Notices,
+    gestures: Gestures,
     allow_close: bool,
     clipboard: Option<arboard::Clipboard>,
     /// Stands in for the system clipboard in tests, which must not touch the user's own.
@@ -270,7 +277,9 @@ impl App {
     pub fn with_dir(ctx: &Context, dir: PathBuf) -> Self {
         let mut opening = Opening::default();
         let settings: Settings = opening.load(&dir, Restored::Settings).unwrap_or_default();
-        let doc: Document = opening.load(&dir, Restored::Document).unwrap_or_default();
+        let saved: Option<Document> = opening.load(&dir, Restored::Document);
+        let first = saved.is_none() && opening.is_clean();
+        let doc = saved.unwrap_or_default();
         let reopen = restore::Reopen::new(opening.load_memory(&dir), &doc);
         let Opening { mut problems, offers, held, read_only } = opening;
         ctx.set_fonts(theme::fonts(settings.font_family.as_deref()));
@@ -305,6 +314,8 @@ impl App {
             hub,
             cli: CliState::Searching,
             searches: 0,
+            searched: None,
+            locating: false,
             waiting_for_cli: Vec::new(),
             launch: composer::Launch::default(),
             tx,
@@ -336,6 +347,7 @@ impl App {
             inspector: inspector::Inspector::default(),
             choice: None,
             notices: Notices::default(),
+            gestures: if first { Gestures::First } else { Gestures::Hidden },
             allow_close: false,
             clipboard: None,
             test_clipboard: None,
@@ -431,6 +443,7 @@ impl App {
         let search = self.searches;
         let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
         let custom = self.settings.claude_path.clone();
+        self.searched.clone_from(&custom);
         std::thread::spawn(move || {
             let _ = tx.send(Msg::Cli(search, Cli::discover(custom.as_deref())));
             ctx.request_repaint();

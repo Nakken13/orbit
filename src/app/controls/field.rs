@@ -1,12 +1,15 @@
 //! Text fields and dropdowns.
 
+use eframe::egui::text::LayoutJob;
+use eframe::egui::text_edit::TextEditOutput;
 use eframe::egui::{
     Align2, Color32, FontId, Frame, Id, Margin, Painter, Popup, Rect, Response, Role, ScrollArea, StrokeKind,
-    TextEdit, Ui, UiBuilder, Vec2, WidgetInfo, vec2,
+    TextBuffer, TextEdit, Ui, UiBuilder, Vec2, WidgetInfo, vec2,
 };
 
 use super::{Blocked, Button, Kind, Look, State, explain, menu};
 use crate::app::widgets::{line, measure};
+use crate::theme::size::Size;
 use crate::theme::{self, border, icon, radius, size, space};
 
 /// Between the border and the text.
@@ -97,19 +100,43 @@ fn end_of(p: &Painter, all: &str, font: &FontId, width: f32) -> Option<String> {
     Some(std::iter::once('…').chain(all.chars().skip(first)).collect())
 }
 
-/// Writes in the frame `r` of a canvas object, over what it shows when it is not edited. Scrolls when the
-/// text is longer. Returns whether the text changed.
-pub fn text_area(ui: &mut Ui, id: Id, r: Rect, value: &mut String, font: FontId, margin: f32) -> bool {
+/// Writes in the frame `r` of a canvas object, over what it shows when it is not edited, in letters that
+/// `layout` lays out. Scrolls when the text is longer, and `follow` brings the caret into view after a change
+/// from elsewhere.
+#[allow(clippy::too_many_arguments)]
+pub fn text_area(
+    ui: &mut Ui,
+    id: Id,
+    r: Rect,
+    value: &mut String,
+    font: Size,
+    margin: Margin,
+    follow: bool,
+    layout: impl Fn(&str, Size, f32) -> LayoutJob,
+) -> TextEditOutput {
     let mut inside = ui.new_child(UiBuilder::new().max_rect(r));
     inside.shrink_clip_rect(r);
+    let mut layouter = |ui: &Ui, text: &dyn TextBuffer, width: f32| {
+        let job = layout(text.as_str(), font, width);
+        ui.fonts_mut(|f| f.layout_job(job))
+    };
     // egui ignores `margin` beside a frame.
     let edit = TextEdit::multiline(value)
         .id(id)
-        .font(font)
-        .frame(Frame::NONE.inner_margin(Margin::same(margin.round() as i8)))
+        .font(theme::ui_font(font))
+        .layouter(&mut layouter)
+        .frame(Frame::NONE.inner_margin(margin))
         .desired_width(r.width())
         .min_size(r.size());
-    ScrollArea::vertical().id_salt(id).show(&mut inside, |ui| ui.add(edit).changed()).inner
+    let show = |ui: &mut Ui| {
+        let out = edit.show(ui);
+        if let Some(caret) = out.cursor_range.filter(|_| follow) {
+            let place = out.galley.pos_from_cursor(caret.primary).translate(out.galley_pos.to_vec2());
+            ui.scroll_to_rect(place, None);
+        }
+        out
+    };
+    ScrollArea::vertical().id_salt(id).show(&mut inside, show).inner
 }
 
 /// Opens a list of entries as wide as itself.

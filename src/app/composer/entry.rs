@@ -29,6 +29,17 @@ impl Type {
     }
 }
 
+/// Where a terminal starts that was given no folder. Claude reads and changes what is in its folder, so that
+/// one is always chosen.
+pub fn home_of(kind: &Kind) -> Option<PathBuf> {
+    std::env::var_os("USERPROFILE").filter(|_| !kind.is_claude()).map(PathBuf::from)
+}
+
+/// What an empty folder field says about it.
+pub fn folder_hint(kind: &Kind) -> &'static str {
+    if kind.is_claude() { r"C:\projects\my-app" } else { "Your user folder" }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Entry {
     /// Stays the same while the entry moves in the list.
@@ -146,7 +157,9 @@ impl Entry {
     }
 
     pub fn session(&self, name: String, rect: Rect) -> Session {
-        let mut s = Session::new(name, self.kind(), self.dir(), rect);
+        let kind = self.kind();
+        let dir = self.dir().or_else(|| home_of(&kind));
+        let mut s = Session::new(name, kind, dir, rect);
         if self.kind == Type::Claude {
             s.model = filled(&self.model);
             s.effort = filled(&self.effort);
@@ -390,7 +403,7 @@ pub fn problems(entries: &[Entry], known: &Known<'_>) -> Vec<Vec<Problem>> {
         let e = &entries[i];
         let missing = matches!(folders[i], Some(Folder::Missing));
         let folder = match e.dir() {
-            None => Some("Choose a folder"),
+            None => (e.kind == Type::Claude).then_some("Choose a folder"),
             Some(d) if !d.is_absolute() => Some(r"Enter a whole path, such as C:\projects"),
             Some(_) => missing.then_some("This folder does not exist"),
         };
@@ -645,7 +658,8 @@ mod tests {
         assert_eq!((claude[0][0].0, claude[0][0].1), (Spot::Program, true));
         let slow = Entry { args: "--filter=a&ver".into(), ..other("slow") };
         assert!(check(&[slow], &[], false)[0][0].1, "it may be a script");
-        for fine in [entry("x", r"C:\a"), entry("x", r"C:\slow"), other("slow"), other("npm")] {
+        let shell = Entry { kind: Type::PowerShell, ..entry("x", "") };
+        for fine in [shell, entry("x", r"C:\a"), entry("x", r"C:\slow"), other("slow"), other("npm")] {
             assert_eq!(check(&[fine], &[], false), [[]]);
         }
     }

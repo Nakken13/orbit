@@ -43,6 +43,9 @@ impl App {
             self.show_editor(ui, r, z);
         } else {
             face(&o.content).paint(p, r, z);
+            if pointed {
+                self.check_pointed(ui, o, r, z);
+            }
         }
         let color = if pointed { theme::BORDER_HOVER } else { theme::BORDER };
         p.rect_stroke(r, radius, line(p.ctx(), border::NORMAL, color), StrokeKind::Inside);

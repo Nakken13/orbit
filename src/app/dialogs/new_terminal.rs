@@ -51,11 +51,43 @@ pub struct New {
     more: bool,
     pub(super) missing: Vec<PathBuf>,
     error: Option<String>,
+    /// The type of a copied session that has no folder. While it stays, the copy needs none either.
+    bare: Option<Choice>,
     /// It came by itself, and the user has not done anything in it yet.
     pub(super) unasked: bool,
 }
 
 impl New {
+    fn dir(&self) -> Option<PathBuf> {
+        let folder = self.folder.trim().trim_matches('"');
+        (!folder.is_empty()).then(|| PathBuf::from(folder))
+    }
+
+    fn kind(&self) -> Kind {
+        match self.choice {
+            Choice::Claude => Kind::Claude,
+            Choice::PowerShell => Kind::PowerShell,
+            Choice::Cmd => Kind::Cmd,
+            Choice::Custom => Kind::Custom {
+                program: self.program.trim().trim_matches('"').to_owned(),
+                args: self.args.lines().filter(|l| !l.is_empty()).map(Into::into).collect(),
+            },
+        }
+    }
+
+    fn bare(&self) -> bool {
+        self.bare == Some(self.choice)
+    }
+
+    /// Of a terminal that the user gives no name.
+    fn usual_name(&self) -> String {
+        let folder = self.dir().and_then(|d| Some(d.file_name()?.to_string_lossy().into_owned()));
+        let kind = self.kind();
+        // A program that was not typed yet has no name.
+        let label = Some(kind.label()).filter(|l| !l.is_empty()).unwrap_or("Terminal");
+        folder.unwrap_or_else(|| label.to_owned())
+    }
+
     /// What the composer has no place for.
     fn only_here(&self) -> Option<&'static str> {
         if self.choice == Choice::Claude && self.begin == Begin::Pick {
@@ -118,7 +150,8 @@ impl App {
             .and_then(|g| w.group(g)?.dir.clone().or_else(|| w.members(g).find_map(|s| s.cwd.clone())))
             .or(near)
             .or_else(|| w.sessions.last().and_then(|s| s.cwd.clone()))
-            .or_else(|| std::env::var_os("USERPROFILE").map(PathBuf::from));
+            .or_else(|| self.recent_folders().into_iter().next())
+            .or_else(|| self.settings.favorites.first().cloned());
         dir.unwrap_or_default()
     }
 
@@ -153,6 +186,7 @@ impl App {
             more: false,
             missing: Vec::new(),
             error: None,
+            bare: None,
             unasked: false,
         })));
         self.check_favorites();
@@ -166,6 +200,7 @@ impl App {
         self.open_new_in(s.cwd.clone().unwrap_or_default(), s.kind.clone(), s.group.clone());
         let Some(Dialog::New(n)) = &mut self.dialog else { return };
         n.name = name;
+        n.bare = s.cwd.is_none().then_some(n.choice);
         n.near = Some(s.rect.center());
         n.size = Some((s.rect.w, s.rect.h));
         n.startup = s.startup.clone().unwrap_or_default();
@@ -290,15 +325,14 @@ impl App {
             ];
             segmented(ui, &mut n.choice, &kinds, None);
             ui.add_space(space::S);
-            let suggested = Path::new(n.folder.trim())
-                .file_name()
-                .map_or("Terminal".into(), |f| f.to_string_lossy().into_owned());
+            let suggested = n.usual_name();
             field(ui, "Name", |ui| {
                 autofocus(ui, Field::new(&mut n.name).hint(&suggested));
             });
             field(ui, "Folder", |ui| {
                 let buttons = 3.0 * (space::S + icon::HIT);
-                Field::new(&mut n.folder).path().width(ui.available_width() - buttons).show(ui);
+                let hint = if n.bare() { "None" } else { composer::folder_hint(&n.kind()) };
+                Field::new(&mut n.folder).hint(hint).path().width(ui.available_width() - buttons).show(ui);
                 self.favorite_star(ui, n);
                 if icon_button(ui, Icon::Folder, "Browse").clicked() {
                     self.pick_folder();
@@ -430,29 +464,23 @@ impl App {
     }
 
     fn build_session(&self, n: &New) -> Result<Session, String> {
-        let folder = n.folder.trim().trim_matches('"');
-        let cwd = (!folder.is_empty()).then(|| PathBuf::from(folder));
+        let cwd = n.dir();
         if let Some(d) = &cwd
             && !(d.is_absolute() && d.is_dir())
         {
             return Err("This folder does not exist".into());
         }
-        let kind = match n.choice {
-            Choice::Claude => Kind::Claude,
-            Choice::PowerShell => Kind::PowerShell,
-            Choice::Cmd => Kind::Cmd,
-            Choice::Custom if n.program.trim().is_empty() => return Err("Enter a program to run".into()),
-            Choice::Custom => Kind::Custom {
-                program: n.program.trim().trim_matches('"').to_owned(),
-                args: n.args.lines().filter(|l| !l.is_empty()).map(Into::into).collect(),
-            },
-        };
+        if n.choice == Choice::Custom && n.program.trim().is_empty() {
+            return Err("Enter a program to run".into());
+        }
+        let kind = n.kind();
+        let cwd = cwd.or_else(|| composer::home_of(&kind).filter(|_| !n.bare()));
+        if cwd.is_none() && kind.is_claude() && !n.bare() {
+            return Err("Choose a folder".into());
+        }
         let w = self.doc.current();
         let base = match n.name.trim() {
-            "" => cwd
-                .as_ref()
-                .and_then(|d| d.file_name())
-                .map_or_else(|| kind.label().to_owned(), |f| f.to_string_lossy().into_owned()),
+            "" => n.usual_name(),
             name => name.chars().filter(|c| !c.is_control()).take(80).collect(),
         };
         let mut s = Session::new(w.unique_name(&base), kind, cwd, geo::Rect::default());

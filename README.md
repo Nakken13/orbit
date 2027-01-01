@@ -25,9 +25,12 @@ without `orbit-hook.exe`, Claude sessions run but report no state.
 
 ## Use
 
+- **First start**: an empty workspace tells which Claude Code was found, and offers a Claude session, a plain
+  terminal or several sessions. Settings, Shortcuts shows the first gestures again.
 - **New terminal**: `+ New`. Choose Claude Code, PowerShell, Command Prompt or a custom program.
   The star next to the folder keeps it as a favorite, one click away next time. Right-click a favorite
-  to remove it.
+  to remove it. Orbit suggests the folder of the terminal in use, else a recent folder or a favorite. A
+  Claude session needs a folder; other terminals start in your user folder without one.
 - **Move around**: wheel or middle-drag pans, `Ctrl`+wheel zooms at the cursor. Over the active
   terminal, the wheel scrolls its history.
 - **Without a mouse**: `Ctrl+Shift` with Home, End, Page Up or Page Down goes to the terminal or note on
@@ -51,6 +54,11 @@ without `orbit-hook.exe`, Claude sessions run but report no state.
   write in it, Escape leaves. Its menu has six colors and three text sizes; a text without color lies on
   the canvas itself. Notes are selected, moved, copied and deleted like terminals. Copies leave terminals
   out; undo never brings one back. Notes are saved in clear text on this computer, at most 64 KB each.
+- **Checklists**: double-click an empty place and choose Checklist. The first line is the title; Enter adds an
+  item, Backspace removes an empty one, and pasted lines become items, with their state when they are written
+  `- [x]`. Click a box to check it, also without editing; while editing, `Ctrl+Enter` checks and `Alt+Up` or
+  `Alt+Down` moves the item, or drag its box. Title and progress stay in view when you zoom out. The menu turns a
+  note with `- [ ]` lines into a checklist and back. Only you check items: a response of Claude never does.
 - **Rename**: double-click the name in a header. Enter accepts, Escape cancels.
 - **Attention**: the top bar counts sessions by state. Click a count to highlight its sessions and dim the
   others; Escape or a second click ends that. Right-click it to visit them in turn. `Ctrl+Shift+J` goes to

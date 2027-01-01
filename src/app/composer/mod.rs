@@ -13,7 +13,7 @@ mod texts;
 
 use std::time::{Duration, Instant};
 
-pub(super) use entry::{Entry, Type};
+pub(super) use entry::{Entry, Type, folder_hint, home_of};
 pub(super) use templates::{Templates, nothing_in};
 pub(super) use texts::section as texts;
 

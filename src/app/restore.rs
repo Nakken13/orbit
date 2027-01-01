@@ -69,6 +69,11 @@ impl Opening {
         None
     }
 
+    /// Whether every file so far was read, or was never there.
+    pub(super) fn is_clean(&self) -> bool {
+        self.problems.is_empty() && self.offers.is_empty()
+    }
+
     /// Not worth a question: without it the user only has to choose again. The writer sets a damaged file
     /// aside.
     pub(super) fn load_memory(&mut self, dir: &std::path::Path) -> Memory {

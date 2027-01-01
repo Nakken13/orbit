@@ -10,7 +10,7 @@ use super::{Folders, Keep, Template};
 use crate::claude::hooks::check_extra;
 use crate::geometry::Rect;
 use crate::model::{Group, Kind, Session};
-use crate::objects::{Content, MAX_TEXT, Note, Object, Text};
+use crate::objects::{Checklist, Content, MAX_TEXT, Note, Object, Text};
 
 /// Largest file that is read, in bytes.
 pub const MAX_FILE: usize = 4 << 20;
@@ -284,6 +284,13 @@ impl Template {
                 Content::Text(note) => {
                     let text = Text::new(&seen(note.text.as_str(), &mut cleaned)).ok_or(LONG)?;
                     Content::Text(Note { text, ..note })
+                }
+                Content::Checklist(list) => {
+                    let done: Vec<bool> = list.items().map(|(_, done)| done).collect();
+                    let text = seen(list.text().as_str(), &mut cleaned);
+                    let mut shown = Checklist::new(&text, &done).ok_or(LONG)?;
+                    (shown.size, shown.accent) = (list.size, list.accent);
+                    Content::Checklist(shown)
                 }
             };
             objects.push(Object { group, order: o.order, ..Object::new(content, o.rect) });

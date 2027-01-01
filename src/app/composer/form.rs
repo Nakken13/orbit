@@ -4,7 +4,7 @@ use eframe::egui::{Align, Label, Layout, Rangef, Response, RichText, Ui, vec2};
 
 use super::dialog::Room;
 use super::draft::{Draft, Now, Said};
-use super::entry::{Entry, Part, Spot, Type};
+use super::entry::{Entry, Part, Spot, Type, folder_hint};
 use crate::app::App;
 use crate::app::controls::{
     Button, Entry as Choice, Field, LABEL, dropdown, icon_button, menu, scroll, segmented,
@@ -92,8 +92,9 @@ impl App {
         ui.scope(|ui| {
             part(ui, d, "Folder", Part::Folder, |ui, d, width| {
                 let key = d.list.current().key;
+                let hint = folder_hint(&d.list.current().kind());
                 let folder = &mut d.list.current_mut().folder;
-                Field::new(folder).path().width(width - 3.0 * AFTER).show(ui);
+                Field::new(folder).hint(hint).path().width(width - 3.0 * AFTER).show(ui);
                 if icon_button(ui, Icon::Folder, "Browse").clicked() {
                     self.browse(Some(key));
                 }

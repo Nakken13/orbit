@@ -38,7 +38,7 @@ pub struct State {
     gesture: Gesture,
     clicks: Option<(Instant, Pos2, u8)>,
     /// Areas of buttons drawn inside frames last pass; presses there are not canvas gestures.
-    buttons: Vec<Rect>,
+    pub(super) buttons: Vec<Rect>,
     /// Cell last reported to a program that tracks pointer motion.
     reported: Option<(usize, usize)>,
     rename: card::Rename,

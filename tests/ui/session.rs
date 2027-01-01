@@ -76,9 +76,10 @@ fn closing_while_a_frame_is_late_asks_too() {
 fn favorite_folders_survive_a_restart_and_fill_the_dialog() {
     let mut ui = Ui::new();
     let home = PathBuf::from(std::env::var_os("USERPROFILE").unwrap());
-    // Name, folder, star: the dialog starts in the user folder.
+    // Name, folder, star.
     ui.key(Key::N, CTRL_SHIFT);
     ui.key(Key::Tab, Modifiers::NONE);
+    ui.text(&home.display().to_string());
     ui.key(Key::Tab, Modifiers::NONE);
     ui.key(Key::Space, Modifiers::NONE);
     assert_eq!(ui.app.settings.favorites, std::slice::from_ref(&home));
@@ -839,7 +840,10 @@ mod actions {
             told.contains(&EventKind::Exited)
         });
         ui.until("the end", |a| a.status(a.doc.current().session(&id).unwrap()).kind == Status::Exited);
-        assert!(conversation(&ui, &id).is_some(), "it can be resumed");
+        // The end shows at once, the conversation is kept in the next frame.
+        ui.until("a conversation to resume", |a| {
+            a.doc.current().session(&id).unwrap().conversation.is_some()
+        });
     }
 
     #[test]
@@ -916,6 +920,18 @@ mod actions {
             ui.until("the copy to start", |a| a.terminal(&ids[1]).is_some());
             ids.iter().for_each(|id| ui.app.discard(id));
         }
+    }
+
+    #[test]
+    fn a_shell_without_a_folder_that_becomes_a_claude_session_needs_one() {
+        let mut ui = Ui::new();
+        let id = ui.place("source", Kind::Cmd, None, PLACE);
+        ui.app.doc.current_mut().camera = Camera::default();
+        choose(&mut ui, &id, "Duplicate with changes");
+        ui.click_text("Claude Code");
+        ui.click_text("Open");
+        assert_eq!(ui.texts("Choose a folder").len(), 1);
+        assert_eq!(ui.app.doc.current().sessions.len(), 1);
     }
 
     #[test]

@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 use super::*;
 use crate::geometry::Rect;
 use crate::model::Kind;
-use crate::objects::{Content, Text};
+use crate::objects::{Checklist, Content, Text, TextSize};
 
 const CONVERSATION: &str = "c3a1f0de-1111-4222-8333-444455556666";
 const SECRET: &str = "sk-very-secret";
@@ -321,6 +321,25 @@ mod files {
         let mut v = exported();
         v["sessions"][0]["prompt"] = json!("two\r\nlines and a heart \u{2764}\u{fe0f}");
         assert!(!import(&v).unwrap().cleaned, "nothing hidden was in it");
+    }
+
+    #[test]
+    fn a_checklist_comes_back_with_its_states_and_without_what_nobody_sees() {
+        let mut w = project();
+        let mut list = Checklist::new("Plan\nMerge\nTell support", &[true, false]).unwrap();
+        (list.accent, list.size) = (Some(3), TextSize::Large);
+        w.objects[0].content = Content::Checklist(list.clone());
+        let text = Template::capture("Shop", &w).export().unwrap();
+        let read = Template::import(&text).unwrap();
+        assert_eq!((read.left_out, read.cleaned), (0, false));
+        assert_eq!(read.template.objects[0].content, Content::Checklist(list.clone()));
+
+        let mut v: Value = serde_json::from_str(&text).unwrap();
+        v["objects"][0]["content"]["title"] = json!("Pl\u{200b}an");
+        v["objects"][0]["content"]["items"][0]["text"] = json!("Mer\u{202e}ge\u{2028}");
+        let read = import(&v).unwrap();
+        assert!(read.cleaned);
+        assert_eq!(read.template.objects[0].content, Content::Checklist(list));
     }
 
     #[test]

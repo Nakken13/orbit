@@ -2,7 +2,7 @@
 
 use orbit::geometry::{Camera, Rect, point};
 use orbit::model::Group;
-use orbit::objects::{Content, Note, Object, Text, TextSize};
+use orbit::objects::{Checklist, Content, Note, Object, Text, TextSize};
 use orbit::settings::Action;
 
 use super::{SCENE, Scene, four, on_screen};
@@ -77,6 +77,44 @@ fn notes_from(zoom: f64) -> Vec<Step> {
         s.app.doc.current_mut().camera = camera;
     })]
 }
+
+const STEPS: &str = "Release
+- [x] Merge the checkout flow
+- [x] Freeze the search index
+- [ ] Tell support about the new address form before Friday, with the two pictures
+- [ ] Überprüfen: déjà vu, 日本語
+- [ ] Tag the build";
+
+/// Plain and colored, in the three sizes, then none and all done, without a title, and longer than its frame.
+fn checklists(s: &mut Stage) {
+    let w = s.app.doc.current_mut();
+    let list = |text: &str| Note::from(Text::new(text).expect("short"));
+    let long = format!("Everything{}", "\n- [ ] One more step".repeat(30));
+    let all = [
+        list(STEPS),
+        Note { accent: Some(2), ..list(STEPS) },
+        Note { accent: Some(4), size: TextSize::Medium, ..list(STEPS) },
+        Note { accent: Some(0), ..list("Not begun\n- [ ] Read the task\n- [ ] Write a test") },
+        Note { accent: Some(3), size: TextSize::Large, ..list("Done\n- [x] Read\n- [x] Test") },
+        Note { accent: Some(5), ..list("- [x] Without a title\n- [ ] Second step") },
+        list(&long),
+        Note { accent: Some(1), ..list("Only a title") },
+        list(""),
+    ];
+    for (i, note) in all.iter().enumerate() {
+        let r = Rect::new((i % 3) as f64 * 260.0, (i / 3) as f64 * 220.0, 240.0, 200.0);
+        let list = Checklist::from_note(note).expect("short");
+        w.add_object(Object::new(Content::Checklist(list), r));
+    }
+}
+
+fn checklists_and(steps: Vec<Step>) -> Vec<Step> {
+    notes_from(1.0).into_iter().chain([Step::Still]).chain(steps).collect()
+}
+
+/// On the second one, right of its words and on its third box.
+const LIST_AT: Spot = Spot::World(480.0, 150.0);
+const BOX_AT: Spot = Spot::World(274.0, 69.0);
 
 /// On the first colored note.
 const NOTE_AT: Spot = Spot::World(120.0, 300.0);
@@ -153,6 +191,45 @@ pub const SCENES: &[Scene] = &[
             steps
         },
         shows: "No color",
+        ..SCENE
+    },
+    Scene { name: "checklists", build: checklists, show: |_| notes_from(1.0), shows: "Release", ..SCENE },
+    Scene { name: "checklists-line", build: checklists, show: |_| notes_from(0.4), shows: "2 of 5", ..SCENE },
+    Scene { name: "checklists-far", build: checklists, show: |_| notes_from(0.2), shows: "Release", ..SCENE },
+    Scene {
+        name: "checklist-point",
+        build: checklists,
+        show: |_| checklists_and(vec![Step::Point(BOX_AT), Step::Rest(300)]),
+        shows: "Not begun",
+        ..SCENE
+    },
+    Scene {
+        name: "checklist-edit",
+        build: checklists,
+        show: |_| checklists_and(vec![Step::Twice(LIST_AT), Step::Rest(300)]),
+        shows: "Not begun",
+        focused: true,
+        ..SCENE
+    },
+    Scene {
+        name: "checklist-new",
+        build: checklists,
+        show: |_| {
+            checklists_and(vec![
+                Step::Twice(Spot::World(900.0, 100.0)),
+                Step::Click(Spot::Text("Checklist")),
+                Step::Rest(300),
+            ])
+        },
+        shows: "Checklist",
+        focused: true,
+        ..SCENE
+    },
+    Scene {
+        name: "checklist-menu",
+        build: checklists,
+        show: |_| checklists_and(vec![Step::Menu(LIST_AT)]),
+        shows: "Turn into a note",
         ..SCENE
     },
     Scene {

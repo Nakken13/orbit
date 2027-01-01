@@ -6,7 +6,7 @@ use eframe::egui::{Id, InputState, Rect, Ui};
 use super::{Editor, face};
 use crate::app::App;
 use crate::geometry::Point;
-use crate::objects::Object;
+use crate::objects::{Content, Object};
 
 pub(in crate::app) struct Editing {
     pub(in crate::app) id: String,
@@ -25,7 +25,7 @@ fn field() -> Id {
 
 impl App {
     pub(in crate::app) fn can_edit(&self, id: &str) -> bool {
-        self.doc.current().object(id).is_some_and(|o| face(&o.content).editor().is_some())
+        self.doc.current().object(id).is_some_and(|o| face(&o.content).editable())
     }
 
     /// Where something new goes that was not asked for at a place.
@@ -47,6 +47,17 @@ impl App {
         self.reveal(id);
         self.ctx.memory_mut(|m| m.request_focus(field()));
         self.editing = Some(Editing { id: id.to_owned(), editor, before, starting: true });
+    }
+
+    /// Gives objects another content, in one step.
+    pub(super) fn set_contents(&mut self, new: Vec<(String, Content)>) {
+        self.edit_layout(|w| {
+            for (id, content) in new {
+                if let Some(o) = w.object_mut(&id) {
+                    o.set_content(content);
+                }
+            }
+        });
     }
 
     /// Takes the keyboard back from the edited object, and records what was typed as one step.

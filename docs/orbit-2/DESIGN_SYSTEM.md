@@ -119,6 +119,7 @@ Two corners. A bar shows only what exists; planned features get no control.
 | Top center | Error, Permission, Waiting, Limited, Response, then Working, total, queue. Zero counts are hidden. The bar leaves the middle when the corners need the place, and loses the word of the total, then all words, when they do not fit |
 | Top right | Search, Settings. The history of events goes between them (`e12-timeline-panel`) |
 | Bottom center | Nothing selected, also in an empty workspace: Select and Pan, then Terminal, Claude, Note and More with the other kinds. With a selection: New, so that a new terminal stays one click away, then the selection toolbar. The bar moves left when the panel needs the place |
+| Center | Only in an empty workspace: Claude session, Plain terminal and Several sessions, then what was found of Claude Code with at most one thing to do about it. Without Claude Code, Plain terminal is the main button. The first start adds a sentence and three gestures, which go for good when something is on the canvas; Settings, Shortcuts shows them again until Got it. Nothing about it is saved: the first start is the one that finds no `workspaces.json` |
 | Bottom right | One panel 200 wide: minimap 188x112 (188x92 when the window is narrower than 1600), zoom out, value, zoom in, fit, then the load line in 11 px |
 
 - Inspector: a panel 320 wide at the right edge, between the tools and the minimap, open or closed by the user and never by itself. Lines of 24: label, value, and at the end its age, replaced on hover by the copy sign. A click copies the value. What is not known reads Not available in Muted, with the reason in the tooltip. A path loses its beginning first. The canvas ends at the panel while at least 660 remain beside it; in a narrower window the panel lies over the canvas. When it opens over the active terminal the camera moves to show both, unless all of the terminal would then be too small to type in.
@@ -147,6 +148,13 @@ Two corners. A bar shows only what exists; planned features get no control.
 - Text sizes 13, 16 and 20. They follow the zoom like all text of the canvas, between 11 and 20.
 - All of the text while its letters would be at least 6.5 high at their true size. Then the first line with words, in 11, at the top. Under 72 wide on screen, a block with the title in its middle, and under 36 wide or 23 high the block alone.
 - New notes are 240x160 in the third accent. A pasted text becomes a note that is selected, not edited.
+
+## Checklists
+
+- New ones are 240x200 on Raised, without a color. Title in semibold, then items beside boxes as large as their letters, with a border and a check in Text. The pointer fills the box that it would press.
+- The row at the bottom says how many are done, with a line of 3 for the part. Items without words do not count. During an edit the keys go in place of the line.
+- From further away: title at the top, number and line at the bottom. Then a block with the title and the line, and at last the line alone.
+- Without a title, "Checklist" in Text at 75% stands in its place; a test checks 4.5:1 on every paper.
 
 ## Density
 

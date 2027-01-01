@@ -1,5 +1,6 @@
 //! Canvas objects on the screen. One file per kind of content.
 
+mod checklist;
 mod editing;
 mod note;
 mod unknown;
@@ -24,6 +25,11 @@ pub(super) trait Face {
 
     /// Draws the content in `r`, on the screen, over the background of the frame.
     fn paint(&self, p: &Painter, r: Rect, zoom: f32);
+
+    /// Whether `editor` gives one. Asked in every frame, and an editor copies the text.
+    fn editable(&self) -> bool {
+        false
+    }
 
     /// Starts an edit in place. `None` when there is nothing to edit.
     fn editor(&self) -> Option<Box<dyn Editor>> {
@@ -51,12 +57,14 @@ pub(super) struct Offer {
 pub(super) const OFFERS: &[Offer] = &[
     Offer { label: "Note", bar: Some((Icon::Note, Action::NewNote)), make: App::create_note },
     Offer { label: "Text", bar: None, make: App::create_text },
+    Offer { label: "Checklist", bar: None, make: App::create_checklist },
     Offer { label: "Empty group", bar: None, make: App::create_group },
 ];
 
 pub(super) fn face(content: &Content) -> &dyn Face {
     match content {
         Content::Text(note) => note,
+        Content::Checklist(list) => list,
         Content::Unknown(raw) => raw,
     }
 }
