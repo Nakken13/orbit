@@ -5,7 +5,7 @@ use eframe::egui::{self, Context, RichText, ScrollArea};
 use super::{Outcome, modal, title};
 use crate::app::App;
 use crate::app::controls::{Button, actions, safe};
-use crate::letters::{joins, unseen};
+use crate::letters::hidden;
 use crate::theme::{self, radius, space};
 
 const PASTE_COLUMNS: usize = 56;
@@ -40,7 +40,7 @@ impl App {
             r
         });
         if ok {
-            self.paste_now(id, content);
+            self.paste_now(id, content, self.mode(id));
         }
         if ok || cancel || dismissed { Outcome::Close } else { Outcome::Keep }
     }
@@ -63,9 +63,8 @@ fn visible_char(c: char) -> char {
     match c {
         '\t' => ' ',
         '\0'..='\x1f' => char::from_u32(0x2400 + c as u32).unwrap_or('?'),
-        c if c.is_control() => '\u{fffd}',
-        // Direction overrides could make text read differently from what runs.
-        c if unseen(c) || joins(c) => '\u{fffd}',
+        // What cannot be seen, or changes how the text reads, is marked.
+        c if hidden(c) => '\u{fffd}',
         c => c,
     }
 }

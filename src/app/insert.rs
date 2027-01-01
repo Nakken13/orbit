@@ -12,7 +12,6 @@ use super::dialogs::{Dialog, Outcome, modal, title};
 use super::status::{Kind, count};
 use super::widgets::{hint, line, note};
 use crate::letters::{joins, unseen};
-use crate::terminal::input::encode_paste;
 use crate::theme::{self, border, radius, space};
 
 /// Claude Code replaces a longer paste by a short mark on its screen. It does not document from which size,
@@ -136,18 +135,14 @@ impl App {
         if self.refusal(d, mode).is_some() {
             return false;
         }
-        let bytes = encode_paste(&ready(&d.text), mode);
-        if !self.terminal(&d.target).is_some_and(|t| t.send(&bytes).is_ok()) {
-            self.error("The terminal did not accept the text");
+        // Cleaned already, and once more here: nothing that was missed before may reach the terminal.
+        if !self.paste_now(&d.target, &ready(&d.text), mode) {
             return false;
         }
         // In front and whole: the user reads there what the next Enter sends. The view moves only if it must.
         let here = self.doc.current().session(&d.target).filter(|_| self.readable_ahead(&d.target));
-        match here.map(|s| s.rect) {
-            Some(rect) if self.type_in(&d.target, rect) => {}
-            // All of a terminal larger than the view would be too small to type in.
-            Some(_) => self.type_from(&d.target, self.heading()),
-            None => self.focus_session(&d.target),
+        if !here.map(|s| s.rect).is_some_and(|r| self.type_in(&d.target, r)) {
+            self.focus_session(&d.target);
         }
         true
     }
@@ -202,7 +197,7 @@ impl App {
         Some(format!("{name} does not tell pasted text from typed text: {effect}. Copy it instead."))
     }
 
-    fn mode(&self, id: &str) -> TermMode {
+    pub(super) fn mode(&self, id: &str) -> TermMode {
         self.terminal(id).map_or(TermMode::NONE, |t| t.mode())
     }
 

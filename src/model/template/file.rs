@@ -9,7 +9,7 @@ use serde_json::Value;
 use super::{Folders, Keep, Template};
 use crate::claude::hooks::check_extra;
 use crate::geometry::Rect;
-use crate::letters;
+use crate::letters::hidden;
 use crate::model::{Group, Kind, Session};
 use crate::objects::{Checklist, Content, MAX_TEXT, Note, Object, Text};
 
@@ -93,23 +93,18 @@ struct Thing {
     content: Content,
 }
 
-/// Characters that change how a text reads, or that no font shows.
-fn unseen(c: char) -> bool {
-    c.is_control() || letters::unseen(c) || letters::joins(c)
-}
-
 /// A text without what nobody could see. Tells whether there was some.
 fn seen(text: &str, cleaned: &mut bool) -> String {
     let text = text.replace("\r\n", "\n");
     // These two join letters and give emoji their color, in what people write every day.
-    let kept = |c: char| matches!(c, '\n' | '\t' | '\u{200d}' | '\u{fe0f}') || !unseen(c);
+    let kept = |c: char| matches!(c, '\n' | '\t' | '\u{200d}' | '\u{fe0f}') || !hidden(c);
     *cleaned |= !text.chars().all(kept);
     text.chars().filter(|c| kept(*c)).collect()
 }
 
 /// One line without wide gaps, which could look like the end of the name.
 fn named(name: &str, or: &str) -> String {
-    let name: String = name.chars().filter(|c| !unseen(*c)).collect();
+    let name: String = name.chars().filter(|c| !hidden(*c)).collect();
     let name: String = name.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(80).collect();
     if name.is_empty() { or.to_owned() } else { name }
 }
@@ -123,7 +118,7 @@ fn below(folder: &str) -> Result<PathBuf, String> {
         _ => false,
     };
     let inside = path.components().all(plain);
-    if inside && !folder.contains([':', '\0']) && !folder.chars().any(unseen) {
+    if inside && !folder.contains([':', '\0']) && !folder.chars().any(hidden) {
         Ok(path.to_owned())
     } else {
         Err(ELSEWHERE.into())
@@ -139,7 +134,7 @@ impl Terminal {
         let words = || program.into_iter().chain(args).chain(&self.args);
         let values = || words().chain(&self.model).chain(&self.effort);
         let lines = self.startup.iter().flat_map(|s| s.chars()).filter(|c| !matches!(c, '\n' | '\t'));
-        if values().flat_map(|v| v.chars()).chain(lines).any(unseen) {
+        if values().flat_map(|v| v.chars()).chain(lines).any(hidden) {
             return Err(HIDDEN.into());
         }
         let command: usize = values().chain(&self.startup).map(|v| v.len() + 3).sum();

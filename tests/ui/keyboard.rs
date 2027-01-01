@@ -78,6 +78,24 @@ fn selection_copies_and_ctrl_c_then_interrupts() {
 }
 
 #[test]
+fn a_terminal_larger_than_the_view_opens_where_it_can_be_read() {
+    let mut ui = Ui::new();
+    let id = ui.add("raw", &["raw"], 100.0);
+    ui.wait(&id, "raw ready");
+    let s = ui.app.doc.current_mut().sessions.iter_mut().find(|s| s.id == id).unwrap();
+    (s.rect.w, s.rect.h) = (9000.0, 2000.0);
+    ui.settle();
+    let before = ui.app.doc.current().camera;
+    ui.click(pos2(5.0, 890.0));
+    ui.app.select(vec![id.clone()]);
+    ui.key(Key::Enter, Modifiers::NONE);
+    ui.settle();
+    assert_eq!(ui.app.doc.current().camera, before);
+    ui.text("r");
+    ui.wait(&id, "<72>");
+}
+
+#[test]
 fn risky_paste_asks_first() {
     let mut ui = Ui::new();
     let id = ui.add("echo", &["echo", "E"], 100.0);

@@ -1,5 +1,7 @@
 //! Clipboard: copying from terminals, pasting into them, and their own writes. Copies of objects.
 
+use alacritty_terminal::term::TermMode;
+
 use super::App;
 use super::dialogs::Dialog;
 use crate::geometry::bounds;
@@ -120,19 +122,21 @@ impl App {
         let mode = t.mode();
         if crate::terminal::input::paste_needs_confirmation(&text, mode) {
             self.dialog = Some(Dialog::Paste { id, text });
-        } else if mode.contains(alacritty_terminal::term::TermMode::BRACKETED_PASTE) {
-            self.paste_now(&id, &text);
+        } else if mode.contains(TermMode::BRACKETED_PASTE) {
+            self.paste_now(&id, &text, mode);
         } else {
             // A trailing line break would run the command before the user has seen it.
-            self.paste_now(&id, text.trim_end_matches(['\r', '\n']));
+            self.paste_now(&id, text.trim_end_matches(['\r', '\n']), mode);
         }
     }
 
-    pub(super) fn paste_now(&mut self, id: &str, text: &str) {
-        let sent = self.terminal(id).map(|t| t.send(&crate::terminal::input::encode_paste(text, t.mode())));
+    /// Writes a text as a paste, for a terminal in this mode. Tells whether the terminal took it.
+    pub(super) fn paste_now(&mut self, id: &str, text: &str, mode: TermMode) -> bool {
+        let sent = self.terminal(id).map(|t| t.send(&crate::terminal::input::encode_paste(text, mode)));
         if matches!(sent, Some(Err(_))) {
             self.error("The terminal did not accept the text");
         }
+        matches!(sent, Some(Ok(_)))
     }
 
     /// Applies clipboard writes of the terminal in use and discards everyone else's. Runs before

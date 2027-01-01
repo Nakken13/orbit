@@ -68,14 +68,18 @@ impl App {
     }
 
     /// Gives the keyboard to a terminal after the smallest move that shows it, if it can be typed in from
-    /// there. Tells whether it did.
+    /// there. All of one larger than the view may be too small for that: the view then stays. Tells
+    /// whether it did.
     pub(in crate::app) fn type_in(&mut self, id: &str, rect: Rect) -> bool {
-        let to = self.view_showing(rect);
-        let types = self.live.get(id).is_some_and(|l| l.running()) && self.readable_from(id, to);
-        if types {
+        if !self.live.get(id).is_some_and(|l| l.running()) {
+            return false;
+        }
+        let views = [self.view_showing(rect), self.heading()];
+        let to = views.into_iter().find(|v| self.readable_from(id, *v));
+        if let Some(to) = to {
             self.type_from(id, to);
         }
-        types
+        to.is_some()
     }
 
     fn next(&self, step: Step) -> Option<(String, Rect)> {

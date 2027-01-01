@@ -11,6 +11,11 @@ pub fn unseen(c: char) -> bool {
         | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e0fff}')
 }
 
+/// All that a reader cannot see, control characters and the letters that join others included.
+pub fn hidden(c: char) -> bool {
+    c.is_control() || unseen(c) || joins(c)
+}
+
 /// Joins or varies the letters around it, in emoji and in some scripts.
 pub fn joins(c: char) -> bool {
     matches!(c, '\u{180b}'..='\u{180d}' | '\u{180f}' | '\u{200c}' | '\u{200d}' | '\u{fe00}'..='\u{fe0f}')
