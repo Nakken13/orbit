@@ -1088,6 +1088,14 @@ fn a_record_of_a_worktree_cannot_lead_outside_the_computer() {
     refused(trap, true, "a folder that is a link to a share");
     std::fs::remove_dir_all(&record).unwrap();
 
+    // Git before 2.48 reads a relative path from the folder it runs in, not from the record.
+    let door = repo.root.join("door");
+    let trap = Trap::behind(&door, "tree");
+    record_worktree(&repo, "away", "door/tree");
+    refused(trap, true, "a path that older versions of Git read differently");
+    std::fs::remove_dir(&door).unwrap();
+    std::fs::remove_dir_all(&record).unwrap();
+
     refused(Trap::behind(&record, "gitdir"), false, "a record that is a link to a share");
     std::fs::remove_dir(&record).unwrap();
 }
