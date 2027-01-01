@@ -3,8 +3,8 @@
 use eframe::egui::text::LayoutJob;
 use eframe::egui::text_edit::TextEditOutput;
 use eframe::egui::{
-    Align2, Color32, FontId, Frame, Id, Margin, Painter, Popup, Rect, Response, Role, ScrollArea, StrokeKind,
-    TextBuffer, TextEdit, Ui, UiBuilder, Vec2, WidgetInfo, vec2,
+    Align2, Color32, FontId, Frame, Id, Margin, Painter, Popup, Rect, Response, Role, ScrollArea, Sense,
+    StrokeKind, TextBuffer, TextEdit, TextStyle, Ui, UiBuilder, Vec2, WidgetInfo, vec2,
 };
 
 use super::{Blocked, Button, Kind, Look, State, explain, menu};
@@ -137,6 +137,25 @@ pub fn text_area(
         out
     };
     ScrollArea::vertical().id_salt(id).show(&mut inside, show).inner
+}
+
+/// A field for a text of any length in fixed letters, `rows` lines high, that scrolls inside its border.
+pub fn long_field(ui: &mut Ui, id: Id, value: &mut String, rows: usize) -> Response {
+    let height = rows as f32 * ui.text_style_height(&TextStyle::Monospace) + 2.0 * space::S;
+    let (outside, _) = ui.allocate_exact_size(vec2(ui.available_width(), height.ceil()), Sense::hover());
+    ui.painter().rect_filled(outside, radius::CONTROL, theme::CANVAS);
+    let edit = TextEdit::multiline(value)
+        .id(id)
+        .font(TextStyle::Monospace)
+        .frame(Frame::NONE.inner_margin(space::S))
+        .desired_width(outside.width())
+        .desired_rows(rows);
+    let mut inside = ui.new_child(UiBuilder::new().max_rect(outside));
+    let r = ScrollArea::vertical().id_salt(id).show(&mut inside, |ui| ui.add(edit)).inner;
+    let look = Look::of(Kind::Field, State::of(ui, &r, false));
+    let edge = line(ui.ctx(), border::NORMAL, look.edge);
+    ui.painter().rect_stroke(outside, radius::CONTROL, edge, StrokeKind::Inside);
+    r
 }
 
 /// Opens a list of entries as wide as itself.

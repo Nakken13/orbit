@@ -484,6 +484,16 @@ mod panel {
         ui.app.doc.templates.push(template);
     }
 
+    /// Opens a workspace from the template, which first waits for a thread that looks for its folder.
+    fn open_kept(ui: &mut Ui) {
+        let before = ui.app.doc.workspaces.len();
+        for what in ["Personal", "Templates", "Open workspace"] {
+            ui.click_text(what);
+        }
+        ui.until("the workspace", |a| a.doc.workspaces.len() > before);
+        ui.settle();
+    }
+
     #[test]
     fn a_template_offers_to_start_and_shows_its_commands() {
         let mut ui = Ui::new();
@@ -491,9 +501,7 @@ mod panel {
             stopped(&mut ui, n, tool(&["echo", "from-template"]), None);
         }
         keep_as_template(&mut ui, "Storefront");
-        ui.click_text("Personal");
-        ui.click_text("Templates");
-        ui.click_text("Open workspace");
+        open_kept(&mut ui);
         assert_eq!(ui.app.doc.active, 1);
         let ids: Vec<_> = ui.app.doc.current().sessions.iter().map(|s| s.id.clone()).collect();
         beside(&mut ui);
@@ -516,10 +524,7 @@ mod panel {
         let running = both_places(&mut ui);
         let last = stopped(&mut ui, "last", tool(&["echo", "L"]), None);
         ui.app.start_several(vec![last.clone()]);
-        ui.click_text("Personal");
-        ui.click_text("Templates");
-        ui.click_text("Open workspace");
-        ui.settle();
+        open_kept(&mut ui);
         assert_eq!(ui.texts("0 of 3 started").len(), 1);
         assert!(ui.texts("1 not started").is_empty());
         ui.click_text("Cancel");
@@ -534,10 +539,7 @@ mod panel {
         stopped(&mut ui, "server", tool(&["echo", "S"]), None);
         keep_as_template(&mut ui, "One");
         let open = |ui: &mut Ui| {
-            ui.click_text("Personal");
-            ui.click_text("Templates");
-            ui.click_text("Open workspace");
-            ui.settle();
+            open_kept(ui);
             assert_eq!(ui.texts("1 not started").len(), 1);
         };
         open(&mut ui);

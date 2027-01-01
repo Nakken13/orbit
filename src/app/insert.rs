@@ -2,17 +2,15 @@
 //! user sees the target and the exact text, can edit it, and presses Enter in the terminal themselves.
 
 use alacritty_terminal::term::TermMode;
-use eframe::egui::{
-    Context, Frame, Id, ScrollArea, Sense, StrokeKind, TextEdit, TextStyle, Ui, UiBuilder, vec2,
-};
+use eframe::egui::{Context, Id};
 
 use super::App;
-use super::controls::{Button, actions, answer};
+use super::controls::{Button, actions, answer, long_field};
 use super::dialogs::{Dialog, Outcome, modal, title};
 use super::status::{Kind, count};
-use super::widgets::{hint, line, note};
+use super::widgets::{hint, note};
 use crate::letters::{joins, unseen};
-use crate::theme::{self, border, radius, space};
+use crate::theme;
 
 /// Claude Code replaces a longer paste by a short mark on its screen. It does not document from which size,
 /// so the preview only says that it may.
@@ -99,7 +97,10 @@ impl App {
             title(ui, &format!("Insert into {name}"));
             hint(ui, format!("{}, {}", d.origin, count(d.facts.lines, "line")));
             if d.shown {
-                field(ui, d);
+                if long_field(ui, Id::unique("insertion"), &mut d.text, d.rows).changed() {
+                    d.text = clean(&d.text);
+                    d.facts = Facts::of(&d.text);
+                }
             }
             if let Some(why) = &refusal {
                 note(ui, why, theme::WAITING);
@@ -204,25 +205,6 @@ impl App {
     /// The one that Claude reports now, also before its first prompt.
     fn conversation(&self, id: &str) -> Option<String> {
         self.hub.as_ref()?.view(id)?.snapshot.session
-    }
-}
-
-/// Not `controls::text_area`, which fills a frame of any height and can then always be scrolled.
-fn field(ui: &mut Ui, d: &mut Draft) {
-    let height = d.rows as f32 * ui.text_style_height(&TextStyle::Monospace) + 2.0 * space::S;
-    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), height.ceil()), Sense::hover());
-    let edge = line(ui.ctx(), border::NORMAL, theme::BORDER);
-    ui.painter().rect(r, radius::CONTROL, theme::CANVAS, edge, StrokeKind::Inside);
-    let edit = TextEdit::multiline(&mut d.text)
-        .id(Id::unique("insertion"))
-        .font(TextStyle::Monospace)
-        .frame(Frame::NONE.inner_margin(space::S))
-        .desired_width(r.width())
-        .desired_rows(d.rows);
-    let mut inside = ui.new_child(UiBuilder::new().max_rect(r));
-    if ScrollArea::vertical().show(&mut inside, |ui| ui.add(edit).changed()).inner {
-        d.text = clean(&d.text);
-        d.facts = Facts::of(&d.text);
     }
 }
 
