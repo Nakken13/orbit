@@ -5,7 +5,7 @@ use eframe::egui::{self, Context, RichText, ScrollArea};
 use super::{Outcome, modal, title};
 use crate::app::App;
 use crate::app::controls::{Button, actions, safe};
-use crate::app::insert::unseen;
+use crate::letters::{joins, unseen};
 use crate::theme::{self, radius, space};
 
 const PASTE_COLUMNS: usize = 56;
@@ -65,7 +65,7 @@ fn visible_char(c: char) -> char {
         '\0'..='\x1f' => char::from_u32(0x2400 + c as u32).unwrap_or('?'),
         c if c.is_control() => '\u{fffd}',
         // Direction overrides could make text read differently from what runs.
-        c if unseen(c) || matches!(c, '\u{200c}' | '\u{200d}') => '\u{fffd}',
+        c if unseen(c) || joins(c) => '\u{fffd}',
         c => c,
     }
 }
@@ -80,5 +80,8 @@ mod tests {
         assert_eq!(rows.concat(), text.replace('\n', ""));
         assert!(rows.iter().all(|r| r.chars().count() <= super::PASTE_COLUMNS));
         assert_eq!("\x1b\u{202e}z".chars().map(super::visible_char).collect::<String>(), "␛\u{fffd}z");
+        for c in ['\u{200c}', '\u{200d}', '\u{fe0f}', '\u{180b}', '\u{3164}', '\u{1bca0}'] {
+            assert_eq!(super::visible_char(c), '\u{fffd}', "{c:?}");
+        }
     }
 }

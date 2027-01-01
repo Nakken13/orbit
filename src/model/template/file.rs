@@ -9,6 +9,7 @@ use serde_json::Value;
 use super::{Folders, Keep, Template};
 use crate::claude::hooks::check_extra;
 use crate::geometry::Rect;
+use crate::letters;
 use crate::model::{Group, Kind, Session};
 use crate::objects::{Checklist, Content, MAX_TEXT, Note, Object, Text};
 
@@ -94,12 +95,7 @@ struct Thing {
 
 /// Characters that change how a text reads, or that no font shows.
 fn unseen(c: char) -> bool {
-    c.is_control()
-        || matches!(c,
-            '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}'
-            | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
-            | '\u{2060}'..='\u{206f}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}' | '\u{ffa0}'
-            | '\u{fff0}'..='\u{fffb}' | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e0fff}')
+    c.is_control() || letters::unseen(c) || letters::joins(c)
 }
 
 /// A text without what nobody could see. Tells whether there was some.

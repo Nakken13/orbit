@@ -277,7 +277,9 @@ mod files {
 
     #[test]
     fn what_a_reader_could_not_see_is_refused() {
-        for hidden in ["\u{202e}", "\u{200b}", "\u{0}", "\u{1b}", "\u{feff}", "\u{e0041}", "\u{3164}"] {
+        for hidden in
+            ["\u{202e}", "\u{200b}", "\u{0}", "\u{1b}", "\u{feff}", "\u{e0041}", "\u{3164}", "\u{1bca0}"]
+        {
             let dirty = json!(format!("npm {hidden}run"));
             for change in [
                 json!({"startup": dirty}),

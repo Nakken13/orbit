@@ -11,6 +11,7 @@ use super::controls::{Button, actions, answer};
 use super::dialogs::{Dialog, Outcome, modal, title};
 use super::status::{Kind, count};
 use super::widgets::{hint, line, note};
+use crate::letters::{joins, unseen};
 use crate::terminal::input::encode_paste;
 use crate::theme::{self, border, radius, space};
 
@@ -142,8 +143,10 @@ impl App {
         }
         // In front and whole: the user reads there what the next Enter sends. The view moves only if it must.
         let here = self.doc.current().session(&d.target).filter(|_| self.readable_ahead(&d.target));
-        match here.map(|s| self.view_showing(s.rect)) {
-            Some(view) => self.type_from(&d.target, view),
+        match here.map(|s| s.rect) {
+            Some(rect) if self.type_in(&d.target, rect) => {}
+            // All of a terminal larger than the view would be too small to type in.
+            Some(_) => self.type_from(&d.target, self.heading()),
             None => self.focus_session(&d.target),
         }
         true
@@ -154,6 +157,13 @@ impl App {
         let Some((_, s)) = self.doc.locate(&d.target) else {
             return Some("This terminal was closed. The text can still be copied.".into());
         };
+        // First, since it also explains why the text is not shown.
+        if d.facts.size > MOST {
+            let (size, most) = (d.facts.size.div_ceil(1024), MOST / 1024);
+            return Some(format!(
+                "This text is too long to insert: {size} KB of at most {most}. Copy it instead."
+            ));
+        }
         let name = &s.name;
         if self.live.get(&d.target).map(|l| l.run) != d.run {
             return Some(format!(
@@ -177,12 +187,6 @@ impl App {
         }
         if d.facts.blank {
             return Some("There is no text to insert.".into());
-        }
-        if d.facts.size > MOST {
-            let (size, most) = (d.facts.size.div_ceil(1024), MOST / 1024);
-            return Some(format!(
-                "This text is too long to insert: {size} KB of at most {most}. Copy it instead."
-            ));
         }
         if mode.contains(TermMode::BRACKETED_PASTE) {
             return None;
@@ -236,33 +240,60 @@ fn ready(text: &str) -> String {
 
 /// Without what a terminal would obey and what the preview could not show.
 fn clean(text: &str) -> String {
+    let seen = |c: &char| matches!(c, '\n' | '\t') || !c.is_control() && !unseen(*c);
+    // Counted in what is left: a letter taken out must not divide a long row into short ones.
     let mut joined = 0;
-    let keep = |c: &char| {
+    let few = |c: &char| {
         joined = if joins(*c) { joined + 1 } else { 0 };
-        joined <= JOINED && (matches!(c, '\n' | '\t') || !c.is_control() && !unseen(*c))
+        joined <= JOINED
     };
-    text.replace("\r\n", "\n").replace(['\r', '\u{2028}', '\u{2029}'], "\n").chars().filter(keep).collect()
+    let text = text.replace("\r\n", "\n").replace(['\r', '\u{2028}', '\u{2029}'], "\n");
+    text.chars().filter(seen).filter(few).collect()
 }
 
 /// Most letters in a row that only join others: a longer row could carry a hidden message.
 const JOINED: usize = 2;
-
-/// Joins or varies the letters around it, in emoji and in some scripts.
-fn joins(c: char) -> bool {
-    matches!(c, '\u{200c}' | '\u{200d}' | '\u{fe00}'..='\u{fe0f}')
-}
-
-/// Shows nothing, or changes the direction of the text that follows. Not for the letters that join others.
-pub(super) fn unseen(c: char) -> bool {
-    matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}'
-        | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{e0000}'..='\u{e0fff}')
-}
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::geometry::Rect;
     use crate::model::{Kind as Program, Session};
+
+    #[test]
+    fn a_hidden_row_of_joining_letters_does_not_survive() {
+        // What is taken out from between them must not make the rest look like two short rows.
+        for between in ["\u{200b}", "\u{1b}", "\u{3164}", "\u{fffb}"] {
+            let text = format!("a\u{200d}\u{200d}{between}\u{200d}\u{200d}b");
+            assert_eq!(clean(&text), "a\u{200d}\u{200d}b", "{between:?}");
+        }
+        assert_eq!(clean("a\u{180b}\u{180c}\u{180d}\u{180f}b"), "a\u{180b}\u{180c}b");
+    }
+
+    #[test]
+    fn letters_that_no_font_shows_are_taken_out() {
+        for c in [
+            '\u{34f}',
+            '\u{115f}',
+            '\u{1160}',
+            '\u{17b4}',
+            '\u{17b5}',
+            '\u{3164}',
+            '\u{ffa0}',
+            '\u{fff0}',
+            '\u{fff9}',
+            '\u{fffb}',
+            '\u{1bca0}',
+            '\u{1bca3}',
+            '\u{1d173}',
+            '\u{1d17a}',
+            '\u{e0041}',
+        ] {
+            assert_eq!(clean(&format!("a{c}b")), "ab", "{c:?}");
+        }
+        // A format character with a sign of its own, and the sign for an unknown letter.
+        assert_eq!(clean("\u{600}\u{fffd}"), "\u{600}\u{fffd}");
+    }
 
     /// A program can end, or ask, between the drawing of the button and its click.
     #[test]

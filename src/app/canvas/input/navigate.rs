@@ -69,7 +69,7 @@ impl App {
 
     /// Gives the keyboard to a terminal after the smallest move that shows it, if it can be typed in from
     /// there. Tells whether it did.
-    fn type_in(&mut self, id: &str, rect: Rect) -> bool {
+    pub(in crate::app) fn type_in(&mut self, id: &str, rect: Rect) -> bool {
         let to = self.view_showing(rect);
         let types = self.live.get(id).is_some_and(|l| l.running()) && self.readable_from(id, to);
         if types {

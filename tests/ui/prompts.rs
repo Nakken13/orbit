@@ -366,6 +366,31 @@ mod insert {
     }
 
     #[test]
+    fn a_text_that_is_too_long_says_so_before_the_state_of_the_session() {
+        let mut ui = Ui::new();
+        let stopped = ui.place("stopped", tool(&["raw"]), None, Rect::new(900.0, 100.0, 336.0, 252.0));
+        open(&mut ui, &stopped, &"word ".repeat(60_000));
+        assert!(!ui.texts("too long to insert").is_empty());
+    }
+
+    #[test]
+    fn a_target_larger_than_the_view_can_be_typed_in_after_the_insertion() {
+        let mut ui = Ui::new();
+        let id = ready(&mut ui, "target");
+        // All of it in the view would be too small to read.
+        let s = ui.app.doc.current_mut().sessions.iter_mut().find(|s| s.id == id).unwrap();
+        (s.rect.w, s.rect.h) = (9000.0, 2000.0);
+        ui.settle();
+        let before = ui.app.doc.current().camera;
+        open(&mut ui, &id, "text");
+        ui.key(Key::Enter, NONE);
+        ui.settle();
+        assert_eq!(ui.app.doc.current().camera, before);
+        ui.text("!");
+        arrives(&mut ui, "target", &(marked("text") + "!"));
+    }
+
+    #[test]
     fn a_covered_target_comes_to_the_front() {
         let mut ui = Ui::new();
         let id = ready(&mut ui, "target");
