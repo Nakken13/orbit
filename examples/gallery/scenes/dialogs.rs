@@ -1,5 +1,6 @@
 //! Dialogs, each question before something ends, and the find bar.
 
+use eframe::egui::Key;
 use orbit::model::Template;
 use orbit::settings::Action;
 
@@ -154,7 +155,76 @@ pub const SCENES: &[Scene] = &[
         shows: "Paste 3 lines?",
         ..SCENE
     },
+    Scene {
+        name: "insert",
+        build: |s| grid(s, &TEN[6..7], 1),
+        show: |_| insert("Write the release notes of version 1.4.\nKeep them under ten lines."),
+        shows: "Insert into Release notes",
+        ..SCENE
+    },
+    Scene {
+        name: "insert-edited",
+        build: |s| grid(s, &TEN[6..7], 1),
+        show: |_| {
+            let mut steps = insert("Write the release notes of version 1.4.");
+            steps.push(Step::Click(Spot::Text("Write the release notes of version 1.4.")));
+            steps.push(Step::Press(Key::End));
+            steps.push(Step::Type(" Be short."));
+            steps
+        },
+        shows: "Insert into Release notes",
+        focused: true,
+        ..SCENE
+    },
+    Scene {
+        name: "insert-long",
+        build: |s| grid(s, &TEN[6..7], 1),
+        show: |_| {
+            let line = |n| format!("{n}. Read src/checkout/step-{n}.ts and list what it exports.\n");
+            insert((1..=200).map(line).collect::<String>())
+        },
+        shows: "Claude Code may show this text shortened",
+        ..SCENE
+    },
+    Scene {
+        name: "insert-permission",
+        build: one,
+        show: |_| insert("Run the tests again."),
+        shows: "Checkout flow is waiting for a permission",
+        ..SCENE
+    },
+    Scene {
+        name: "insert-lines-refused",
+        build: |s| grid(s, &TEN[2..3], 1),
+        show: |_| insert("npm install\nnpm run build"),
+        shows: "Dev server does not tell pasted text",
+        ..SCENE
+    },
+    Scene {
+        name: "insert-unsure",
+        build: |s| grid(s, &TEN[6..7], 1),
+        show: |_| {
+            let mut steps = on_screen(Step::run(|s| {
+                if let Some(hub) = s.app.hub() {
+                    hub.remove(&s.ids[0]);
+                }
+                s.does[0] = Does::Unheard;
+            }));
+            steps.extend(insert("Run the tests again."));
+            steps
+        },
+        shows: "Orbit cannot tell",
+        ..SCENE
+    },
 ];
+
+fn insert(text: impl Into<String>) -> Vec<Step> {
+    let text = text.into();
+    on_screen(Step::run(move |s| {
+        let id = s.ids[0].clone();
+        s.app.insert(&id, &text, "From the prompt Release notes");
+    }))
+}
 
 pub fn close(count: usize) -> Vec<Step> {
     on_screen(Step::run(move |s| {

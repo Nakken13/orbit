@@ -106,6 +106,8 @@ pub enum Does {
     Missing,
     /// Opens and never says that it is ready.
     Silent,
+    /// Its events do not reach Orbit any more.
+    Unheard,
     /// Not started.
     Nothing,
 }
@@ -140,6 +142,7 @@ impl Does {
             Self::Exit | Self::End => Status::Exited,
             Self::Missing => Status::Failed,
             Self::Silent => Status::Starting,
+            Self::Unheard => Status::Unknown,
             Self::Nothing => Status::Stopped,
         }
     }
