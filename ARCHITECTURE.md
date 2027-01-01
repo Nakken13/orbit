@@ -231,6 +231,12 @@ The window does not start it yet: that comes with the panel that explains the fi
   ignored. A repository is refused when its index has unusual names or modes, when a link stands in
   place of a tracked folder or inside `.git` (`hooks` and `lfs` may be links), or when a tracked name is
   now a folder whose own `.git` leads to another computer or has settings that are not known as harmless.
-  Links in the folders of single objects (`.git/objects/ab`) are not looked for. A name that ends with a
-  space or a dot can mean two things in Windows: it is refused in paths and left out of lists.
+  Links in the folders of single objects (`.git/objects/ab`) are looked for once per question; all the
+  others before each start of Git. A name that ends with a space or a dot can mean two things in Windows:
+  it is refused in paths and left out of lists.
+- When Git creates a worktree, it opens the folder of every one it knows, and the shared directory that each
+  record names (`gitdir` and `commondir` in `.git/worktrees/*`). A record that leads to another computer,
+  through any link, or to another shared directory is left out of the list and prevents a new worktree, even
+  in a repository the user trusts. The message names the record. One on the share that holds the repository
+  itself is accepted, and so is a path of WSL or of a container, which leads to a folder of this drive.
 - Pastes with several lines are shown in full first, unless the program supports bracketed paste.

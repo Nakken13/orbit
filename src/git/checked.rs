@@ -11,7 +11,10 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use super::run::{Error, Output, command, limited, pinned};
-use super::trust::{git_dirs, is_exact, is_harmless, is_inert, is_link, is_symbolic, links, root_of};
+use super::trust::{
+    git_dirs, has_linked_object, is_exact, is_harmless, is_inert, is_link, is_same, is_symbolic, links,
+    root_of,
+};
 
 /// Time for all checks together, then again for all questions that follow.
 const TIME_LIMIT: Duration = Duration::from_secs(5);
@@ -41,7 +44,7 @@ fn agree(root: &Path, deadline: Instant) -> Result<(), Error> {
     }
     cmd.args(["rev-parse", "--absolute-git-dir", "--git-common-dir", "--show-toplevel"]);
     let out = limited(&mut cmd, Vec::new(), MAX_NAMES, deadline)?.success()?;
-    let same = |a: &Path, b: &str| matches!((a.canonicalize(), root.join(b).canonicalize()), (Ok(a), Ok(b)) if a == b);
+    let same = |a: &Path, b: &str| is_same(a, &root.join(b));
     let text = String::from_utf8_lossy(&out.bytes);
     let lines: Vec<&str> = text.lines().collect();
     match lines[..] {
@@ -143,7 +146,7 @@ impl Checked {
 
     fn begin(dir: &Path) -> Result<Self, Error> {
         let root = root_of(dir).ok_or(Error::NoRepository)?;
-        if !is_inert(root) {
+        if !is_inert(root) || git_dirs(root).is_none_or(|(_, common)| has_linked_object(&common)) {
             return Err(Error::Untrusted);
         }
         let deadline = Instant::now() + TIME_LIMIT;
@@ -285,7 +288,8 @@ fn leads_away(folder: &Path, modules: &Path) -> bool {
     if let Err(e) = std::fs::symlink_metadata(folder.join(".git")) {
         return !matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory);
     }
-    let Some((dir, common)) = links(folder) else { return true };
+    let Some(dirs) = links(folder) else { return true };
+    let (dir, common) = &dirs;
     // Without these, it is no repository for Git either, which accepts files under these names. The rest of
     // the check would search all of `common`, which could be a whole drive.
     let is_missing = |name: &str| {
@@ -298,9 +302,9 @@ fn leads_away(folder: &Path, modules: &Path) -> bool {
     // because Windows has several spellings for one folder. This follows no link inside the repository:
     // `check_index` and `links` refused those on the way to `dir`, and `is_inert` one in place of `modules`.
     let real = |path: &Path| path.canonicalize().ok();
-    let is_kept_there = || real(modules).is_some_and(|m| real(&dir).is_some_and(|d| d.starts_with(m)));
+    let is_kept_there = || real(modules).is_some_and(|m| real(dir).is_some_and(|d| d.starts_with(m)));
     let has_second_place = std::fs::symlink_metadata(modules).is_ok() && !is_kept_there();
-    has_second_place || !is_harmless(&(dir, common))
+    has_second_place || !is_harmless(&dirs) || has_linked_object(common)
 }
 
 #[cfg(test)]

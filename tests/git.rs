@@ -6,9 +6,9 @@ use std::process::Command;
 
 use parking_lot::{Mutex, MutexGuard};
 
-use orbit::git::Error;
 use orbit::git::conflicts::Place;
 use orbit::git::query::{self, Change, Changes, Diff, Head, Kind, LineKind, Upstream};
+use orbit::git::{Error, create_worktree, worktrees};
 
 /// Tests take turns: dozens of Git processes at once would reach the time limit on a busy computer.
 static TURN: Mutex<()> = Mutex::new(());
@@ -991,6 +991,7 @@ fn a_link_inside_the_git_directory_is_never_followed() {
         ];
         assert_eq!(answers, [const { Some(Error::Untrusted) }; 3], "{place:?}");
         assert_eq!(dirty(&repo.root), None, "{place:?}");
+        assert!(create_worktree(&repo.root, "new", false).is_err(), "{place:?}");
         assert!(!trap.is_some_and(|t| t.sprung()), "{place:?}");
         std::fs::remove_dir(&place).unwrap();
         if there {
@@ -1007,6 +1008,9 @@ fn a_link_inside_the_git_directory_is_never_followed() {
     link(".git/logs/refs/deep", None);
     link(".git/sequencer/deep", None);
     link(".git/refs/heads/objects/ab", None);
+    link(".git/objects/ab", None);
+    // In place of a single object. Only a symbolic link would be followed there, and it needs a privilege.
+    link(".git/objects/ab/cdef", None);
     // More levels than any tool makes: the search has an end.
     let deep = repo.root.join(".git/deep");
     std::fs::create_dir_all(deep.join("d/".repeat(40))).unwrap();
@@ -1022,6 +1026,103 @@ fn a_link_inside_the_git_directory_is_never_followed() {
     junction(&repo.root.join("below/.git"), &missing);
     assert_eq!(orbit::git::inspect(&repo.root.join("below")), None);
     assert_eq!(query::log(&repo.root.join("below")), Err(Error::Untrusted));
+}
+
+/// Writes what Git keeps about a linked worktree in `tree`.
+fn record_worktree(repo: &Repo, name: &str, tree: &str) {
+    let at = format!(".git/worktrees/{name}");
+    repo.write(&format!("{at}/HEAD"), "ref: refs/heads/other\n");
+    repo.write(&format!("{at}/commondir"), "../..\n");
+    repo.write(&format!("{at}/gitdir"), format!("{tree}/.git\n"));
+}
+
+#[test]
+fn a_record_of_a_worktree_cannot_lead_outside_the_computer() {
+    let repo = Repo::with(&[("a.txt", "one\n")]);
+    let (record, share) = (repo.root.join(".git/worktrees/away"), repo.base.join("share"));
+    let refused = |trap: Trap, harmless: bool, case: &str| {
+        assert_eq!(worktrees(&repo.root).unwrap().len(), 1, "{case}");
+        assert!(!trap.sprung(), "{case}: listed");
+        // The user trusts the settings of the repository, not a place that nobody has seen.
+        for trusted in [false, true] {
+            let refusal = create_worktree(&repo.root, "new", trusted).unwrap_err();
+            assert!(!trap.sprung(), "{case}: created, {trusted}");
+            // Without trust, a link in the Git directory is refused before anyone looks at the records.
+            assert!(!(trusted || harmless) || refusal.contains("away"), "{case}: {refusal}");
+        }
+        assert!(!repo.base.join("demo-new").exists(), "{case}");
+    };
+
+    let shared_elsewhere = |place: &str| {
+        record_worktree(&repo, "away", &repo.base.join("deleted").display().to_string());
+        repo.write(".git/worktrees/away/commondir", format!("{place}\n"));
+    };
+
+    // Git itself does open the place of every record, and the shared directory that a record names.
+    let trap = Trap::new("tree");
+    record_worktree(&repo, "away", &format!("{}/tree", trap.name));
+    command(&repo.root, &["worktree", "add", "-b", "raw", "../raw"]).output().unwrap();
+    assert!(trap.sprung(), "Git does not follow records any more");
+    let trap = Trap::new("packed-refs");
+    shared_elsewhere(&trap.name);
+    command(&repo.root, &["worktree", "add", "-b", "raw2", "../raw2"]).output().unwrap();
+    assert!(trap.sprung(), "Git does not follow the shared directory of a record any more");
+    std::fs::remove_dir_all(repo.root.join(".git/worktrees")).unwrap();
+
+    let trap = Trap::new("packed-refs");
+    shared_elsewhere(&trap.name);
+    refused(trap, true, "a shared directory on a share");
+
+    // On this computer, but nobody looked for links in it.
+    let other = repo.base.join("other");
+    let trap = Trap::behind(&other.join("refs"), r"heads\other");
+    shared_elsewhere(&other.display().to_string());
+    refused(trap, true, "another shared directory");
+
+    let trap = Trap::new("tree");
+    record_worktree(&repo, "away", &format!("{}/tree", trap.name));
+    refused(trap, true, "a share");
+
+    let trap = Trap::behind(&share, "tree");
+    record_worktree(&repo, "away", &format!("{}/tree", share.display()));
+    refused(trap, true, "a folder that is a link to a share");
+    std::fs::remove_dir_all(&record).unwrap();
+
+    refused(Trap::behind(&record, "gitdir"), false, "a record that is a link to a share");
+    std::fs::remove_dir(&record).unwrap();
+}
+
+#[test]
+fn ordinary_records_of_worktrees_are_listed_and_do_not_prevent_a_new_one() {
+    let repo = Repo::with(&[("a.txt", "one\n")]);
+    let list = || {
+        let mut names: Vec<_> = worktrees(&repo.root)
+            .unwrap()
+            .into_iter()
+            .map(|w| w.path.file_name().unwrap().to_owned())
+            .collect();
+        names.sort();
+        names
+    };
+    repo.git(&["worktree", "add", "-q", "-b", "inside", "inside"]);
+    create_worktree(&repo.root, "beside", false).unwrap();
+    assert_eq!(list(), ["demo", "demo-beside", "inside"]);
+
+    // As `git worktree add --relative-paths` writes it.
+    repo.write(".git/worktrees/demo-beside/gitdir", "../../../../demo-beside/.git\n");
+    assert_eq!(list(), ["demo", "demo-beside", "inside"]);
+
+    // Left behind: a tree that was deleted, one on a drive that is gone, unfinished records, a file. And one
+    // that was made in WSL or in a container.
+    record_worktree(&repo, "deleted", &repo.base.join("deleted").display().to_string());
+    record_worktree(&repo, "unplugged", "B:/tree");
+    record_worktree(&repo, "linux", "/home/ada/orbit-no-such-tree");
+    repo.write(".git/worktrees/empty/gitdir", "");
+    std::fs::create_dir(repo.root.join(".git/worktrees/unfinished")).unwrap();
+    repo.write(".git/worktrees/file", "");
+    assert_eq!(list(), ["demo", "demo-beside", "inside"]);
+    create_worktree(&repo.root, "new", false).unwrap();
+    assert_eq!(list(), ["demo", "demo-beside", "demo-new", "inside"]);
 }
 
 #[test]
@@ -1139,7 +1240,7 @@ fn a_folder_with_a_semicolon_is_supported() {
     assert_eq!(dirty(&repo.root), Some(true));
     ask_everything(&repo.root).unwrap();
     assert_eq!(repo.diff("a.txt").lines.len(), 3);
-    let linked = orbit::git::create_worktree(&repo.root, "feat/x", false).unwrap();
+    let linked = create_worktree(&repo.root, "feat/x", false).unwrap();
     assert_eq!(linked, repo.base.join("a;b/demo-feat-x"));
     assert_eq!(query::changes(&linked).unwrap().head, Head::Branch("feat/x".into()));
 }
