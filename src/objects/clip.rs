@@ -31,7 +31,7 @@ impl Clip {
     /// What this build cannot read is no longer than a text may be. A text over the limit is such a content.
     fn fits(&self) -> bool {
         let fits = |o: &Copied| match &o.content {
-            Content::Text(_) => true,
+            Content::Text(_) | Content::Checklist(_) => true,
             Content::Unknown(raw) => raw.json().len() <= MAX_TEXT,
         };
         self.objects.len() <= MAX_COPIED && self.objects.iter().all(fits)

@@ -148,6 +148,13 @@ Two corners. A bar shows only what exists; planned features get no control.
 - All of the text while its letters would be at least 6.5 high at their true size. Then the first line with words, in 11, at the top. Under 72 wide on screen, a block with the title in its middle, and under 36 wide or 23 high the block alone.
 - New notes are 240x160 in the third accent. A pasted text becomes a note that is selected, not edited.
 
+## Checklists
+
+- New ones are 240x200 on Raised, without a color. Title in semibold, then items beside boxes as large as their letters, with a border and a check in Text. The pointer fills the box that it would press.
+- The row at the bottom says how many are done, with a line of 3 for the part. Items without words do not count. During an edit the keys go in place of the line.
+- From further away: title at the top, number and line at the bottom. Then a block with the title and the line, and at last the line alone.
+- Without a title, "Checklist" in Text at 75% stands in its place; a test checks 4.5:1 on every paper.
+
 ## Density
 
 Sizes do not shrink with zoom. Headers use Regular. An overview card uses the largest density whose five lines fit.

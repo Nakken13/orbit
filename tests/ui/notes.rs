@@ -1,5 +1,7 @@
 //! Plain text and sticky notes.
 
+mod checklist;
+
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -518,20 +520,22 @@ fn rows_below_the_frame_are_not_scaled() {
 }
 
 /// Run by hand, in release: `cargo test --release --test ui notes::speed -- --ignored --nocapture`.
+fn time(ui: &mut Ui, mut step: impl FnMut(&mut Ui)) -> f64 {
+    let start = std::time::Instant::now();
+    step(ui);
+    start.elapsed().as_secs_f64() * 1000.0
+}
+
+fn say(what: &str, mut all: Vec<f64>) {
+    all.sort_by(f64::total_cmp);
+    let at = |part: f64| all[(all.len() as f64 * part) as usize];
+    println!("{what}: median {:.2}, p99 {:.2}, longest {:.2} ms", at(0.5), at(0.99), all[all.len() - 1]);
+}
+
 /// Without the time to send the shapes to the graphics card.
 #[test]
 #[ignore = "a measurement"]
 fn speed() {
-    fn time(ui: &mut Ui, mut step: impl FnMut(&mut Ui)) -> f64 {
-        let start = std::time::Instant::now();
-        step(ui);
-        start.elapsed().as_secs_f64() * 1000.0
-    }
-    fn say(what: &str, mut all: Vec<f64>) {
-        all.sort_by(f64::total_cmp);
-        let at = |part: f64| all[(all.len() as f64 * part) as usize];
-        println!("{what}: median {:.2}, p99 {:.2}, longest {:.2} ms", at(0.5), at(0.99), all[all.len() - 1]);
-    }
     let words = "The shared service checks postal codes, so this form does not. ".repeat(4);
     for (level, w, h, near, far) in [
         ("all of the text", 60.0, 46.0, 1.0, 0.55),

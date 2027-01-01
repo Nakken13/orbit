@@ -428,6 +428,7 @@ fn deleting_a_workspace_counts_its_objects() {
 pub fn says(ui: &Ui, id: &str) -> String {
     match &ui.app.doc.current().object(id).unwrap().content {
         Content::Text(note) => note.text.as_str().to_owned(),
+        Content::Checklist(list) => list.to_note().text.as_str().to_owned(),
         Content::Unknown(raw) => raw.json().to_owned(),
     }
 }

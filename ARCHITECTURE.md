@@ -117,6 +117,12 @@ laid out again 90 ms after it stops, or earlier when scaling would leave the siz
 Each frame lays out a few texts at most; a note whose text has to wait shows its first line
 (`src/app/objects/zoomed.rs`).
 
+A checklist (`checklist`) is saved as a title and items, and held as one text, a line for the title and for
+each item, with a state for each item. It is laid out and edited like the text of a note. An edit keeps the
+states with their lines: it replaces one part of the text and leaves the caret behind it. The undo of egui does
+not know states, so the edit has its own. A checklist is never longer than the note it can become may be.
+Nothing but the user changes a state.
+
 Objects and sessions share one pile through `order`. A session without `order` was just added and lies on
 top. The undo history holds, for objects, only what each edit changed, including the whole object when it was
 created or deleted; undo never brings a closed terminal back.

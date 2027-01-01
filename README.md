@@ -54,6 +54,11 @@ without `orbit-hook.exe`, Claude sessions run but report no state.
   write in it, Escape leaves. Its menu has six colors and three text sizes; a text without color lies on
   the canvas itself. Notes are selected, moved, copied and deleted like terminals. Copies leave terminals
   out; undo never brings one back. Notes are saved in clear text on this computer, at most 64 KB each.
+- **Checklists**: double-click an empty place and choose Checklist. The first line is the title; Enter adds an
+  item, Backspace removes an empty one, and pasted lines become items, with their state when they are written
+  `- [x]`. Click a box to check it, also without editing; while editing, `Ctrl+Enter` checks and `Alt+Up` or
+  `Alt+Down` moves the item, or drag its box. Title and progress stay in view when you zoom out. The menu turns a
+  note with `- [ ]` lines into a checklist and back. Only you check items: a response of Claude never does.
 - **Rename**: double-click the name in a header. Enter accepts, Escape cancels.
 - **Attention**: the top bar counts sessions by state. Click a count to highlight its sessions and dim the
   others; Escape or a second click ends that. Right-click it to visit them in turn. `Ctrl+Shift+J` goes to
