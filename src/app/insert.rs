@@ -96,11 +96,9 @@ impl App {
         let ((ok, copy, cancel), dismissed) = modal(ctx, 500.0, |ui| {
             title(ui, &format!("Insert into {name}"));
             hint(ui, format!("{}, {}", d.origin, count(d.facts.lines, "line")));
-            if d.shown {
-                if long_field(ui, Id::unique("insertion"), &mut d.text, d.rows).changed() {
-                    d.text = clean(&d.text);
-                    d.facts = Facts::of(&d.text);
-                }
+            if d.shown && long_field(ui, Id::unique("insertion"), &mut d.text, d.rows).changed() {
+                d.text = clean(&d.text);
+                d.facts = Facts::of(&d.text);
             }
             if let Some(why) = &refusal {
                 note(ui, why, theme::WAITING);
