@@ -113,15 +113,6 @@ fn a_template_holds_only_what_was_chosen() {
 }
 
 #[test]
-fn an_update_keeps_the_name_and_the_choice() {
-    let mut w = project();
-    let mut t = Template::capture_only("t", &w, Keep { models: false, ..Keep::default() });
-    w.sessions.remove(0);
-    t.update(&w);
-    assert_eq!((t.name.as_str(), t.sessions.len(), t.sessions[0].model.as_ref()), ("t", 2, None));
-}
-
-#[test]
 fn a_base_folder_takes_the_place_of_the_common_one() {
     let t = Template::capture("t", &project());
     assert_eq!(t.folders(), Folders::Under(r"C:\work\shop".into()));
@@ -310,6 +301,34 @@ mod files {
     }
 
     #[test]
+    fn texts_lose_what_a_reader_could_not_see() {
+        let clean = import(&exported()).unwrap();
+        assert!(!clean.cleaned);
+        for hidden in ["\u{202e}", "\u{200b}", "\u{1b}", "\u{e0041}", "\u{fe01}"] {
+            let mut v = exported();
+            let text = json!(format!("one{hidden}\r\n\ttwo \u{2764}\u{fe0f}"));
+            v["sessions"][0]["instructions"] = text.clone();
+            v["sessions"][1]["prompt"] = text.clone();
+            v["objects"][0]["content"]["text"] = text;
+            let read = import(&v).unwrap();
+            let shown = "one\n\ttwo \u{2764}\u{fe0f}";
+            assert!(read.cleaned, "{hidden:?}");
+            assert_eq!(read.template.sessions[0].instructions.as_deref(), Some(shown));
+            assert_eq!(read.template.sessions[1].prompt.as_deref(), Some(shown));
+            let Content::Text(note) = &read.template.objects[0].content else { panic!() };
+            assert_eq!(note.text.as_str(), shown);
+        }
+        let mut v = exported();
+        v["sessions"][0]["prompt"] = json!("two\r\nlines and a heart \u{2764}\u{fe0f}");
+        assert!(!import(&v).unwrap().cleaned, "nothing hidden was in it");
+    }
+
+    #[test]
+    fn a_file_saved_by_a_windows_editor_can_be_read() {
+        assert!(Template::import(&format!("\u{feff}{}", exported())).is_ok());
+    }
+
+    #[test]
     fn options_that_orbit_would_refuse_are_refused_at_once() {
         let mut v = exported();
         v["sessions"][0]["args"] = json!(["--resume", CONVERSATION]);
@@ -374,5 +393,8 @@ mod files {
         let t = import(&v).unwrap().template;
         assert_eq!((t.name.chars().count(), &t.name[..2]), (80, "Ab"));
         assert_eq!(t.sessions[0].name, "Terminal");
+        let mut v = exported();
+        v["sessions"][0]["name"] = json!(format!("Backend{}.", "\u{2003}".repeat(20)));
+        assert_eq!(import(&v).unwrap().template.sessions[0].name, "Backend .");
     }
 }

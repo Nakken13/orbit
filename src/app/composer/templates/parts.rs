@@ -28,7 +28,13 @@ pub(super) fn terminal(ui: &mut Ui, s: &Session, folder: &str, whole: bool) {
     ui.spacing_mut().item_spacing.y = 2.0;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = space::S;
-        ui.label(RichText::new(&s.name).font(theme::semibold(size::BODY)).color(theme::TEXT));
+        // A row that is wider than the list would take the end of the command out of view.
+        let most = ui.available_width() * 0.6;
+        ui.scope(|ui| {
+            ui.set_max_width(most);
+            let name = RichText::new(&s.name).font(theme::semibold(size::BODY)).color(theme::TEXT);
+            ui.add(Label::new(name).truncate());
+        });
         let about = RichText::new(about.join(" · ")).font(theme::ui_font(size::SMALL));
         ui.add(Label::new(about.color(theme::SECONDARY)).truncate());
     });

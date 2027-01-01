@@ -107,7 +107,8 @@ A template keeps its folders as they were; opening replaces the folder that all 
 chosen one. In a file they are relative to it, and left out when they have nothing in common. The file has
 types of its own (`model/template/file.rs`), so a new field of a session is not exported by accident. An
 import refuses folders that lead elsewhere, characters that cannot be seen in a command, and options that
-Orbit does not run, and leaves out objects of unknown kinds.
+Orbit does not run, and leaves out objects of unknown kinds. The folders of an imported template stay relative
+in the saved workspace file; an Orbit from before this cannot open such a template in the right place.
 
 Version 2 adds `objects` to workspaces and templates. An object whose kind, or form of a known kind, this
 build cannot read keeps its content as the exact JSON text (`Content::Unknown`): it can be moved, grouped,

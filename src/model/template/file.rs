@@ -10,7 +10,7 @@ use super::{Folders, Keep, Template};
 use crate::claude::hooks::check_extra;
 use crate::geometry::Rect;
 use crate::model::{Group, Kind, Session};
-use crate::objects::{Content, MAX_TEXT, Object};
+use crate::objects::{Content, MAX_TEXT, Note, Object, Text};
 
 /// Largest file that is read, in bytes.
 pub const MAX_FILE: usize = 4 << 20;
@@ -34,6 +34,8 @@ pub struct Imported {
     pub template: Template,
     /// Objects of kinds that this Orbit does not know. A later one could act on them unseen.
     pub left_out: usize,
+    /// Characters that nobody could see were removed from texts.
+    pub cleaned: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -100,9 +102,19 @@ fn unseen(c: char) -> bool {
             | '\u{fff0}'..='\u{fffb}' | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e0fff}')
 }
 
+/// A text without what nobody could see. Tells whether there was some.
+fn seen(text: &str, cleaned: &mut bool) -> String {
+    let text = text.replace("\r\n", "\n");
+    // These two join letters and give emoji their color, in what people write every day.
+    let kept = |c: char| matches!(c, '\n' | '\t' | '\u{200d}' | '\u{fe0f}') || !unseen(c);
+    *cleaned |= !text.chars().all(kept);
+    text.chars().filter(|c| kept(*c)).collect()
+}
+
+/// One line without wide gaps, which could look like the end of the name.
 fn named(name: &str, or: &str) -> String {
     let name: String = name.chars().filter(|c| !unseen(*c)).collect();
-    let name: String = name.trim().chars().take(80).collect();
+    let name: String = name.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(80).collect();
     if name.is_empty() { or.to_owned() } else { name }
 }
 
@@ -209,6 +221,7 @@ impl Template {
         if text.len() > MAX_FILE {
             return Err("This file is larger than 4 MB".into());
         }
+        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
         let v: Value = serde_json::from_str(text).map_err(|_| FOREIGN)?;
         let version = v.get("orbit_template").and_then(Value::as_u64).ok_or(FOREIGN)?;
         if version > VERSION {
@@ -241,6 +254,7 @@ impl Template {
             Some(Some(g)) => Ok(Some(g.id.clone())),
             Some(None) => Err(DAMAGED),
         };
+        let mut cleaned = false;
         let mut sessions = Vec::new();
         for t in file.sessions {
             t.check()?;
@@ -251,8 +265,8 @@ impl Template {
                 effort: t.effort,
                 args: t.args,
                 role: t.role.map(|r| named(&r, "")).filter(|r| !r.is_empty()),
-                instructions: t.instructions,
-                prompt: t.prompt,
+                instructions: t.instructions.map(|t| seen(&t, &mut cleaned)),
+                prompt: t.prompt.map(|t| seen(&t, &mut cleaned)),
                 group: group(t.group)?,
                 order: t.order,
                 ..new
@@ -262,14 +276,20 @@ impl Template {
         let mut left_out = 0;
         for o in file.objects {
             let group = group(o.group)?;
-            if matches!(o.content, Content::Unknown(_)) {
-                left_out += 1;
-            } else {
-                objects.push(Object { group, order: o.order, ..Object::new(o.content, o.rect) });
-            }
+            let content = match o.content {
+                Content::Unknown(_) => {
+                    left_out += 1;
+                    continue;
+                }
+                Content::Text(note) => {
+                    let text = Text::new(&seen(note.text.as_str(), &mut cleaned)).ok_or(LONG)?;
+                    Content::Text(Note { text, ..note })
+                }
+            };
+            objects.push(Object { group, order: o.order, ..Object::new(content, o.rect) });
         }
         let name = named(&file.name, "Template");
         let template = Self { name, sessions, groups, objects, keep: Keep::default() };
-        Ok(Imported { template, left_out })
+        Ok(Imported { template, left_out, cleaned })
     }
 }

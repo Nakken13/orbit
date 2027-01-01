@@ -23,6 +23,7 @@ pub(super) struct Review {
     path: PathBuf,
     template: Template,
     left_out: usize,
+    cleaned: bool,
     /// The end of the list was on screen.
     seen: bool,
     whole: bool,
@@ -30,7 +31,8 @@ pub(super) struct Review {
 
 impl Review {
     pub(super) fn new(path: PathBuf, read: Imported) -> Self {
-        Self { path, template: read.template, left_out: read.left_out, seen: false, whole: false }
+        let Imported { template, left_out, cleaned } = read;
+        Self { path, template, left_out, cleaned, seen: false, whole: false }
     }
 }
 
@@ -80,20 +82,25 @@ impl App {
                 let words = format!("{what} of {kind} that this Orbit does not know {verb} left out");
                 note(ui, words, theme::SECONDARY);
             }
+            if r.cleaned {
+                note(ui, "Characters that cannot be seen were removed from its texts", theme::WAITING);
+            }
             if has_long_texts(t) {
                 let label = if r.whole { "Shorten the texts" } else { "Show all of the texts" };
                 r.whole ^= Button::quiet(label).show(ui).clicked();
             }
             scroll(ui, "review", Rangef::new(0.0, height), |ui| {
+                let right = ui.max_rect().right();
                 if by != 0.0 {
                     ui.scroll_with_delta(vec2(0.0, -by));
                 }
                 for (s, dir) in risky.into_iter().chain(others) {
                     ui.scope(|ui| terminal(ui, s, &place(dir.as_ref()), r.whole));
                 }
-                let end = ui.min_rect().bottom();
+                let end = ui.min_rect().right_bottom();
                 ui.add_space(space::XS);
-                r.seen |= !ui.is_sizing_pass() && end <= ui.clip_rect().bottom() + 1.0;
+                let whole = end.x <= right + 1.0 && end.y <= ui.clip_rect().bottom() + 1.0;
+                r.seen |= !ui.is_sizing_pass() && whole;
             });
             let mut result = (false, false);
             actions(ui, |ui| {

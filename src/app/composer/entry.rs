@@ -334,16 +334,20 @@ fn unasked(e: &Entry) -> Option<Problem> {
 
 /// What deserves a second look in a command that somebody else wrote.
 pub fn risks(kind: &Kind, args: &[String]) -> Vec<&'static str> {
-    if let Kind::Custom { program, .. } = kind {
-        let network = program.starts_with(r"\\") || program.starts_with("//");
-        return if network { vec!["This program is on a network"] } else { vec![] };
-    }
-    if !kind.is_claude() {
-        return vec![];
-    }
+    let (args, network) = match kind {
+        Kind::Custom { program, args } => {
+            let claude = Path::new(program).file_stem().is_some_and(|n| n.eq_ignore_ascii_case("claude"));
+            // Windows takes both signs, also mixed.
+            let network = program.replace('/', r"\").starts_with(r"\\");
+            (if claude { args.as_slice() } else { &[] }, network)
+        }
+        _ if kind.is_claude() => (args, false),
+        _ => return vec![],
+    };
     let has = |names: &[&str]| args.iter().any(|a| names.contains(&a.split('=').next().unwrap_or_default()));
     let programs = ["--mcp-config", "--plugin-dir", "--plugin-url", "--agents", "--setting-sources"];
     [
+        (network, "This program is on a network"),
         (skips_questions(args), UNASKED),
         (has(&["--allowedTools", "--allowed-tools"]), "Claude will use some tools without asking"),
         (has(&programs), "Its options can load other programs and instructions"),
@@ -463,7 +467,14 @@ mod tests {
             assert_eq!(claude(one), 1, "{one}");
         }
         let program = |p: &str| risks(&Kind::Custom { program: p.into(), args: vec![] }, &[]).len();
-        assert_eq!((program("npm"), program(r"\\server\x.exe"), program("//server/x.exe")), (0, 1, 1));
+        assert_eq!((program("npm"), program(r"C:\x.exe"), program("/x")), (0, 0, 0));
+        for one in [r"\\server\x.exe", "//server/x.exe", r"/\server\x.exe", r"\/server\x.exe"] {
+            assert_eq!(program(one), 1, "{one}");
+        }
+        for claude in ["claude", r"C:\bin\Claude.exe", "claude.cmd"] {
+            let args = vec!["--dangerously-skip-permissions".to_owned()];
+            assert_eq!(risks(&Kind::Custom { program: claude.into(), args }, &[]).len(), 1, "{claude}");
+        }
     }
 
     fn order(l: &List) -> Vec<&str> {

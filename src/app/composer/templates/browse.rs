@@ -36,14 +36,26 @@ pub(super) struct Browse {
     workspace: String,
     /// Terminals whose folder does not exist go to the base folder.
     flat: bool,
-    rename: Option<String>,
+    rename: Option<Rename>,
     /// Beside the title, with a folder to open.
     pub(super) said: Option<(String, Option<PathBuf>)>,
     folders: Facts<PathBuf, bool>,
+    /// The window had the keyboard in the last frame.
+    focused: bool,
+    /// Open was pressed before the answer about the folder.
+    opening: bool,
     /// A row had the keyboard in the last frame.
     on_row: bool,
     row_next: bool,
     base_next: bool,
+    /// The row that was last brought into view.
+    in_view: Option<usize>,
+}
+
+struct Rename {
+    typed: String,
+    /// The field was given the keyboard.
+    begun: bool,
 }
 
 /// What follows from the folder.
@@ -51,7 +63,9 @@ struct Now {
     base: PathBuf,
     /// Nothing can be opened, for this reason.
     blocked: Option<&'static str>,
-    /// Folders of terminals that do not exist.
+    /// Nobody knows yet whether the folder exists.
+    unknown: bool,
+    /// Folders below it that do not exist.
     missing: Vec<PathBuf>,
     fixed: bool,
 }
@@ -68,26 +82,37 @@ impl Browse {
             rename: None,
             said: None,
             folders: Facts::new(|dir| dir.is_dir()),
+            focused: true,
+            opening: false,
             on_row: false,
             row_next: false,
             base_next: false,
+            in_view: None,
         }
     }
 
     pub(super) fn select(&mut self, at: usize) {
         if self.at != at {
             self.at = at;
-            self.flat = false;
+            self.changed();
             self.rename = None;
             self.said = None;
             self.workspace.clear();
         }
     }
 
+    /// The chosen template is another one, or has other content.
+    pub(super) fn changed(&mut self) {
+        self.proposed = None;
+        self.flat = false;
+        self.opening = false;
+    }
+
     pub(super) fn set_base(&mut self, dir: String) {
         self.base = dir;
         self.typed = true;
         self.flat = false;
+        self.opening = false;
     }
 
     fn look(&self, ctx: &Context, t: &Template) -> Now {
@@ -103,15 +128,10 @@ impl Browse {
         } else {
             gone(&base).then_some("This folder does not exist")
         };
-        let mut missing: Vec<PathBuf> = Vec::new();
-        if blocked.is_none() {
-            for dir in t.folders_in(&base).into_iter().flatten().filter(|d| *d != base) {
-                if !missing.contains(&dir) && gone(&dir) {
-                    missing.push(dir);
-                }
-            }
-        }
-        Now { base, blocked, missing, fixed }
+        let mut missing = if blocked.is_none() { t.used_in(&base) } else { vec![] };
+        missing.retain(|dir| *dir != base && gone(dir));
+        let unknown = !fixed && blocked.is_none() && self.folders.get(ctx, base.clone()).is_none();
+        Now { base, blocked, unknown, missing, fixed }
     }
 }
 
@@ -119,6 +139,11 @@ impl App {
     pub(super) fn browse_templates(&mut self, ctx: &Context, b: &mut Browse) -> Next {
         let example = Template::example();
         let last = self.doc.templates.len();
+        let focused = ctx.input(|i| i.focused);
+        if focused && !b.focused {
+            b.folders.again();
+        }
+        b.focused = focused;
         self.template_keys(ctx, b);
         b.select(b.at.min(last));
         let t = self.doc.templates.get(b.at).unwrap_or(&example).clone();
@@ -155,7 +180,8 @@ impl App {
             footer(ui, now.blocked, room)
         });
         b.folders.sweep();
-        if open && now.blocked.is_none() {
+        b.opening = (b.opening || open) && now.blocked.is_none();
+        if b.opening && !now.unknown {
             let mut w = t.open_in(&now.base);
             if b.flat {
                 let gone = |dir: &Option<PathBuf>| dir.as_ref().is_some_and(|d| now.missing.contains(d));
@@ -194,14 +220,42 @@ impl App {
             self.duplicate_template(b);
         }
         if pressed(ctx, Modifiers::NONE, Key::F2) {
-            b.rename = self.doc.templates.get(b.at).map(|t| t.name.clone());
+            self.begin_rename(b);
         }
         if b.on_row && pressed(ctx, Modifiers::NONE, Key::Delete) && b.at < self.doc.templates.len() {
             self.dialog = Some(Dialog::DeleteTemplate(b.at));
         }
     }
 
+    fn begin_rename(&self, b: &mut Browse) {
+        let t = self.doc.templates.get(b.at);
+        b.rename = t.map(|t| Rename { typed: t.name.clone(), begun: false });
+    }
+
+    /// Why the name that is being typed cannot be the one of the chosen template.
+    fn name_refused(&self, b: &Browse) -> Option<&'static str> {
+        let typed = &b.rename.as_ref()?.typed;
+        if typed.trim().is_empty() {
+            return Some("Enter a name");
+        }
+        let mut others = self.doc.templates.iter().enumerate().filter(|(i, _)| *i != b.at);
+        others.any(|(_, t)| same_name(&t.name, typed)).then_some("Another template has this name")
+    }
+
+    /// Takes the name that was typed, unless it is refused.
+    fn end_rename(&mut self, b: &mut Browse) {
+        let refused = self.name_refused(b).is_some();
+        if let Some(rename) = b.rename.take()
+            && let Some(t) = self.doc.templates.get_mut(b.at)
+            && !refused
+        {
+            t.name = cleaned(&rename.typed, &t.name);
+            self.touch();
+        }
+    }
+
     fn duplicate_template(&mut self, b: &mut Browse) {
+        self.end_rename(b);
         let from = self.doc.templates.get(b.at).cloned().unwrap_or_else(Template::example);
         // The copy of a copy counts on: "Team 3" and not "Team 2 2".
         let number = |n: &&str| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit());
@@ -258,7 +312,7 @@ impl App {
                 let blocked: Blocked<'_> = (!own).then_some(BUILT_IN);
                 let shortcut = |s: &str| Some(s.to_owned());
                 if Choice::new("Rename").shortcut(shortcut("F2")).blocked(blocked).show(ui).clicked() {
-                    b.rename = self.doc.templates.get(b.at).map(|t| t.name.clone());
+                    self.begin_rename(b);
                 }
                 let w = self.doc.current();
                 let update = format!("Update from {}", w.name);
@@ -298,8 +352,13 @@ impl App {
                 if i == b.at && std::mem::take(&mut b.row_next) {
                     r.request_focus();
                 }
+                if i == b.at && b.in_view.replace(i) != Some(i) {
+                    r.scroll_to_me(None);
+                }
                 b.on_row |= r.has_focus();
                 if r.clicked() {
+                    // The list comes before the field, which is gone once another one is chosen.
+                    self.end_rename(b);
                     b.select(i);
                     // Enter goes on to the folder. After a click the keys of the list work.
                     b.base_next = by_key(&r);
@@ -379,49 +438,30 @@ impl App {
     }
 
     fn template_heading(&mut self, ui: &mut Ui, b: &mut Browse, t: &Template) {
-        let Some(typed) = &mut b.rename else {
+        let Some(rename) = &mut b.rename else {
             let words = RichText::new(&t.name).font(theme::semibold(size::STRONG)).color(theme::TEXT);
             ui.add(Label::new(words).truncate());
             return;
         };
-        let r = Field::new(typed).hint("Name").show(ui);
-        let id = ui.scope_id().with("renaming");
-        if ui.data(|d| d.get_temp::<usize>(id)) != Some(b.at) {
+        let r = Field::new(&mut rename.typed).hint("Name").show(ui);
+        if !std::mem::replace(&mut rename.begun, true) {
             r.request_focus();
-            ui.data_mut(|d| d.insert_temp(id, b.at));
         }
-        let taken = |n: &str| {
-            let others = self.doc.templates.iter().enumerate().filter(|(i, _)| *i != b.at);
-            others.into_iter().any(|(_, t)| same_name(&t.name, n))
-        };
-        let refused = if typed.trim().is_empty() {
-            Some("Enter a name")
-        } else {
-            taken(typed).then_some("Another template has this name")
-        };
+        let refused = self.name_refused(b);
         if let Some(why) = refused {
             note(ui, why, theme::ERROR);
         }
         // The field gives up the keyboard at Escape too.
         if ui.input(|i| i.key_pressed(Key::Escape)) {
             b.rename = None;
-            ui.data_mut(|d| d.remove::<usize>(id));
             b.base_next = true;
-            return;
-        }
-        if r.lost_focus() {
+        } else if r.lost_focus() {
             if refused.is_some() {
                 r.request_focus();
-                return;
+            } else {
+                self.end_rename(b);
+                b.base_next = true;
             }
-            let name = cleaned(typed, &t.name);
-            if let Some(t) = self.doc.templates.get_mut(b.at) {
-                t.name = name;
-                self.touch();
-            }
-            b.rename = None;
-            ui.data_mut(|d| d.remove::<usize>(id));
-            b.base_next = true;
         }
     }
 }
@@ -437,9 +477,9 @@ fn missing(ui: &mut Ui, b: &mut Browse, now: &Now) {
         note(ui, format!("{} will be the base folder", count(n, "missing folder")), theme::SECONDARY);
         return;
     }
-    let (verb, whose) = if n == 1 { ("does", "Its") } else { ("do", "Their") };
+    let verb = if n == 1 { "does" } else { "do" };
     let place = if now.fixed { "" } else { " here" };
-    let words = format!("{} {verb} not exist{place}. {whose} terminals cannot start.", count(n, "folder"));
+    let words = format!("{} {verb} not exist{place}. Terminals there cannot start.", count(n, "folder"));
     note(ui, words, theme::WAITING);
     if !now.fixed && Button::new("Use the base folder").at_least(vec2(0.0, icon::HIT)).show(ui).clicked() {
         b.flat = true;

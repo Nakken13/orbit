@@ -105,6 +105,9 @@ impl App {
             return Next::Close;
         }
         if s.update.is_some() {
+            if ok {
+                list.changed();
+            }
             list.said = ok.then(|| ("Template updated".to_owned(), None));
             return Next::Go(View::List);
         }

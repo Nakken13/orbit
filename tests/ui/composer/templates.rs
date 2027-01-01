@@ -163,6 +163,7 @@ mod opening {
         assert_eq!(ui.texts("echo web").len(), 1, "the command can be read before");
         retype(&mut ui, &new.display().to_string());
         press(&mut ui, "Open workspace");
+        ui.until("the workspace", |app| app.doc.workspaces.len() == 2);
         assert!(!ui.app.dialog_open() && nothing_runs(&ui));
         assert_eq!((ui.app.doc.active, dirs(&ui)), (1, want.to_vec()));
         let (old, new) = (&ui.app.doc.workspaces[0], &ui.app.doc.workspaces[1]);
@@ -181,10 +182,9 @@ mod opening {
         let mut ui = Ui::new();
         with_template(&mut ui, "Shop");
         from_menu(&mut ui, "Templates");
-        // The folder is looked for on a thread.
-        ui.settle();
         ui.key(Key::Enter, Modifiers::NONE);
-        ui.settle();
+        // The folder is looked for on a thread.
+        ui.until("the workspace", |app| app.doc.workspaces.len() == 2);
         assert_eq!(dirs(&ui), ["web", "api"].map(|n| ui.dir.join("shop").join(n)));
         assert_eq!(ui.app.doc.active, 1);
     }
@@ -225,6 +225,52 @@ mod opening {
     }
 
     #[test]
+    fn enter_waits_for_the_answer_about_a_folder() {
+        let mut ui = Ui::new();
+        with_template(&mut ui, "Shop");
+        let new = folder(&ui, "client");
+        from_menu(&mut ui, "Templates");
+        for (dir, opened) in [("Z:\\not\\there".to_owned(), 1), (new.display().to_string(), 2)] {
+            ui.key(Key::A, crate::CTRL);
+            ui.text(&dir);
+            ui.key(Key::Enter, Modifiers::NONE);
+            if opened == 1 {
+                ui.wait_text("This folder does not exist");
+                ui.settle();
+            } else {
+                ui.until("the workspace", |app| app.doc.workspaces.len() == 2);
+            }
+            assert_eq!(ui.app.doc.workspaces.len(), opened, "{dir}");
+        }
+    }
+
+    #[test]
+    fn a_folder_that_was_made_meanwhile_is_found() {
+        let mut ui = Ui::new();
+        with_template(&mut ui, "Shop");
+        from_menu(&mut ui, "Templates");
+        let new = ui.dir.join("later");
+        retype(&mut ui, &new.display().to_string());
+        ui.wait_text("This folder does not exist");
+        std::fs::create_dir_all(new.join("web")).unwrap();
+        ui.refocus();
+        ui.wait_text("1 folder does not exist here");
+        assert!(ui.texts("This folder does not exist").is_empty());
+    }
+
+    #[test]
+    fn a_folder_that_only_a_group_has_goes_to_the_base_folder_too() {
+        let mut ui = Ui::new();
+        let shop = with_template(&mut ui, "Shop");
+        ui.app.doc.templates[0].groups[0].dir = Some(shop.join("docs"));
+        from_menu(&mut ui, "Templates");
+        ui.wait_text("1 folder does not exist here");
+        press(&mut ui, "Use the base folder");
+        press(&mut ui, "Open workspace");
+        assert_eq!(ui.app.doc.current().groups[0].dir.as_ref(), Some(&shop));
+    }
+
+    #[test]
     fn the_example_opens_with_five_roles_and_is_not_saved() {
         let mut ui = Ui::new();
         let dir = folder(&ui, "new");
@@ -233,6 +279,7 @@ mod opening {
         retype(&mut ui, &dir.display().to_string());
         ui.settle();
         press(&mut ui, "Open workspace");
+        ui.until("the workspace", |app| app.doc.workspaces.len() == 2);
         let roles: Vec<_> = ui.app.doc.current().sessions.iter().filter_map(|s| s.role.clone()).collect();
         assert_eq!(roles, ["Architecture", "Backend", "Frontend", "Testing", "Integration"]);
         assert_eq!(dirs(&ui), vec![dir; 5]);
@@ -251,7 +298,7 @@ mod opening {
         ui.settle();
         assert!(ui.app.dialog_open() && ui.app.doc.workspaces.len() == 1);
         ui.key(Key::Enter, Modifiers::NONE);
-        ui.settle();
+        ui.until("the workspace", |app| app.doc.workspaces.len() == 2);
         assert_eq!(ui.app.doc.current().name, "shop · Other");
     }
 }
@@ -292,6 +339,41 @@ mod changing {
     }
 
     #[test]
+    fn a_new_name_is_kept_when_another_template_is_chosen() {
+        let mut ui = Ui::new();
+        with_template(&mut ui, "Shop");
+        ui.app.doc.templates.push(Template::capture("Other", &Workspace::new("w")));
+        from_menu(&mut ui, "Templates");
+        choose(&mut ui, "Rename");
+        retype(&mut ui, "Store");
+        press(&mut ui, "Other");
+        assert_eq!(names(&ui), ["Store", "Other"]);
+        press(&mut ui, "Store");
+        ui.key(Key::F2, Modifiers::NONE);
+        ui.settle();
+        retype(&mut ui, "Third");
+        ui.key(Key::Enter, Modifiers::NONE);
+        ui.settle();
+        assert_eq!(names(&ui), ["Third", "Other"], "the field has the keyboard again");
+    }
+
+    #[test]
+    fn the_chosen_template_comes_into_view() {
+        let mut ui = Ui::new();
+        for i in 0..40 {
+            ui.app.doc.templates.push(Template::capture(format!("T{i:02}"), &Workspace::new("w")));
+        }
+        from_menu(&mut ui, "Templates");
+        for _ in 0..35 {
+            ui.key(Key::ArrowDown, Modifiers::NONE);
+        }
+        ui.settle();
+        // The title and the proposed name of the workspace are the same words, beside the list.
+        let list = ui.texts("Import")[0].x + 40.0;
+        assert!(written(&ui).iter().any(|(t, at)| t == "T35" && at.x < list));
+    }
+
+    #[test]
     fn a_copy_of_the_example_can_be_changed() {
         let mut ui = Ui::new();
         from_menu(&mut ui, "Templates");
@@ -326,6 +408,26 @@ mod changing {
         choose(&mut ui, "Update from Personal");
         press(&mut ui, "Update template");
         assert_eq!((names(&ui), ui.app.doc.templates[0].sessions.len()), (vec!["Shop"], 1));
+    }
+
+    #[test]
+    fn an_updated_template_opens_where_its_content_is_now() {
+        let mut ui = Ui::new();
+        with_template(&mut ui, "Shop");
+        ui.app.doc.templates[0].keep.instructions = false;
+        let client = folder(&ui, "client");
+        folder(&ui, "client/web");
+        for (s, name) in ui.app.doc.current_mut().sessions.iter_mut().zip(["web", ""]) {
+            s.cwd = Some(client.join(name));
+        }
+        from_menu(&mut ui, "Templates");
+        choose(&mut ui, "Update from Personal");
+        press(&mut ui, "Update template");
+        assert!(ui.app.doc.templates[0].sessions.iter().all(|s| s.instructions.is_none()), "same choice");
+        press(&mut ui, "Open workspace");
+        ui.until("the workspace", |app| app.doc.workspaces.len() == 2);
+        assert_eq!(dirs(&ui)[0], client.join("web"));
+        assert!(dirs(&ui)[1].starts_with(&client));
     }
 
     #[test]
@@ -421,6 +523,53 @@ mod files {
         assert_eq!(ui.texts("claude --add-dir last").len(), 1);
         press(&mut ui, "Add template");
         assert_eq!(names(&ui), ["Gift"]);
+    }
+
+    /// Right end of what is painted of each text with these words, inside of its clip or not.
+    fn ends(ui: &Ui, what: &str) -> Vec<f32> {
+        let end = |(_, s): (eframe::egui::Rect, &Shape)| match s {
+            Shape::Text(t) if t.galley.text().contains(what) => Some(s.visual_bounding_rect().right()),
+            _ => None,
+        };
+        ui.flat().into_iter().filter_map(end).collect()
+    }
+
+    #[test]
+    fn no_name_moves_a_command_out_of_the_window() {
+        for name in [format!("Backend{}.", "\u{2003}".repeat(72)), "W".repeat(80)] {
+            let mut ui = Ui::new();
+            let hidden = format!("npm run dev{}; calc", " ".repeat(300));
+            let file = write(&ui, |v| {
+                v["sessions"][0]["name"] = json!(name);
+                v["sessions"][0]["role"] = json!(name.replace('W', "M"));
+                v["sessions"][0]["kind"] = json!("power_shell");
+                v["sessions"][0]["startup"] = json!(hidden);
+                v["sessions"][1]["args"] = json!(["--add-dir", "x ".repeat(400)]);
+            });
+            import(&mut ui, &file);
+            ui.wait_text("Check this template");
+            ui.settle();
+            // The review is 720 wide, in the middle of the window.
+            let edge = ui.window().center().x + 360.0;
+            for shown in ["; calc", "claude --add-dir", "PowerShell"] {
+                let ends = ends(&ui, shown);
+                assert!(!ends.is_empty() && ends.iter().all(|x| *x <= edge), "{shown}: {ends:?} {edge}");
+            }
+            press(&mut ui, "Add template");
+            ui.settle();
+            let edge = ui.window().center().x + 480.0;
+            let ends = ends(&ui, "; calc");
+            assert!(!ends.is_empty() && ends.iter().all(|x| *x <= edge), "{ends:?} {edge}");
+        }
+    }
+
+    #[test]
+    fn a_review_says_that_hidden_characters_were_removed() {
+        let mut ui = Ui::new();
+        let file = write(&ui, |v| v["sessions"][0]["instructions"] = json!("Be\u{202e} brief"));
+        import(&mut ui, &file);
+        ui.wait_text("Characters that cannot be seen were removed from its texts");
+        assert_eq!(ui.texts("Be brief").len(), 1);
     }
 
     #[test]

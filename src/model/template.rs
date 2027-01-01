@@ -109,11 +109,6 @@ impl Template {
         }
     }
 
-    /// Takes the content of a workspace, with the same choice as before.
-    pub fn update(&mut self, w: &Workspace) {
-        *self = Self::capture_only(std::mem::take(&mut self.name), w, self.keep);
-    }
-
     fn dirs(&self) -> impl Iterator<Item = &PathBuf> {
         let groups = self.groups.iter().filter_map(|g| g.dir.as_ref());
         self.sessions.iter().filter_map(|s| s.cwd.as_ref()).chain(groups)
@@ -149,6 +144,18 @@ impl Template {
         let (to, homeless) = (self.mover(base), self.homeless());
         let dir = |s: &Session| s.cwd.as_ref().map(&to).or_else(|| homeless.then(|| base.to_owned()));
         self.sessions.iter().map(dir).collect()
+    }
+
+    /// Every folder that is used in this base folder, also by a group, once each.
+    pub fn used_in(&self, base: &Path) -> Vec<PathBuf> {
+        let groups = self.groups.iter().filter_map(|g| g.dir.as_ref()).map(self.mover(base));
+        let mut all: Vec<PathBuf> = Vec::new();
+        for dir in self.folders_in(base).into_iter().flatten().chain(groups) {
+            if !all.contains(&dir) {
+                all.push(dir);
+            }
+        }
+        all
     }
 
     /// New workspace with fresh identities and the folders as saved. Nothing is started.
