@@ -477,14 +477,20 @@ mod panel {
         assert_eq!(ui.texts("None of its terminals is stopped").len(), 1);
     }
 
+    /// Its terminals have no folder, so that one has to be proposed for them.
+    fn keep_as_template(ui: &mut Ui, name: &str) {
+        ui.app.settings.favorites = vec![ui.dir.clone()];
+        let template = Template::capture(name, ui.app.doc.current());
+        ui.app.doc.templates.push(template);
+    }
+
     #[test]
     fn a_template_offers_to_start_and_shows_its_commands() {
         let mut ui = Ui::new();
         for n in ["server", "tests"] {
             stopped(&mut ui, n, tool(&["echo", "from-template"]), None);
         }
-        let template = Template::capture("Storefront", ui.app.doc.current());
-        ui.app.doc.templates.push(template);
+        keep_as_template(&mut ui, "Storefront");
         ui.click_text("Personal");
         ui.click_text("Templates");
         ui.click_text("Open workspace");
@@ -506,7 +512,7 @@ mod panel {
     fn an_offer_waits_for_the_end_of_the_launch_under_way() {
         let mut ui = Ui::new();
         stopped(&mut ui, "server", tool(&["echo", "S"]), None);
-        ui.app.doc.templates.push(Template::capture("One", ui.app.doc.current()));
+        keep_as_template(&mut ui, "One");
         let running = both_places(&mut ui);
         let last = stopped(&mut ui, "last", tool(&["echo", "L"]), None);
         ui.app.start_several(vec![last.clone()]);
@@ -526,7 +532,7 @@ mod panel {
     fn an_offer_ends_when_its_terminals_run_or_its_workspace_is_left() {
         let mut ui = Ui::new();
         stopped(&mut ui, "server", tool(&["echo", "S"]), None);
-        ui.app.doc.templates.push(Template::capture("One", ui.app.doc.current()));
+        keep_as_template(&mut ui, "One");
         let open = |ui: &mut Ui| {
             ui.click_text("Personal");
             ui.click_text("Templates");
