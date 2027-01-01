@@ -190,7 +190,8 @@ fn a_folder_is_suggested_from_the_recent_ones_then_the_favorites() {
     ui.app.settings.favorites = vec![favorite.clone()];
     let suggested = |ui: &mut Ui| {
         ui.show(Action::NewClaude);
-        let found = [&favorite, &recent].map(|d| !ui.texts(&d.display().to_string()).is_empty());
+        // A field shows only the end of a path that is too long for it.
+        let found = [r"\favorite", r"\recent"].map(|end| !ui.texts(end).is_empty());
         ui.key(Key::Escape, Modifiers::NONE);
         found
     };

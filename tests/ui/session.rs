@@ -840,7 +840,10 @@ mod actions {
             told.contains(&EventKind::Exited)
         });
         ui.until("the end", |a| a.status(a.doc.current().session(&id).unwrap()).kind == Status::Exited);
-        assert!(conversation(&ui, &id).is_some(), "it can be resumed");
+        // The end shows at once, the conversation is kept in the next frame.
+        ui.until("a conversation to resume", |a| {
+            a.doc.current().session(&id).unwrap().conversation.is_some()
+        });
     }
 
     #[test]
