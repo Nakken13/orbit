@@ -411,7 +411,8 @@ mod changing {
         from_menu(&mut ui, "Templates");
         choose(&mut ui, "Rename");
         let named = written(&ui).iter().filter(|t| t.0 == "Project team").count();
-        assert_eq!(named, 2, "in the list and as a title: the example itself cannot");
+        // No folder is known yet, which would come before the proposed name of the workspace.
+        assert_eq!(named, 3, "in the list, as a title and as a proposal: the example itself cannot");
         ui.key(Key::D, Modifiers::CTRL);
         ui.settle();
         ui.key(Key::D, Modifiers::CTRL);
