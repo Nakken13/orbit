@@ -9,6 +9,7 @@ use alacritty_terminal::term::TermMode;
 use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::vte::ansi::{Color, NamedColor};
 use orbit::pty::{Command, wait_for_exit};
+use orbit::terminal::input::encode_paste;
 use orbit::terminal::{GridSize, Terminal, Waker};
 
 #[derive(Default)]
@@ -183,6 +184,33 @@ fn vt_input_applications_receive_exact_bytes() {
     wait_text(&t, "<0a>");
     t.send(&[0x03]).unwrap();
     wait_text(&t, "<03>");
+}
+
+/// The fixture writes what it gets to a file, so nothing depends on what the screen can hold.
+#[test]
+fn a_long_paste_arrives_exactly_once_inside_marks() {
+    let dir = std::env::temp_dir().join(format!("orbit-paste-{}", orbit::platform::uuid_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let script = "{\"print\": \"\\u001b[?2004hready\"}\n{\"report\": \"input\"}";
+    std::fs::write(dir.join("orbit-fixture.jsonl"), script).unwrap();
+    let id = orbit::platform::uuid_v4();
+    let c = Command { cwd: Some(dir.clone()), ..command(&["--session-id", &id]) };
+    let t = Terminal::spawn(&c, SIZE, 1000, Arc::new(Wakes::default()), |_| {}).unwrap();
+    until("the marks", || t.mode().contains(TermMode::BRACKETED_PASTE));
+    let lines: Vec<String> = (1..=200).map(|i| format!("line {i} \u{1b}[201~ é 漢")).collect();
+    t.send(&encode_paste(&lines.join("\r\n"), t.mode())).unwrap();
+    let expected = format!("\u{1b}[200~{}\u{1b}[201~", lines.join("\r").replace("\u{1b}", ""));
+    let input = || {
+        let report = std::fs::read(dir.join(format!("input-{id}.json"))).ok()?;
+        let report: serde_json::Value = serde_json::from_slice(&report).ok()?;
+        Some(report["input"].as_str()?.to_owned())
+    };
+    until("the whole paste", || input().is_some_and(|i| i.len() >= expected.len()));
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(input().unwrap(), expected);
+    t.pty().close(Duration::from_millis(500));
+    assert!(wait_for_exit(t.pty(), Duration::from_secs(8)));
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

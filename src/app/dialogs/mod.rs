@@ -14,6 +14,7 @@ use eframe::egui::{self, Context, Id, RichText, Ui};
 
 use super::chrome::notices::Notice;
 use super::controls::let_go;
+use super::insert::Draft;
 use super::widgets::{hint, panel};
 use super::{App, Msg};
 use crate::theme::{self, radius, size, space};
@@ -44,6 +45,7 @@ pub enum Dialog {
         id: String,
         text: String,
     },
+    Insert(Box<Draft>),
     Palette(Palette),
     Settings(Tab),
     Worktrees(Box<Trees>),
@@ -108,6 +110,7 @@ impl App {
             Dialog::DeleteWorkspace => self.delete_workspace_dialog(ctx),
             Dialog::DeleteTemplate(i) => self.delete_template_dialog(ctx, *i),
             Dialog::Paste { id, text } => self.paste_dialog(ctx, id, text),
+            Dialog::Insert(d) => self.insert_dialog(ctx, d),
             Dialog::Palette(p) => self.palette(ctx, p),
             Dialog::Settings(tab) => self.settings_dialog(ctx, tab),
             Dialog::Worktrees(t) => self.worktree_dialog(ctx, t),

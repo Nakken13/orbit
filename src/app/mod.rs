@@ -9,6 +9,7 @@ mod composer;
 pub mod controls;
 mod dialogs;
 mod edit;
+mod insert;
 pub(crate) mod inspector;
 mod keyboard;
 mod objects;

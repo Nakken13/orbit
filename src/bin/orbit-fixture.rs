@@ -221,6 +221,8 @@ fn fake_claude(args: &[String]) {
 
 fn show_scene(session: &Session) {
     let name = std::env::var("ORBIT_FIXTURE_SCENE").unwrap_or_default();
+    // The real program asks for marks around pasted text too.
+    print("\x1b[?2004h");
     print(&scene(&name));
     let fire = |event: &str, fields: Value| {
         session.hook(event, fields.as_object().unwrap_or(&Map::new()));

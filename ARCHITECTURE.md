@@ -20,6 +20,7 @@
 | `src/settings/shortcuts.rs` | Actions with their context and default shortcut, reserved defaults, conflicts |
 | `src/app/mod.rs` | Window state, lifecycle and the frame loop |
 | `src/app/{sessions,camera,edit,clipboard,restore}.rs` | Starting and ending sessions; camera movement; layout edits, with arrangements in `edit/arrange`; copy and paste; damaged files and reopening |
+| `src/app/insert.rs` | The one way for a feature to put text into a terminal: preview, checks, paste without Enter |
 | `src/app/{keyboard,status,widgets}.rs` | Keyboard owner; session states shown to the user; painting helpers |
 | `src/app/inspector.rs` | Panel about the selected session. `SLOTS` takes the sections of other features |
 | `src/app/composer/` | Starting several sessions: follows the queue (`mod`), its line and list (`panel`). Preparing them: entries and their problems (`entry`), places (`place`), folders, programs and memory looked up on threads (`facts`), the draft (`draft`), the dialog (`dialog`, `board`, `form`), what stays for the inspector (`texts`) |
@@ -230,3 +231,8 @@ The window does not start it yet: that comes with the panel that explains the fi
   Links in the folders of single objects (`.git/objects/ab`) are not looked for. A name that ends with a
   space or a dot can mean two things in Windows: it is refused in paths and left out of lists.
 - Pastes with several lines are shown in full first, unless the program supports bracketed paste.
+- Text of a feature goes through `App::insert`: the user sees its target and can edit it, and it is never sent.
+  Control characters, marks that change the direction of text and line breaks at the end are removed. Several lines
+  or a tab need bracketed paste. Nothing is written while Claude asks for a permission or an answer, when nothing
+  runs, or when the program or its conversation changed since the preview. When Orbit does not know the state, the
+  preview says so and the user decides.
