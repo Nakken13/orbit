@@ -210,7 +210,7 @@ impl App {
                     self.select_group(id);
                     self.fit_group(id);
                 }
-                Go::Template(i) => self.open_template(*i),
+                Go::Template(i) => self.open_templates(*i),
             }
             return Outcome::Close;
         }

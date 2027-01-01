@@ -15,7 +15,7 @@ const WIDEST: f32 = 920.0;
 const TALLEST: f32 = 560.0;
 /// Title, footer, margins, and a little of the canvas around the dialog.
 const AROUND: f32 = 152.0;
-const FOOTER: f32 = 32.0;
+pub(super) const FOOTER: f32 = 32.0;
 
 /// What fits in the window. Nothing is left out of a small one, only arranged in another way.
 #[derive(Clone, Copy)]
@@ -25,6 +25,20 @@ pub(super) struct Room {
     /// The entries and their places take turns.
     pub(super) low: bool,
     pub(super) narrow: bool,
+}
+
+impl Room {
+    /// With the width of the dialog.
+    pub(super) fn of(screen: eframe::egui::Vec2) -> (f32, Self) {
+        let list = match screen.x {
+            ..800.0 => 200.0,
+            ..1100.0 => 240.0,
+            _ => 280.0,
+        };
+        let body = (screen.y - AROUND).clamp(150.0, TALLEST);
+        let room = Self { body, list, low: screen.y < 600.0, narrow: screen.x < 800.0 };
+        ((screen.x - 64.0).min(WIDEST), room)
+    }
 }
 
 /// A key that works wherever the keyboard is in the dialog.
@@ -47,19 +61,7 @@ impl App {
         let mut now = self.look(&d);
         let mut late = false;
         let screen = ctx.content_rect().size();
-        let width = (screen.x - 64.0).min(WIDEST);
-        let room = Room {
-            body: (screen.y - AROUND).clamp(150.0, TALLEST),
-            list: if screen.x < 800.0 {
-                200.0
-            } else if screen.x < 1100.0 {
-                240.0
-            } else {
-                280.0
-            },
-            low: screen.y < 600.0,
-            narrow: screen.x < 800.0,
-        };
+        let (width, room) = Room::of(screen);
         let ((launch, close), dismissed) = modal(ctx, width, |ui| {
             self.composer_title(ui, &mut d);
             ui.horizontal_top(|ui| {
@@ -79,6 +81,12 @@ impl App {
         if late {
             // The left side was drawn before the change.
             ctx.request_repaint();
+        }
+        if std::mem::take(&mut d.board.save) {
+            let w = self.entries_workspace(&d, &now);
+            self.launch.draft = Some(d);
+            self.save_entries(w);
+            return Outcome::Close;
         }
         if (launch || press == Some(Press::Launch)) && self.launch_entries(&mut d, &now) {
             return Outcome::Close;
@@ -119,11 +127,11 @@ impl App {
     }
 }
 
-fn small(words: impl Into<String>) -> RichText {
+pub(super) fn small(words: impl Into<String>) -> RichText {
     RichText::new(words).font(theme::ui_font(size::SMALL)).color(theme::SECONDARY)
 }
 
-fn column(ui: &mut Ui, size: eframe::egui::Vec2, content: impl FnOnce(&mut Ui)) {
+pub(super) fn column(ui: &mut Ui, size: eframe::egui::Vec2, content: impl FnOnce(&mut Ui)) {
     ui.allocate_ui_with_layout(size, Layout::top_down(Align::Min), |ui| {
         ui.set_min_size(size);
         ui.set_max_width(size.x);

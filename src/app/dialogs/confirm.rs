@@ -269,6 +269,7 @@ impl App {
             self.doc.templates.remove(i);
             self.touch();
         }
+        self.open_templates(i);
         Outcome::Close
     }
 }

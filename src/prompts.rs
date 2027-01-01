@@ -124,22 +124,6 @@ impl Prompt {
         (&self.category, &self.tags, &self.body) == (&other.category, &other.tags, &other.body)
     }
 
-    /// Name for its file, without the extension. It cannot lead to another folder or to a device.
-    fn file_stem(&self) -> String {
-        let safe = |c: char| if c.is_control() || r#"<>:"/\|?*"#.contains(c) { '-' } else { c };
-        let name: String = self.name.trim().chars().take(80).map(safe).collect();
-        // Before Windows 11, `nul.md` is the device too.
-        let device = name.split('.').next().unwrap_or_default().trim_end().to_uppercase();
-        let port = |name: &str| device.strip_prefix(name).is_some_and(|n| n.chars().count() == 1);
-        if name.is_empty() {
-            "prompt".into()
-        } else if ["CON", "PRN", "AUX", "NUL"].contains(&device.as_str()) || port("COM") || port("LPT") {
-            format!("_{name}")
-        } else {
-            name
-        }
-    }
-
     /// Reads one line of the header.
     fn set(&mut self, field: &str, value: &str) -> Result<(), &'static str> {
         let text = || {
@@ -323,9 +307,25 @@ pub fn export(dir: &Path, prompts: &[Prompt]) -> Result<Vec<PathBuf>, Problem> {
     Ok(written)
 }
 
+/// Name for a file, without the extension. It cannot lead to another folder or to a device.
+pub(crate) fn file_stem(name: &str, without: &str) -> String {
+    let safe = |c: char| if c.is_control() || r#"<>:"/\|?*"#.contains(c) { '-' } else { c };
+    let name: String = name.trim().chars().take(80).map(safe).collect();
+    // Before Windows 11, `nul.md` is the device too.
+    let device = name.split('.').next().unwrap_or_default().trim_end().to_uppercase();
+    let port = |name: &str| device.strip_prefix(name).is_some_and(|n| n.chars().count() == 1);
+    if name.is_empty() {
+        without.into()
+    } else if ["CON", "PRN", "AUX", "NUL"].contains(&device.as_str()) || port("COM") || port("LPT") {
+        format!("_{name}")
+    } else {
+        name
+    }
+}
+
 /// Adds the file to `written` as soon as it exists.
 fn write_file(dir: &Path, prompt: &Prompt, written: &mut Vec<PathBuf>) -> Result<(), Problem> {
-    let (stem, text) = (prompt.file_stem(), prompt.to_markdown());
+    let (stem, text) = (file_stem(&prompt.name, "prompt"), prompt.to_markdown());
     let mut path = dir.join(format!("{stem}.md"));
     if text.len() > LIMIT {
         return Err(Problem { path, why: TOO_LARGE.into() });

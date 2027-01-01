@@ -7,7 +7,7 @@ use crate::app::controls::{Entry, accents, submenu};
 use crate::app::dialogs::Dialog;
 use crate::app::edit::arrange::Scope;
 use crate::app::objects::{OFFERS, Offer};
-use crate::app::{App, CliState, Live, NO_CLAUDE, Start};
+use crate::app::{App, CLAUDE_MISSING, CliState, Live, NO_CLAUDE, Start};
 use crate::geometry as geo;
 use crate::model::Kind;
 use crate::settings::Action;
@@ -45,7 +45,7 @@ impl App {
         if terminal.clicked() {
             self.new_shell(at);
         }
-        let missing = matches!(self.cli, CliState::Missing).then_some("Claude Code was not found");
+        let missing = matches!(self.cli, CliState::Missing).then_some(CLAUDE_MISSING);
         if Entry::new("Claude").blocked(missing).show(ui).clicked() {
             self.new_claude(at);
         }

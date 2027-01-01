@@ -167,8 +167,9 @@ impl App {
     pub(super) fn keep_order(&mut self, ctx: &egui::Context, seen: &[Event], new: &mut Vec<Event>) {
         let waiting = !self.later.is_empty();
         self.later.append(new);
-        if waiting && !seen.is_empty() {
-            // The frame before theirs has not been drawn yet.
+        if waiting && !seen.is_empty() || !self.later.is_empty() && !self.actions.is_empty() {
+            // The frame before theirs has not been drawn yet, or an action that may give the keyboard to
+            // someone else has not run.
             ctx.request_repaint();
             return;
         }
@@ -278,6 +279,13 @@ impl App {
                             }
                             a => self.actions.push(a),
                         }
+                    }
+                    // The action may give the keyboard to someone else, so the keys that follow wait for it.
+                    if first.is_none() && !repeats {
+                        events.next_if(|e| matches!(e, Event::Text(_)));
+                        self.later.splice(0..0, events);
+                        ctx.request_repaint();
+                        break;
                     }
                     continue;
                 }

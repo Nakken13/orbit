@@ -56,7 +56,7 @@ pub const SCENES: &[Scene] = &[
                 s.app.doc.workspaces.truncate(1);
             };
             let mut steps = vec![Step::run(back)];
-            let path = ["Storefront", "New from template", "Client project"];
+            let path = ["Storefront", "Templates", "Open workspace"];
             steps.extend(path.map(|t| Step::Click(Spot::Text(t))));
             steps.extend([Step::Still, Step::Click(LINE)]);
             steps

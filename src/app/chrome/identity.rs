@@ -5,7 +5,8 @@ use eframe::egui::{Align2, Context, Ui, vec2};
 use super::{compact, divider, strip};
 use crate::app::App;
 use crate::app::camera::Way;
-use crate::app::controls::{Button, Entry, menu, submenu};
+use crate::app::composer::nothing_in;
+use crate::app::controls::{Button, Entry, menu};
 use crate::app::dialogs::{Dialog, Naming};
 use crate::icons::Icon;
 use crate::settings::Action;
@@ -58,38 +59,19 @@ impl App {
         if Entry::new("New workspace").show(ui).clicked() {
             self.dialog = Some(Dialog::name("New workspace", "", Naming::NewWorkspace));
         }
+        if Entry::new("Templates").show(ui).clicked() {
+            self.open_templates(0);
+        }
         let (id, name) = (self.doc.current().id.clone(), self.doc.current().name.clone());
         if Entry::new("Rename workspace").show(ui).clicked() {
             self.dialog = Some(Dialog::name("Rename workspace", &name, Naming::Workspace(id)));
         }
-        if Entry::new("Save as template").show(ui).clicked() {
-            self.dialog = Some(Dialog::name("Save as template", &name, Naming::Template));
-        }
-        if !self.doc.templates.is_empty() {
-            submenu(ui, "New from template", |ui| {
-                for i in 0..self.doc.templates.len() {
-                    if Entry::new(&self.doc.templates[i].name).show(ui).clicked() {
-                        self.open_template(i);
-                    }
-                }
-            });
-            submenu(ui, "Delete template", |ui| {
-                for i in 0..self.doc.templates.len() {
-                    if Entry::new(&self.doc.templates[i].name).show(ui).clicked() {
-                        self.dialog = Some(Dialog::DeleteTemplate(i));
-                    }
-                }
-            });
+        let empty = nothing_in(self.doc.current());
+        if Entry::new("Save as template").blocked(empty).show(ui).clicked() {
+            self.save_as_template();
         }
         if self.doc.workspaces.len() > 1 && Entry::new("Delete workspace").show(ui).clicked() {
             self.dialog = Some(Dialog::DeleteWorkspace);
         }
-    }
-
-    pub(in crate::app) fn open_template(&mut self, i: usize) {
-        self.doc.workspaces.push(self.doc.templates[i].instantiate());
-        self.switch_workspace(self.doc.workspaces.len() - 1);
-        self.fit_all();
-        self.offer_launch(self.doc.current().sessions.iter().map(|s| s.id.clone()).collect());
     }
 }

@@ -9,8 +9,9 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
+use crate::claude::hooks::options;
 use crate::model::{Kind, Session};
-use crate::platform::shell::resolve;
+use crate::platform::shell::{join_args, resolve};
 
 /// How many start together, and how long the next one waits for a slow one.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -238,12 +239,48 @@ impl Check {
     }
 }
 
+/// What a session runs, in full, for the user to read before it starts. Nothing for a program that gets
+/// nothing but what Orbit always gives it.
+pub fn shown_command(s: &Session) -> Option<String> {
+    match &s.kind {
+        Kind::Custom { program, args } => {
+            Some(join_args(std::iter::once(program).chain(args).map(String::as_str)))
+        }
+        Kind::Claude => {
+            let chosen = options(s.model.as_deref(), s.effort.as_deref()).flat_map(|(flag, v)| [flag, v]);
+            let words: Vec<&str> = chosen.chain(s.args.iter().map(String::as_str)).collect();
+            (!words.is_empty()).then(|| join_args(std::iter::once("claude").chain(words)))
+        }
+        Kind::PowerShell | Kind::Cmd => s.startup.clone().filter(|c| !c.trim().is_empty()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::geometry::Rect;
 
     const LIMITS: Limits = Limits { together: 2, patience_s: 5 };
+
+    #[test]
+    fn a_command_is_shown_with_everything_that_the_session_adds() {
+        let shown = |kind: Kind, change: fn(&mut Session)| {
+            let mut s = Session::new("s", kind, None, Rect::new(0.0, 0.0, 9.0, 9.0));
+            change(&mut s);
+            shown_command(&s)
+        };
+        assert_eq!(shown(Kind::Claude, |_| {}), None);
+        let claude = shown(Kind::Claude, |s| {
+            (s.model, s.effort) = (Some("opus".into()), Some("high".into()));
+            s.args = vec!["--add-dir".into(), r"C:\my docs".into()];
+        });
+        assert_eq!(claude.as_deref(), Some(r#"claude --model opus --effort high --add-dir "C:\my docs""#));
+        let run = Kind::Custom { program: "npm".into(), args: vec!["run".into(), "a b".into()] };
+        assert_eq!(shown(run, |_| {}).as_deref(), Some(r#"npm run "a b""#));
+        let first = shown(Kind::PowerShell, |s| s.startup = Some("npm test".into()));
+        assert_eq!(first.as_deref(), Some("npm test"));
+        assert_eq!(shown(Kind::Cmd, |s| s.startup = Some(" ".into())), None);
+    }
 
     fn queue(ids: &[&str]) -> Queue {
         let mut q = Queue::default();

@@ -6,6 +6,7 @@
 - **Permissions**: Orbit never answers a Claude Code permission or question.
 - **Terminal output** is untrusted: links open only with Ctrl+click and only for http and https; clipboard reads are refused.
 - **Copied objects** go to the clipboard as text that other programs can read, and come back untrusted: limited in size and number, checked, with new identities. Terminals are left out of a copy, because it would show their folders and commands.
+- **Templates from files** are untrusted: limited in size and number, checked, with new identities, without conversations or environment. Every command is shown before the template can be added, nothing in the file is looked for on the disk or the network before it is added, and nothing starts by itself. Orbit does not judge whether a command is safe. Characters that cannot be seen are refused in a command and removed from texts. An exported template holds program paths, arguments, first commands, notes and texts as they are written: read it before you share it.
 - **Repositories** are untrusted: Git runs only when the configuration cannot start programs, or after the user agrees.
 - **Network**: Orbit opens no listener and sends no data.
 

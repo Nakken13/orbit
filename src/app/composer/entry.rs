@@ -29,6 +29,17 @@ impl Type {
     }
 }
 
+/// Where a terminal starts that was given no folder. Claude reads and changes what is in its folder, so that
+/// one is always chosen.
+pub fn home_of(kind: &Kind) -> Option<PathBuf> {
+    std::env::var_os("USERPROFILE").filter(|_| !kind.is_claude()).map(PathBuf::from)
+}
+
+/// What an empty folder field says about it.
+pub fn folder_hint(kind: &Kind) -> &'static str {
+    if kind.is_claude() { r"C:\projects\my-app" } else { "Your user folder" }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Entry {
     /// Stays the same while the entry moves in the list.
@@ -146,7 +157,9 @@ impl Entry {
     }
 
     pub fn session(&self, name: String, rect: Rect) -> Session {
-        let mut s = Session::new(name, self.kind(), self.dir(), rect);
+        let kind = self.kind();
+        let dir = self.dir().or_else(|| home_of(&kind));
+        let mut s = Session::new(name, kind, dir, rect);
         if self.kind == Type::Claude {
             s.model = filled(&self.model);
             s.effort = filled(&self.effort);
@@ -316,15 +329,45 @@ pub struct Known<'a> {
 }
 
 /// Claude Code accepts these options without a word, and the terminal may be out of view.
-fn unasked(e: &Entry) -> Option<Problem> {
-    let args = if e.kind == Type::Claude { split_args(&e.args) } else { return None };
+fn skips_questions(args: &[String]) -> bool {
     let mode = "bypassPermissions";
     let skips = args
         .iter()
         .any(|a| a == "--dangerously-skip-permissions" || a.strip_prefix("--permission-mode=") == Some(mode));
     let chosen = args.windows(2).any(|w| w[0] == "--permission-mode" && w[1] == mode);
-    let words = "Claude will not ask before it changes files or runs commands".to_owned();
-    (skips || chosen).then_some(Problem { spot: Spot::Args, blocks: false, words, worktree: false })
+    skips || chosen
+}
+
+const UNASKED: &str = "Claude will not ask before it changes files or runs commands";
+
+fn unasked(e: &Entry) -> Option<Problem> {
+    let skips = e.kind == Type::Claude && skips_questions(&split_args(&e.args));
+    skips.then(|| Problem { spot: Spot::Args, blocks: false, words: UNASKED.into(), worktree: false })
+}
+
+/// What deserves a second look in a command that somebody else wrote.
+pub fn risks(kind: &Kind, args: &[String]) -> Vec<&'static str> {
+    let (args, network) = match kind {
+        Kind::Custom { program, args } => {
+            let claude = Path::new(program).file_stem().is_some_and(|n| n.eq_ignore_ascii_case("claude"));
+            // Windows takes both signs, also mixed.
+            let network = program.replace('/', r"\").starts_with(r"\\");
+            (if claude { args.as_slice() } else { &[] }, network)
+        }
+        _ if kind.is_claude() => (args, false),
+        _ => return vec![],
+    };
+    let has = |names: &[&str]| args.iter().any(|a| names.contains(&a.split('=').next().unwrap_or_default()));
+    let programs = ["--mcp-config", "--plugin-dir", "--plugin-url", "--agents", "--setting-sources"];
+    [
+        (network, "This program is on a network"),
+        (skips_questions(args), UNASKED),
+        (has(&["--allowedTools", "--allowed-tools"]), "Claude will use some tools without asking"),
+        (has(&programs), "Its options can load other programs and instructions"),
+    ]
+    .into_iter()
+    .filter_map(|(on, words)| on.then_some(words))
+    .collect()
 }
 
 /// For each entry, what keeps it from starting first.
@@ -360,7 +403,7 @@ pub fn problems(entries: &[Entry], known: &Known<'_>) -> Vec<Vec<Problem>> {
         let e = &entries[i];
         let missing = matches!(folders[i], Some(Folder::Missing));
         let folder = match e.dir() {
-            None => Some("Choose a folder"),
+            None => (e.kind == Type::Claude).then_some("Choose a folder"),
             Some(d) if !d.is_absolute() => Some(r"Enter a whole path, such as C:\projects"),
             Some(_) => missing.then_some("This folder does not exist"),
         };
@@ -421,6 +464,30 @@ mod tests {
             l.current_mut().name = (*n).into();
         }
         l
+    }
+
+    #[test]
+    fn options_that_load_programs_or_skip_questions_deserve_a_second_look() {
+        let claude = |args: &str| risks(&Kind::Claude, &split_args(args)).len();
+        assert_eq!(claude("--add-dir docs --verbose"), 0);
+        for one in [
+            "--dangerously-skip-permissions",
+            "--permission-mode bypassPermissions",
+            "--allowedTools Bash",
+            "--mcp-config=a.json",
+            "--plugin-dir x",
+        ] {
+            assert_eq!(claude(one), 1, "{one}");
+        }
+        let program = |p: &str| risks(&Kind::Custom { program: p.into(), args: vec![] }, &[]).len();
+        assert_eq!((program("npm"), program(r"C:\x.exe"), program("/x")), (0, 0, 0));
+        for one in [r"\\server\x.exe", "//server/x.exe", r"/\server\x.exe", r"\/server\x.exe"] {
+            assert_eq!(program(one), 1, "{one}");
+        }
+        for claude in ["claude", r"C:\bin\Claude.exe", "claude.cmd"] {
+            let args = vec!["--dangerously-skip-permissions".to_owned()];
+            assert_eq!(risks(&Kind::Custom { program: claude.into(), args }, &[]).len(), 1, "{claude}");
+        }
     }
 
     fn order(l: &List) -> Vec<&str> {
@@ -591,7 +658,8 @@ mod tests {
         assert_eq!((claude[0][0].0, claude[0][0].1), (Spot::Program, true));
         let slow = Entry { args: "--filter=a&ver".into(), ..other("slow") };
         assert!(check(&[slow], &[], false)[0][0].1, "it may be a script");
-        for fine in [entry("x", r"C:\a"), entry("x", r"C:\slow"), other("slow"), other("npm")] {
+        let shell = Entry { kind: Type::PowerShell, ..entry("x", "") };
+        for fine in [shell, entry("x", r"C:\a"), entry("x", r"C:\slow"), other("slow"), other("npm")] {
             assert_eq!(check(&[fine], &[], false), [[]]);
         }
     }

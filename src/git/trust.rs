@@ -18,7 +18,7 @@ pub(super) fn root_of(dir: &Path) -> Option<&Path> {
 }
 
 /// Whether `target` lives on a local drive, or on the same share as the worktree itself.
-pub(super) fn same_volume(target: &Path, root: &Path) -> bool {
+fn same_volume(target: &Path, root: &Path) -> bool {
     fn prefix(p: &Path) -> Option<Prefix<'_>> {
         match p.components().next() {
             Some(Component::Prefix(p)) => Some(p.kind()),
@@ -59,6 +59,20 @@ fn pointer(text: &str) -> Option<&str> {
     let clear = at.is_absolute() || relative();
     let plain = !path.is_empty() && path.trim() == path && !path.contains(char::is_control);
     (plain && exact && clear).then_some(path)
+}
+
+/// Like [`pointer`], for the place of a linked worktree. One made in WSL or in a container has a path such as
+/// `/home/x`, which Windows and Git take for a folder of the current drive.
+fn tree_pointer(text: &str) -> Option<&str> {
+    let path = text.trim_end_matches(['\r', '\n']);
+    match path.strip_prefix('/') {
+        // Not `/??/UNC/host`, which could reach a share.
+        Some(rest) if !rest.starts_with('/') => {
+            let ordinary = Path::new(rest).components().all(|c| matches!(c, Component::Normal(_)));
+            (ordinary && !rest.contains(['?', ':']) && pointer(rest).is_some()).then_some(path)
+        }
+        _ => pointer(path),
+    }
 }
 
 /// Git skips a directory whose `HEAD` is malformed and searches its parents instead.
@@ -116,10 +130,24 @@ fn has_link(folder: &Path, within: &str) -> bool {
             _ if kind.is_symlink() || !is_exact(&name) => true,
             // Submodules are judged when Git would open them.
             ("", "modules") => false,
-            // Single objects. There can be 256 of these folders, with thousands of files.
+            // Single objects. There can be 256 of these folders, with thousands of files: `has_linked_object`
+            // searches them once per question, not before each start of Git.
             ("/objects", part) if part.len() == 2 => false,
             _ => kind.is_dir() && has_link(&entry.path(), &format!("{within}/{name}")),
         }
+    })
+}
+
+/// Whether a folder of single objects holds a link, which [`is_harmless`] does not tell.
+pub(super) fn has_linked_object(common: &Path) -> bool {
+    let entries = match std::fs::read_dir(common.join("objects")) {
+        Ok(entries) => entries,
+        Err(e) => return e.kind() != ErrorKind::NotFound,
+    };
+    entries.into_iter().any(|entry| {
+        let Ok((entry, kind)) = entry.and_then(|e| e.file_type().map(|kind| (e, kind))) else { return true };
+        // The place is not that of single objects any more, so nothing in it is left out.
+        entry.file_name().len() == 2 && (kind.is_symlink() || has_link(&entry.path(), "/objects/single"))
     })
 }
 
@@ -150,6 +178,66 @@ fn crosses_link(root: &Path, path: &Path) -> bool {
     })
 }
 
+/// What Git keeps in `.git/worktrees` about one linked worktree.
+pub(super) struct Record {
+    pub dir: PathBuf,
+    /// Folder of the worktree, which may be gone. `None` when the record could lead to another computer, or
+    /// when Git could read it differently.
+    pub tree: Option<PathBuf>,
+}
+
+/// Every record that Git would read in the repository of `root`. No link is followed.
+pub(super) fn records(root: &Path, common: &Path) -> Vec<Record> {
+    let folder = common.join("worktrees");
+    let astray = |dir: PathBuf| Record { dir, tree: None };
+    if is_link(&folder) {
+        return vec![astray(folder)];
+    }
+    let entries = match std::fs::read_dir(&folder) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Vec::new(),
+        Err(_) => return vec![astray(folder)],
+    };
+    let record = |entry: std::io::Result<std::fs::DirEntry>| {
+        let Ok((dir, kind)) = entry.and_then(|e| Ok((e.path(), e.file_type()?))) else {
+            return Some(astray(folder.clone()));
+        };
+        // Git passes over a file, and over a folder that does not name a worktree.
+        if kind.is_file() {
+            return None;
+        }
+        let exact = dir.file_name().is_some_and(|name| is_exact(&name.to_string_lossy()));
+        if kind.is_symlink() || !exact || has_link(&dir, "/worktrees/one") {
+            return Some(astray(dir));
+        }
+        let near = |link: &str| Some(dir.join(link)).filter(|target| is_near(target, root));
+        let link = match std::fs::read_to_string(dir.join("gitdir")) {
+            Ok(text) if text.is_empty() => return None,
+            Ok(text) => tree_pointer(&text).and_then(near),
+            Err(e) if e.kind() == ErrorKind::NotFound => return None,
+            Err(_) => None,
+        };
+        // Git looks for the branch of the record in the shared directory that it names: only this one is judged.
+        let shares = match std::fs::read_to_string(dir.join("commondir")) {
+            Ok(text) => pointer(&text).and_then(near).is_some_and(|named| is_same(&named, common)),
+            Err(e) => e.kind() == ErrorKind::NotFound,
+        };
+        let tree = link.filter(|_| shares).and_then(|link| Some(link.parent()?.to_owned()));
+        Some(Record { dir, tree })
+    };
+    entries.filter_map(record).collect()
+}
+
+/// Whether two paths lead to the same place, whatever their spelling. Follows links.
+pub(super) fn is_same(a: &Path, b: &Path) -> bool {
+    matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
+}
+
+/// Whether `target` is on this computer, or on the share of `root`, without a link on the way.
+fn is_near(target: &Path, root: &Path) -> bool {
+    same_volume(target, root) && !crosses_link(root, target)
+}
+
 /// Git directory and shared directory of a worktree, resolved the way Git does. `None` for any
 /// layout that is not a plain repository or a regular linked worktree.
 pub(super) fn git_dirs(root: &Path) -> Option<(PathBuf, PathBuf)> {
@@ -163,7 +251,6 @@ pub(super) fn git_dirs(root: &Path) -> Option<(PathBuf, PathBuf)> {
 /// or when Git could read it differently.
 pub(super) fn links(root: &Path) -> Option<(PathBuf, PathBuf)> {
     let dot = root.join(".git");
-    let near = |target: &Path| same_volume(target, root) && !crosses_link(root, target);
     let kind = std::fs::symlink_metadata(&dot).ok()?.file_type();
     let dir = if kind.is_dir() {
         dot
@@ -173,7 +260,7 @@ pub(super) fn links(root: &Path) -> Option<(PathBuf, PathBuf)> {
     } else {
         return None;
     };
-    if !near(&dir) || is_link(&dir.join("commondir")) {
+    if !is_near(&dir, root) || is_link(&dir.join("commondir")) {
         return None;
     }
     let link = dir.join("commondir");
@@ -182,7 +269,7 @@ pub(super) fn links(root: &Path) -> Option<(PathBuf, PathBuf)> {
     // What Orbit itself opens next. `is_harmless` looks at the rest.
     let inside = ["HEAD", "refs", "objects", "config"];
     let plain = |dir: &Path| !inside.iter().any(|name| is_link(&dir.join(name)));
-    (near(&common) && plain(&dir) && plain(&common)).then_some((dir, common))
+    (is_near(&common, root) && plain(&dir) && plain(&common)).then_some((dir, common))
 }
 
 /// Settings that neither start programs nor make `git status` or a checkout read other places.
@@ -276,8 +363,31 @@ mod tests {
         }
         // Relative to the folder that each program is in.
         assert_eq!(pointer("C:x"), None);
+        for path in ["/home/ada/x/.git", "//host/share/x/.git", "C:/x/.git", "../../x/.git"] {
+            assert_eq!(tree_pointer(&format!("{path}\n")), Some(path));
+        }
+        for path in ["//host/", "//host//share", "///host/share", "/??/UNC/host/share", r"\??\UNC\host\share"]
+        {
+            assert_eq!(tree_pointer(path), None, "{path}");
+        }
+        for path in [r"/\host\share", "/../x", "/C:/x", "/x/../y", "/x./y", "/", r"\x"] {
+            assert_eq!(tree_pointer(path), None, "{path}");
+        }
         for path in ["way /x", "way./x", "x ", "x.", "x...", "", "a\nb"] {
             assert_eq!(pointer(path), None, "{path}");
         }
+    }
+
+    #[test]
+    fn a_linked_folder_of_single_objects_is_not_entered() {
+        let base = std::env::temp_dir().join(format!("orbit-trust-{}", crate::platform::uuid_v4()));
+        let (common, empty) = (base.join("common"), base.join("empty"));
+        std::fs::create_dir_all(common.join("objects/12")).unwrap();
+        std::fs::create_dir_all(&empty).unwrap();
+        assert!(!has_linked_object(&common));
+        // Nothing in the target tells that it was reached through a link.
+        crate::git::test_junction(&common.join(r"objects\ab"), &empty);
+        assert!(has_linked_object(&common));
+        std::fs::remove_dir_all(base).unwrap();
     }
 }

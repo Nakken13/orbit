@@ -92,6 +92,7 @@ Keyboard:
 - When something could be lost, on closing, ending, deleting or pasting several lines, the safe answer has the ring from the start.
 - One exception: the question to restore workspaces has no default answer and Escape does not close it, because it appears by itself, maybe while the user types. "New terminal" after a new worktree also appears by itself: Enter does nothing there until the user has typed, clicked or pressed Tab.
 - Another exception: "Prepare several terminals" starts programs only with Ctrl+Enter or a click on Launch. Enter after the name of one entry would start all of them.
+- "Templates" opens with the keyboard in the base folder, so Enter opens the workspace, which starts nothing. Up and Down change the template from there too. "Check this template", for a file, has Cancel as its safe answer, its arrows scroll, and Add waits until the last command was on screen.
 - While a control has the ring, the single keys of the canvas do not act. A terminal that gets the keyboard takes the ring away, and gets nothing while a control has it. Tab does nothing while the active terminal cannot take it yet, or has just ended.
 
 Lists show whole rows or none. Each thing put in a list is a row; a control and the text that explains it go in one `Ui::scope`. A line at the bottom means that more follows. The scroll bar is in the margin, so rows are as wide as what is above them.
@@ -118,9 +119,11 @@ Two corners. A bar shows only what exists; planned features get no control.
 | Top center | Error, Permission, Waiting, Limited, Response, then Working, total, queue. Zero counts are hidden. The bar leaves the middle when the corners need the place, and loses the word of the total, then all words, when they do not fit |
 | Top right | Search, Settings. The history of events goes between them (`e12-timeline-panel`) |
 | Bottom center | Nothing selected, also in an empty workspace: Select and Pan, then Terminal, Claude, Note and More with the other kinds. With a selection: New, so that a new terminal stays one click away, then the selection toolbar. The bar moves left when the panel needs the place |
+| Center | Only in an empty workspace: Claude session, Plain terminal and Several sessions, then what was found of Claude Code with at most one thing to do about it. Without Claude Code, Plain terminal is the main button. The first start adds a sentence and three gestures, which go for good when something is on the canvas; Settings, Shortcuts shows them again until Got it. Nothing about it is saved: the first start is the one that finds no `workspaces.json` |
 | Bottom right | One panel 200 wide: minimap 188x112 (188x92 when the window is narrower than 1600), zoom out, value, zoom in, fit, then the load line in 11 px |
 
 - Inspector: a panel 320 wide at the right edge, between the tools and the minimap, open or closed by the user and never by itself. Lines of 24: label, value, and at the end its age, replaced on hover by the copy sign. A click copies the value. What is not known reads Not available in Muted, with the reason in the tooltip. A path loses its beginning first. The canvas ends at the panel while at least 660 remain beside it; in a narrower window the panel lies over the canvas. When it opens over the active terminal the camera moves to show both, unless all of the terminal would then be too small to type in.
+- Mission Control: a dialog at the top of the window, up to 1160 wide, over the canvas, which does not move. Rows of 30, one line each: state, name, project, activity, last event, waiting time. Narrower than 900 it loses the last event, than 620 the project and the activity; the two lines under the list say them for the row under the pointer, or else the chosen one. Rows keep their place until the user changes the filter or asks for a new order; the line above the list, always there, announces what is new. Peek shows the newest lines of the chosen terminal beside the rows.
 - Selection toolbar, one terminal: Focus, Group, Duplicate, Folder if it has one, More, then Close. One object: Edit if its kind can be edited, Group, Duplicate, More, then Delete. Several, of any kind: count, Arrange with a menu of the four layouts, Group, Duplicate, then Close with the count. A group: Fit, Collapse, Arrange members, New, More. Close is last and neutral. The first action has a word at every size of the window, the others have a tooltip with their name and shortcut.
 - A kind of object adds one line to `OFFERS` in `src/app/objects/mod.rs`: its name, what makes it, and its icon and action when it has a place in the bar. The others are in More. A feature that does not exist, or Claude Code when it was not found, has no entry in the bar.
 - Pan: the main button moves the view wherever it is pressed, and buttons still work. Select and Pan stay in the bar while it is on, also with a selection. Escape or V leaves it, and so does giving a terminal the keyboard.
@@ -145,6 +148,13 @@ Two corners. A bar shows only what exists; planned features get no control.
 - Text sizes 13, 16 and 20. They follow the zoom like all text of the canvas, between 11 and 20.
 - All of the text while its letters would be at least 6.5 high at their true size. Then the first line with words, in 11, at the top. Under 72 wide on screen, a block with the title in its middle, and under 36 wide or 23 high the block alone.
 - New notes are 240x160 in the third accent. A pasted text becomes a note that is selected, not edited.
+
+## Checklists
+
+- New ones are 240x200 on Raised, without a color. Title in semibold, then items beside boxes as large as their letters, with a border and a check in Text. The pointer fills the box that it would press.
+- The row at the bottom says how many are done, with a line of 3 for the part. Items without words do not count. During an edit the keys go in place of the line.
+- From further away: title at the top, number and line at the bottom. Then a block with the title and the line, and at last the line alone.
+- Without a title, "Checklist" in Text at 75% stands in its place; a test checks 4.5:1 on every paper.
 
 ## Density
 

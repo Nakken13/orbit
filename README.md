@@ -25,9 +25,12 @@ without `orbit-hook.exe`, Claude sessions run but report no state.
 
 ## Use
 
+- **First start**: an empty workspace tells which Claude Code was found, and offers a Claude session, a plain
+  terminal or several sessions. Settings, Shortcuts shows the first gestures again.
 - **New terminal**: `+ New`. Choose Claude Code, PowerShell, Command Prompt or a custom program.
   The star next to the folder keeps it as a favorite, one click away next time. Right-click a favorite
-  to remove it.
+  to remove it. Orbit suggests the folder of the terminal in use, else a recent folder or a favorite. A
+  Claude session needs a folder; other terminals start in your user folder without one.
 - **Move around**: wheel or middle-drag pans, `Ctrl`+wheel zooms at the cursor. Over the active
   terminal, the wheel scrolls its history.
 - **Without a mouse**: `Ctrl+Shift` with Home, End, Page Up or Page Down goes to the terminal or note on
@@ -51,11 +54,19 @@ without `orbit-hook.exe`, Claude sessions run but report no state.
   write in it, Escape leaves. Its menu has six colors and three text sizes; a text without color lies on
   the canvas itself. Notes are selected, moved, copied and deleted like terminals. Copies leave terminals
   out; undo never brings one back. Notes are saved in clear text on this computer, at most 64 KB each.
+- **Checklists**: double-click an empty place and choose Checklist. The first line is the title; Enter adds an
+  item, Backspace removes an empty one, and pasted lines become items, with their state when they are written
+  `- [x]`. Click a box to check it, also without editing; while editing, `Ctrl+Enter` checks and `Alt+Up` or
+  `Alt+Down` moves the item, or drag its box. Title and progress stay in view when you zoom out. The menu turns a
+  note with `- [ ]` lines into a checklist and back. Only you check items: a response of Claude never does.
 - **Rename**: double-click the name in a header. Enter accepts, Escape cancels.
 - **Attention**: the top bar counts sessions by state. Click a count to highlight its sessions and dim the
   others; Escape or a second click ends that. Right-click it to visit them in turn. `Ctrl+Shift+J` goes to
   the most urgent one.
   Acknowledging silences an alert; it does not answer it.
+- **Mission Control**: `Ctrl+Shift+E` lists every session of every workspace, the most urgent first. Filter it or
+  type a name, then go to a session, peek at its screen, acknowledge or snooze. Rows do not move while you use the
+  list: what is new is announced above it.
 - **Inspector**: `Ctrl+Shift+O`, the header or the menu of a terminal shows its state and who reported it, last
   events, folder, branch, conversation, model and processes. Click a value to copy it.
 - **Corner panel**: minimap, zoom, and CPU, memory and GPU use of the computer, at the bottom right. Hide the
@@ -73,6 +84,11 @@ without `orbit-hook.exe`, Claude sessions run but report no state.
 - **Preparing several**: `Ctrl+Shift+S` lists terminals to launch together, each with its folder, model,
   arguments, place and exact command. Orbit sends nothing: instructions and prompts stay beside the session,
   in the inspector, and in clear in the saved workspace.
+- **Templates**: Templates in the workspace menu lists them with what they hold and the commands they run. A
+  template opens as a new workspace in the folder you choose, and nothing starts until you press Start all.
+  Save as template lets you leave out notes, folders, models or instructions. A template can be exported to a
+  file, without conversations, environment values or the path of its folder. A file from somebody else is
+  shown with every command before it is added; Orbit cannot tell whether a command is safe.
 - **Starting several**: a group, a template or a whole workspace starts two terminals at a time. A line
   under the workspace name counts them, names what failed and cancels what still waits.
 
@@ -86,6 +102,7 @@ without `orbit-hook.exe`, Claude sessions run but report no state.
 | Select / pan | V / H, on the canvas only. Escape leaves pan |
 | Command palette | Ctrl+Shift+K |
 | Next session needing attention / queue | Ctrl+Shift+J / Ctrl+Shift+U |
+| Mission Control | Ctrl+Shift+E |
 | Search sessions / find in terminal | Ctrl+Shift+F / Ctrl+Shift+H |
 | Previous view / next view | Ctrl+Shift+B / Ctrl+Shift+Y |
 | Fit all / fit selection | Ctrl+0 / Ctrl+Shift+L |

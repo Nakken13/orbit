@@ -6,7 +6,8 @@
 | `src/terminal/` | Emulation (`alacritty_terminal`), input encoding, palette, glyph meshes and their cache |
 | `src/claude/` | CLI discovery, session hook settings, pipe server, agent state machine |
 | `src/bin/orbit-hook.rs` | Hook bridge started by Claude Code |
-| `src/model.rs` | Workspaces, sessions, groups, templates, pile order, undo history |
+| `src/model.rs` | Workspaces, sessions, groups, pile order, undo history |
+| `src/model/template.rs` | Templates: what is kept of a workspace, opening in another base folder, the example. `file`: export and the checks of an import |
 | `src/objects/` | Canvas objects beside terminals: saved data, one file per kind of content; copies as text (`clip`) |
 | `src/persist.rs` | Versioned JSON, atomic replacement, upgrades, backups |
 | `src/timeline.rs` | History of session events on disk: limits, clearing, pages |
@@ -23,7 +24,8 @@
 | `src/app/insert.rs` | The one way for a feature to put text into a terminal: preview, checks, paste without Enter |
 | `src/app/{keyboard,status,widgets}.rs` | Keyboard owner; session states shown to the user; painting helpers |
 | `src/app/inspector.rs` | Panel about the selected session. `SLOTS` takes the sections of other features |
-| `src/app/composer/` | Starting several sessions: follows the queue (`mod`), its line and list (`panel`). Preparing them: entries and their problems (`entry`), places (`place`), folders, programs and memory looked up on threads (`facts`), the draft (`draft`), the dialog (`dialog`, `board`, `form`), what stays for the inspector (`texts`) |
+| `src/app/composer/` | Starting several sessions: follows the queue (`mod`), its line and list (`panel`). Preparing them: entries and their problems (`entry`), places (`place`), folders, programs and memory looked up on threads (`facts`), the draft (`draft`), the dialog (`dialog`, `board`, `form`), what stays for the inspector (`texts`). Templates (`templates/`): the list (`browse`), the chosen one (`details`), saving (`save`), a file before it is added (`review`) |
+| `src/app/mission/` | Mission Control: keys and actions (`mod`), filters and a stable order (`list`), drawing (`panel`) |
 | `src/app/controls/` | Buttons, fields, choices, menus, lists and parts of forms with all their states, and the ring of the keyboard |
 | `src/app/objects/` | What a kind of object draws and edits (`Face`, `Editor`), one file per kind; what the toolbar and the menus offer to make (`OFFERS`); the edited object (`editing`) |
 | `src/app/canvas/` | Order of drawing (`mod`), terminal frames (`card/`), pointer input and steps by keyboard (`input/`), frames of objects and what a gesture draws (`frames`), groups and what a drop would change (`groups`), the panel shown while Ctrl+Shift is held (`peek`), the result of an arrangement before it is applied (`arranging`) |
@@ -70,6 +72,9 @@ inspected to guess a state. `src/claude/EVENTS.md` gives the decision for each C
 turn hooks off, `policy.rs` finds out and the session is Unknown with the reason. What happened, as opposed to
 the current state, goes to `Hub::feed`, a bounded list that any number of readers follow at their own pace.
 
+Mission Control is a dialog, so no terminal has the keyboard while it is open. It reads the states and writes only
+acknowledgements and snoozes. The order of its rows is made when it opens, for a new filter and on request.
+
 Closing: the console is closed, the program gets a grace period, then only its own process is ended.
 Quitting waits for terminals that are still closing.
 `App::start` never starts a session whose last program is still ending or being created: it waits, so restarting
@@ -103,6 +108,13 @@ unreadable. While a file is not saved, a notice says so until dismissed.
 A frame only copies the document; the thread that writes also turns it into JSON, which takes tens of
 milliseconds for many long texts.
 
+A template keeps its folders as they were; opening replaces the folder that all of them have in common by the
+chosen one. In a file they are relative to it, and left out when they have nothing in common. The file has
+types of its own (`model/template/file.rs`), so a new field of a session is not exported by accident. An
+import refuses folders that lead elsewhere, characters that cannot be seen in a command, and options that
+Orbit does not run, and leaves out objects of unknown kinds. The folders of an imported template stay relative
+in the saved workspace file; an Orbit from before this cannot open such a template in the right place.
+
 Version 2 adds `objects` to workspaces and templates. An object whose kind, or form of a known kind, this
 build cannot read keeps its content as the exact JSON text (`Content::Unknown`): it can be moved, grouped,
 deleted and undone, and is saved unchanged. This covers `content` only: a field that a later build adds to
@@ -113,6 +125,12 @@ a note is a text with an accent. While the zoom changes, their letters are scale
 laid out again 90 ms after it stops, or earlier when scaling would leave the sizes that letters may have.
 Each frame lays out a few texts at most; a note whose text has to wait shows its first line
 (`src/app/objects/zoomed.rs`).
+
+A checklist (`checklist`) is saved as a title and items, and held as one text, a line for the title and for
+each item, with a state for each item. It is laid out and edited like the text of a note. An edit keeps the
+states with their lines: it replaces one part of the text and leaves the caret behind it. The undo of egui does
+not know states, so the edit has its own. A checklist is never longer than the note it can become may be.
+Nothing but the user changes a state.
 
 Objects and sessions share one pile through `order`. A session without `order` was just added and lies on
 top. The undo history holds, for objects, only what each edit changed, including the whole object when it was
@@ -228,8 +246,14 @@ The window does not start it yet: that comes with the panel that explains the fi
   ignored. A repository is refused when its index has unusual names or modes, when a link stands in
   place of a tracked folder or inside `.git` (`hooks` and `lfs` may be links), or when a tracked name is
   now a folder whose own `.git` leads to another computer or has settings that are not known as harmless.
-  Links in the folders of single objects (`.git/objects/ab`) are not looked for. A name that ends with a
-  space or a dot can mean two things in Windows: it is refused in paths and left out of lists.
+  Links in the folders of single objects (`.git/objects/ab`) are looked for once per question; all the
+  others before each start of Git. A name that ends with a space or a dot can mean two things in Windows:
+  it is refused in paths and left out of lists.
+- When Git creates a worktree, it opens the folder of every one it knows, and the shared directory that each
+  record names (`gitdir` and `commondir` in `.git/worktrees/*`). A record that leads to another computer,
+  through any link, or to another shared directory is left out of the list and prevents a new worktree, even
+  in a repository the user trusts. The message names the record. One on the share that holds the repository
+  itself is accepted, and so is a path of WSL or of a container, which leads to a folder of this drive.
 - Pastes with several lines are shown in full first, unless the program supports bracketed paste.
 - Text of a feature goes through `App::insert`: the user sees its target and can edit it, and it is never sent.
   Control characters, letters that show nothing, marks that change the direction of text and line breaks at the end
