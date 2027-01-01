@@ -5,6 +5,7 @@ use eframe::egui::{self, Context, RichText, ScrollArea};
 use super::{Outcome, modal, title};
 use crate::app::App;
 use crate::app::controls::{Button, actions, safe};
+use crate::app::insert::unseen;
 use crate::theme::{self, radius, space};
 
 const PASTE_COLUMNS: usize = 56;
@@ -64,7 +65,7 @@ fn visible_char(c: char) -> char {
         '\0'..='\x1f' => char::from_u32(0x2400 + c as u32).unwrap_or('?'),
         c if c.is_control() => '\u{fffd}',
         // Direction overrides could make text read differently from what runs.
-        '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{200b}'..='\u{200f}' => '\u{fffd}',
+        c if unseen(c) || matches!(c, '\u{200c}' | '\u{200d}') => '\u{fffd}',
         c => c,
     }
 }

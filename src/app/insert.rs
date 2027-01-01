@@ -20,6 +20,9 @@ const LONG: (usize, usize) = (3, 800);
 /// Height of the field in lines, and characters that fit in one.
 const ROWS: (usize, usize) = (3, 14);
 const COLUMNS: usize = 60;
+/// In bytes. Laying out a longer text would hold the window up, and an impatient second Enter would then
+/// reach the terminal and send it.
+const MOST: usize = 256 * 1024;
 
 /// A text on its way to a terminal.
 pub struct Draft {
@@ -27,11 +30,39 @@ pub struct Draft {
     /// Where the text comes from, in words.
     origin: String,
     text: String,
+    facts: Facts,
+    /// The field is left out for a text that was too long from the start.
+    shown: bool,
     /// Stays the same while the user types, so that nothing moves.
     rows: usize,
     /// The program and the conversation that the user saw.
     run: Option<u64>,
     conversation: Option<String>,
+}
+
+/// What the checks need to know of a text, looked up once for each change of it.
+struct Facts {
+    lines: usize,
+    tab: bool,
+    blank: bool,
+    /// Claude Code may show it shortened.
+    long: bool,
+    /// In bytes.
+    size: usize,
+}
+
+impl Facts {
+    fn of(text: &str) -> Self {
+        let text = text.trim_end_matches('\n');
+        let lines = text.split('\n').count();
+        Self {
+            lines,
+            tab: text.contains('\t'),
+            blank: text.trim().is_empty(),
+            long: lines > LONG.0 || text.chars().count() > LONG.1,
+            size: text.len(),
+        }
+    }
 }
 
 impl App {
@@ -44,6 +75,8 @@ impl App {
             target: target.to_owned(),
             origin: origin.to_owned(),
             rows: rows.clamp(ROWS.0, ROWS.1),
+            facts: Facts::of(&text),
+            shown: text.len() <= MOST,
             text,
             run: self.live.get(target).map(|l| l.run),
             conversation: self.conversation(target),
@@ -58,14 +91,16 @@ impl App {
         let claude = session.is_some_and(|s| s.kind.is_claude());
         let refusal = self.refusal(d, self.mode(&d.target));
         let unsure = session.map(|s| self.status(s)).is_some_and(|s| {
-            // An answer that was only inferred: the request may still be on the screen.
-            s.kind == Kind::Unknown || s.kind == Kind::Working && s.inferred
+            // At a limit Claude may offer choices. After an answer that was only inferred, the request may
+            // still be on the screen.
+            matches!(s.kind, Kind::Unknown | Kind::Limited) || s.kind == Kind::Working && s.inferred
         });
         let ((ok, copy, cancel), dismissed) = modal(ctx, 500.0, |ui| {
             title(ui, &format!("Insert into {name}"));
-            let lines = d.text.split('\n').count();
-            hint(ui, format!("{}, {}", d.origin, count(lines, "line")));
-            field(ui, d);
+            hint(ui, format!("{}, {}", d.origin, count(d.facts.lines, "line")));
+            if d.shown {
+                field(ui, d);
+            }
             if let Some(why) = &refusal {
                 note(ui, why, theme::WAITING);
             } else {
@@ -73,7 +108,7 @@ impl App {
                     let why = format!("Orbit cannot tell whether {name} asks something. Look at it first.");
                     note(ui, why, theme::WAITING);
                 }
-                if claude && (lines > LONG.0 || d.text.chars().count() > LONG.1) {
+                if claude && d.facts.long {
                     hint(ui, "Claude Code may show this text shortened. It gets all of it.");
                 }
                 hint(ui, "This does not send it. Press Enter in the terminal to do that.");
@@ -105,11 +140,11 @@ impl App {
             self.error("The terminal did not accept the text");
             return false;
         }
-        if self.doc.current().session(&d.target).is_some() && self.readable_ahead(&d.target) {
-            self.select_only(&d.target);
-            self.give_keyboard(&d.target);
-        } else {
-            self.focus_session(&d.target);
+        // In front and whole: the user reads there what the next Enter sends. The view moves only if it must.
+        let here = self.doc.current().session(&d.target).filter(|_| self.readable_ahead(&d.target));
+        match here.map(|s| self.view_showing(s.rect)) {
+            Some(view) => self.type_from(&d.target, view),
+            None => self.focus_session(&d.target),
         }
         true
     }
@@ -121,7 +156,9 @@ impl App {
         };
         let name = &s.name;
         if self.live.get(&d.target).map(|l| l.run) != d.run {
-            return Some(format!("{name} was restarted after this text was prepared. Insert it again."));
+            return Some(format!(
+                "{name} was restarted after this text was prepared. Copy it to keep your changes."
+            ));
         }
         let now = self.conversation(&d.target);
         if now.is_some() && now != d.conversation {
@@ -138,17 +175,22 @@ impl App {
             }
             _ => {}
         }
-        let text = ready(&d.text);
-        if text.trim().is_empty() {
+        if d.facts.blank {
             return Some("There is no text to insert.".into());
+        }
+        if d.facts.size > MOST {
+            let (size, most) = (d.facts.size.div_ceil(1024), MOST / 1024);
+            return Some(format!(
+                "This text is too long to insert: {size} KB of at most {most}. Copy it instead."
+            ));
         }
         if mode.contains(TermMode::BRACKETED_PASTE) {
             return None;
         }
         // Without marks around it, the program takes the text for keys.
-        let effect = if text.contains('\n') {
+        let effect = if d.facts.lines > 1 {
             if s.kind.is_claude() { "each line break would send it" } else { "each line break would run it" }
-        } else if text.contains('\t') {
+        } else if d.facts.tab {
             "a tab would act as a key"
         } else {
             return None;
@@ -181,6 +223,7 @@ fn field(ui: &mut Ui, d: &mut Draft) {
     let mut inside = ui.new_child(UiBuilder::new().max_rect(r));
     if ScrollArea::vertical().show(&mut inside, |ui| ui.add(edit).changed()).inner {
         d.text = clean(&d.text);
+        d.facts = Facts::of(&d.text);
     }
 }
 
@@ -193,14 +236,51 @@ fn ready(text: &str) -> String {
 
 /// Without what a terminal would obey and what the preview could not show.
 fn clean(text: &str) -> String {
-    text.replace("\r\n", "\n").replace('\r', "\n").chars().filter(|c| !hidden(*c)).collect()
+    let mut joined = 0;
+    let keep = |c: &char| {
+        joined = if joins(*c) { joined + 1 } else { 0 };
+        joined <= JOINED && (matches!(c, '\n' | '\t') || !c.is_control() && !unseen(*c))
+    };
+    text.replace("\r\n", "\n").replace(['\r', '\u{2028}', '\u{2029}'], "\n").chars().filter(keep).collect()
 }
 
-fn hidden(c: char) -> bool {
-    match c {
-        '\n' | '\t' => false,
-        // Marks that change the direction of what follows, and letters that no font draws.
-        '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{e0000}'..='\u{e007f}' => true,
-        c => c.is_control(),
+/// Most letters in a row that only join others: a longer row could carry a hidden message.
+const JOINED: usize = 2;
+
+/// Joins or varies the letters around it, in emoji and in some scripts.
+fn joins(c: char) -> bool {
+    matches!(c, '\u{200c}' | '\u{200d}' | '\u{fe00}'..='\u{fe0f}')
+}
+
+/// Shows nothing, or changes the direction of the text that follows. Not for the letters that join others.
+pub(super) fn unseen(c: char) -> bool {
+    matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}'
+        | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{e0000}'..='\u{e0fff}')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::geometry::Rect;
+    use crate::model::{Kind as Program, Session};
+
+    /// A program can end, or ask, between the drawing of the button and its click.
+    #[test]
+    fn the_last_check_comes_before_the_write() {
+        let dir = std::env::temp_dir().join(format!("orbit-insert-{}", crate::platform::uuid_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ctx = Context::default();
+        let mut app = App::with_dir(&ctx, dir.clone());
+        let s = Session::new("one", Program::Claude, None, Rect::new(0.0, 0.0, 400.0, 300.0));
+        let id = s.id.clone();
+        app.doc.current_mut().sessions.push(s);
+        app.insert(&id, "text", "From a test");
+        let Some(Dialog::Insert(d)) = app.dialog.take() else { panic!("no preview") };
+        let before = app.notices();
+        assert!(!app.insert_now(&d));
+        // Without the check the write itself would fail and say so.
+        assert_eq!(app.notices(), before);
+        eframe::App::on_exit(&mut app, None);
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

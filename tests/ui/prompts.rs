@@ -327,6 +327,70 @@ mod insert {
     }
 
     #[test]
+    fn the_enter_that_opens_the_preview_does_not_answer_it() {
+        let mut ui = Ui::new();
+        let id = ready(&mut ui, "target");
+        // What a button pressed with Enter does: the preview is drawn in the frame of that key.
+        ui.app.insert(&id, "text", "From a test");
+        ui.key(Key::Enter, NONE);
+        rest(&mut ui);
+        assert!(ui.app.dialog_open());
+        assert_eq!(received(&ui, "target").unwrap(), "");
+        ui.key(Key::Enter, NONE);
+        arrives(&mut ui, "target", &marked("text"));
+    }
+
+    #[test]
+    fn letters_that_nobody_sees_do_not_arrive() {
+        let mut ui = Ui::new();
+        let id = ready(&mut ui, "target");
+        let unseen = "a\u{200b}\u{200e}\u{61c}\u{2060}\u{feff}\u{ad}\u{e0100}b\u{2028}c";
+        // Letters that join others stay, but not as a row that hides a message.
+        let joined = "\u{2764}\u{fe0f}\u{200d}\u{1f525} d\u{fe00}\u{fe01}\u{fe02}\u{200d}\u{fe03}";
+        open(&mut ui, &id, &format!("{unseen} {joined}"));
+        ui.key(Key::Enter, NONE);
+        let seen = "ab\rc \u{2764}\u{fe0f}\u{200d}\u{1f525} d\u{fe00}\u{fe01}";
+        arrives(&mut ui, "target", &marked(seen));
+    }
+
+    #[test]
+    fn a_text_that_is_too_long_can_only_be_copied() {
+        let mut ui = Ui::new();
+        let id = ready(&mut ui, "target");
+        let long = "word ".repeat(60_000);
+        open(&mut ui, &id, &long);
+        assert!(ui.texts("word").is_empty(), "drawing it would take too long");
+        refused(&mut ui, "target", "too long to insert");
+        ui.click_text("Copy text");
+        assert_eq!(ui.app.test_clipboard.as_ref(), Some(&long));
+    }
+
+    #[test]
+    fn a_covered_target_comes_to_the_front() {
+        let mut ui = Ui::new();
+        let id = ready(&mut ui, "target");
+        let r = ui.rect(&id);
+        let cover = ui.place("cover", tool(&["raw"]), None, Rect::new(r.x + 20.0, r.y + 20.0, r.w, r.h));
+        ui.settle();
+        let middle = ui.at(&id, 0.5, 0.5);
+        assert_eq!(ui.app.under(middle), Some(cover));
+        open(&mut ui, &id, "text");
+        ui.key(Key::Enter, NONE);
+        ui.settle();
+        assert_eq!(ui.app.under(ui.at(&id, 0.5, 0.5)), Some(id));
+    }
+
+    #[test]
+    fn a_session_at_its_limit_may_show_a_question() {
+        let mut ui = Ui::new();
+        let limit = r#"{"hook": "StopFailure", "error": "rate_limit"}"#;
+        let id = claude(&mut ui, "target", &[MARKS, START, r#"{"hook": "UserPromptSubmit"}"#, limit, REPORT]);
+        run(&mut ui, &id, "target", Status::Limited);
+        open(&mut ui, &id, "text");
+        assert_eq!(ui.texts("cannot tell").len(), 1);
+    }
+
+    #[test]
     fn a_target_in_another_workspace_comes_into_view() {
         let mut ui = Ui::new();
         let id = ready(&mut ui, "target");

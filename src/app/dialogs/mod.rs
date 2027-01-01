@@ -10,7 +10,7 @@ mod paste;
 mod settings;
 mod worktree;
 
-use eframe::egui::{self, Context, Id, RichText, Ui};
+use eframe::egui::{self, Context, Event, Id, Key, RichText, Ui};
 
 use super::chrome::notices::Notice;
 use super::controls::let_go;
@@ -98,6 +98,10 @@ impl App {
         let kind = Some(std::mem::discriminant(&d));
         if std::mem::replace(&mut self.drawn_dialog, kind) != kind {
             let_go(ctx);
+            // It was pressed for what opened this dialog, which was not on the screen yet.
+            ctx.input_mut(|i| {
+                i.events.retain(|e| !matches!(e, Event::Key { key: Key::Enter, pressed: true, .. }))
+            });
         }
         let outcome = match &mut d {
             Dialog::New(n) => self.new_dialog(ctx, n),

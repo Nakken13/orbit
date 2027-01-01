@@ -232,7 +232,7 @@ The window does not start it yet: that comes with the panel that explains the fi
   space or a dot can mean two things in Windows: it is refused in paths and left out of lists.
 - Pastes with several lines are shown in full first, unless the program supports bracketed paste.
 - Text of a feature goes through `App::insert`: the user sees its target and can edit it, and it is never sent.
-  Control characters, marks that change the direction of text and line breaks at the end are removed. Several lines
-  or a tab need bracketed paste. Nothing is written while Claude asks for a permission or an answer, when nothing
+  Control characters, letters that show nothing, marks that change the direction of text and line breaks at the end
+  are removed. Several lines or a tab need bracketed paste. A text over 256 KB can only be copied. Nothing is written while Claude asks for a permission or an answer, when nothing
   runs, or when the program or its conversation changed since the preview. When Orbit does not know the state, the
   preview says so and the user decides.
