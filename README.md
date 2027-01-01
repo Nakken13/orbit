@@ -56,6 +56,9 @@ without `orbit-hook.exe`, Claude sessions run but report no state.
   others; Escape or a second click ends that. Right-click it to visit them in turn. `Ctrl+Shift+J` goes to
   the most urgent one.
   Acknowledging silences an alert; it does not answer it.
+- **Mission Control**: `Ctrl+Shift+E` lists every session of every workspace, the most urgent first. Filter it or
+  type a name, then go to a session, peek at its screen, acknowledge or snooze. Rows do not move while you use the
+  list: what is new is announced above it.
 - **Inspector**: `Ctrl+Shift+O`, the header or the menu of a terminal shows its state and who reported it, last
   events, folder, branch, conversation, model and processes. Click a value to copy it.
 - **Corner panel**: minimap, zoom, and CPU, memory and GPU use of the computer, at the bottom right. Hide the
@@ -91,6 +94,7 @@ without `orbit-hook.exe`, Claude sessions run but report no state.
 | Select / pan | V / H, on the canvas only. Escape leaves pan |
 | Command palette | Ctrl+Shift+K |
 | Next session needing attention / queue | Ctrl+Shift+J / Ctrl+Shift+U |
+| Mission Control | Ctrl+Shift+E |
 | Search sessions / find in terminal | Ctrl+Shift+F / Ctrl+Shift+H |
 | Previous view / next view | Ctrl+Shift+B / Ctrl+Shift+Y |
 | Fit all / fit selection | Ctrl+0 / Ctrl+Shift+L |

@@ -10,6 +10,7 @@
 use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf, Prefix};
 
+use super::trust::is_exact;
 use super::{git_dirs, main_tree, root_of};
 use crate::claude::activity::ActivityKind;
 use crate::claude::feed::{Batch, EventKind};
@@ -54,7 +55,11 @@ impl Pair {
 }
 
 /// A path without the `\\?\` that Windows adds to resolved ones: links inside a repository are compared with it.
+/// It stays where Windows would read another name without it.
 fn plain(path: &Path) -> PathBuf {
+    if !path.iter().all(|part| is_exact(&part.to_string_lossy())) {
+        return path.to_owned();
+    }
     let mut parts = path.components();
     let Some(Component::Prefix(prefix)) = parts.next() else { return path.to_owned() };
     let mut plain = match prefix.kind() {
@@ -247,9 +252,7 @@ mod tests {
         }
 
         fn junction(&self, link: &Path, target: &Path) {
-            let made =
-                std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(link).arg(target).output();
-            assert!(made.unwrap().status.success());
+            crate::git::test_junction(link, target);
         }
     }
 
@@ -325,6 +328,9 @@ mod tests {
             (r"\\?\C:\", r"C:\"),
             (r"\\?\UNC\host\share\a", r"\\host\share\a"),
             (r"D:\a", r"D:\a"),
+            // Without the prefix, Windows would drop the end of these names and find another folder.
+            (r"\\?\C:\a.\b", r"\\?\C:\a.\b"),
+            (r"\\?\UNC\host\share\a ", r"\\?\UNC\host\share\a "),
         ] {
             assert_eq!(plain(Path::new(resolved)).to_str(), Some(usual));
         }

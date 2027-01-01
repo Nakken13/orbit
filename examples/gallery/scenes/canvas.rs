@@ -9,7 +9,7 @@ use orbit::settings::Action;
 use super::{Demo, Does, SCENE, Scene, TEN, checkout, fit_then, four, grid, grouped, on_screen, one, ten};
 use crate::stage::{Spot, Stage, Step};
 
-const FIFTEEN: [Demo; 15] = [
+pub(super) const FIFTEEN: [Demo; 15] = [
     ("Checkout flow", "storefront", "feat/checkout", Does::Permission),
     ("Search index", "storefront", "main", Does::Work),
     ("Dev server", "storefront", "main", Does::Shell),

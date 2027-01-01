@@ -32,12 +32,19 @@ fn select(count: usize) -> Step {
 }
 
 pub const SCENES: &[Scene] = &[
-    Scene { name: "corner-row", build: four, show: |_| near(0), ..SCENE },
-    Scene { name: "typed-under-bar", build: four, show: |_| typed_at(|_| 31.0), ..SCENE },
+    Scene { name: "corner-row", build: four, show: |_| near(0), shows: "Storefront", ..SCENE },
+    Scene {
+        name: "typed-under-bar",
+        build: four,
+        show: |_| typed_at(|_| 31.0),
+        shows: "Storefront",
+        ..SCENE
+    },
     Scene {
         name: "typed-under-toolbar",
         build: four,
         show: |_| typed_at(|s| s.app.view_height() - 31.0),
+        shows: "Storefront",
         ..SCENE
     },
     Scene { name: "toolbar", build: four, show: |_| on_screen(select(0)), shows: "Terminal", ..SCENE },
@@ -96,6 +103,7 @@ pub const SCENES: &[Scene] = &[
             steps
         },
         undo: || vec![Step::run(|s| s.app.trigger(Action::Minimap))],
+        shows: "Storefront",
         ..SCENE
     },
 ];

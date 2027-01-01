@@ -82,7 +82,7 @@ impl Ui {
         found
     }
 
-    fn check_texts(&self, state: &str, contains: &str) {
+    pub(super) fn check_texts(&self, state: &str, contains: &str) {
         let drawn = self.drawn();
         assert!(drawn.iter().any(|d| d.text.contains(contains)), "{state}: {contains} is not shown");
         let bad: Vec<String> = drawn

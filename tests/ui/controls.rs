@@ -928,8 +928,11 @@ fn what_changes_is_drawn_without_waiting_for_the_pointer() {
     for action in [Action::NewTerminal, Action::Settings, Action::Palette, Action::Compose] {
         ui.app.trigger(action);
         ui.frame(vec![]);
+        // Threads look at the computer, and their answers would come during the comparison.
+        if action == Action::Settings {
+            ui.wait_text("2.1.356 at");
+        }
         if action == Action::Compose {
-            // Threads look at the computer, and their answers would come during the comparison.
             ui.wait_text("--session-id");
             ui.key(Key::D, Modifiers::CTRL);
             ui.wait_text("Also used by");

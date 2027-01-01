@@ -476,7 +476,9 @@ impl App {
                 }
             }
         }
+        // A dialog, such as the list of all sessions, covers the terminal and may stay open for long.
         if focused
+            && self.dialog.is_none()
             && let Some(id) = &self.active
             && self.live.get(id).is_some_and(|l| l.detail == Some(Detail::Interactive))
         {

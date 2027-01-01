@@ -11,6 +11,7 @@ mod dialogs;
 mod edit;
 pub(crate) mod inspector;
 mod keyboard;
+mod mission;
 mod objects;
 mod restore;
 mod sessions;
@@ -196,6 +197,7 @@ pub struct App {
     camera_moved: Instant,
     /// Views to go back and forward to, per workspace.
     trails: HashMap<String, Trail>,
+    way_back: Option<camera::WayBack>,
     corner: chrome::minimap::Corner,
     active: Option<String>,
     selection: Vec<String>,
@@ -311,6 +313,7 @@ impl App {
             flight: None,
             camera_moved: Instant::now(),
             trails: HashMap::new(),
+            way_back: None,
             corner: chrome::minimap::Corner::default(),
             active: None,
             selection: Vec::new(),
@@ -518,6 +521,7 @@ impl App {
                 }
             }
             Action::Queue => self.queue_open = !self.queue_open,
+            Action::MissionControl => self.open_mission(),
             Action::FindInTerminal => {
                 if let Some(id) = self.chosen_terminal() {
                     self.find = Some(dialogs::Find::new(id));

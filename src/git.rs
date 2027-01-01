@@ -27,7 +27,7 @@ use checked::Checked;
 use conflicts::Place;
 pub use run::Error;
 pub use trust::is_inert;
-use trust::{git_dirs, links, root_of, same_volume};
+use trust::{git_dirs, has_linked_object, links, records, root_of};
 
 const TTL: Duration = Duration::from_secs(20);
 
@@ -77,7 +77,8 @@ pub struct Worktree {
 }
 
 /// Working trees of the repository containing `dir`, main one first. Reads Git's records directly,
-/// so listing never starts a program in a repository the user has not vouched for.
+/// so listing never starts a program in a repository the user has not vouched for. A record that could
+/// lead to another computer is left out.
 pub fn worktrees(dir: &Path) -> Result<Vec<Worktree>, String> {
     const NONE: &str = "No Git repository here";
     let root = root_of(dir).ok_or(NONE)?;
@@ -92,12 +93,9 @@ pub fn worktrees(dir: &Path) -> Result<Vec<Worktree>, String> {
     if let Some(main) = main_tree(&common) {
         out.push(Worktree { path: main.to_owned(), branch: branch(&common) });
     }
-    for entry in std::fs::read_dir(common.join("worktrees")).into_iter().flatten().flatten() {
-        let record = entry.path();
-        let Ok(link) = std::fs::read_to_string(record.join("gitdir")) else { continue };
-        let Some(tree) = record.join(link.trim()).parent().map(normalize) else { continue };
-        if same_volume(&tree, root) && tree.is_dir() {
-            out.push(Worktree { path: tree, branch: branch(&record) });
+    for record in records(root, &common) {
+        if let Some(tree) = record.tree.map(|t| normalize(&t)).filter(|t| t.is_dir()) {
+            out.push(Worktree { path: tree, branch: branch(&record.dir) });
         }
     }
     Ok(out)
@@ -156,6 +154,18 @@ pub fn create_worktree(dir: &Path, branch: &str, trusted: bool) -> Result<PathBu
     // Checked here, immediately before Git runs, not when the dialog opened.
     if !trusted && !is_inert(here) {
         return Err("This repository has its own Git settings. Confirm that you trust it first".into());
+    }
+    let (_, common) = git_dirs(here).ok_or("No Git repository here")?;
+    if !trusted && has_linked_object(&common) {
+        return Err(Error::Untrusted.to_string());
+    }
+    // Git opens the folder of every worktree it knows. Trust in the settings says nothing about these places.
+    if let Some(record) = records(here, &common).into_iter().find(|r| r.tree.is_none()) {
+        let name = record.dir.strip_prefix(&common).unwrap_or(&record.dir).display();
+        return Err(format!(
+            "No worktree was created: {name} in the Git directory may lead to another computer, and Git \
+             would open it. Delete that folder if its worktree is no longer used"
+        ));
     }
     let mut git = checked::ready(here).map_err(|e| match e {
         Error::Untrusted => "Git does not recognise this folder as the repository Orbit checked".into(),
@@ -255,6 +265,12 @@ fn test_git(dir: &Path, args: &[&str]) {
         .env("GIT_CONFIG_GLOBAL", "NUL")
         .status();
     assert!(status.unwrap().success(), "{args:?}");
+}
+
+#[cfg(test)]
+fn test_junction(link: &Path, target: &Path) {
+    let made = std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(link).arg(target).output();
+    assert!(made.unwrap().status.success());
 }
 
 #[cfg(test)]

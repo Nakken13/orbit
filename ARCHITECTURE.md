@@ -23,7 +23,8 @@
 | `src/app/{sessions,camera,edit,clipboard,restore}.rs` | Starting and ending sessions; camera movement; layout edits, with arrangements in `edit/arrange`; copy and paste; damaged files and reopening |
 | `src/app/{keyboard,status,widgets}.rs` | Keyboard owner; session states shown to the user; painting helpers |
 | `src/app/inspector.rs` | Panel about the selected session. `SLOTS` takes the sections of other features |
-| `src/app/composer/` | Starting several sessions: follows the queue (`mod`), its line and list (`panel`). Preparing them: entries and their problems (`entry`), places (`place`), folders, programs and memory looked up on threads (`facts`), the draft (`draft`), the dialog (`dialog`, `board`, `form`), what stays for the inspector (`texts`). Templates (`templates/`): the list (`browse`), saving (`save`), a file before it is added (`review`) |
+| `src/app/composer/` | Starting several sessions: follows the queue (`mod`), its line and list (`panel`). Preparing them: entries and their problems (`entry`), places (`place`), folders, programs and memory looked up on threads (`facts`), the draft (`draft`), the dialog (`dialog`, `board`, `form`), what stays for the inspector (`texts`). Templates (`templates/`): the list (`browse`), the chosen one (`details`), saving (`save`), a file before it is added (`review`) |
+| `src/app/mission/` | Mission Control: keys and actions (`mod`), filters and a stable order (`list`), drawing (`panel`) |
 | `src/app/controls/` | Buttons, fields, choices, menus, lists and parts of forms with all their states, and the ring of the keyboard |
 | `src/app/objects/` | What a kind of object draws and edits (`Face`, `Editor`), one file per kind; what the toolbar and the menus offer to make (`OFFERS`); the edited object (`editing`) |
 | `src/app/canvas/` | Order of drawing (`mod`), terminal frames (`card/`), pointer input and steps by keyboard (`input/`), frames of objects and what a gesture draws (`frames`), groups and what a drop would change (`groups`), the panel shown while Ctrl+Shift is held (`peek`), the result of an arrangement before it is applied (`arranging`) |
@@ -69,6 +70,9 @@ and optional toasts. This runs on pipe threads, so it works while minimized. Ter
 inspected to guess a state. `src/claude/EVENTS.md` gives the decision for each Claude Code event. When settings
 turn hooks off, `policy.rs` finds out and the session is Unknown with the reason. What happened, as opposed to
 the current state, goes to `Hub::feed`, a bounded list that any number of readers follow at their own pace.
+
+Mission Control is a dialog, so no terminal has the keyboard while it is open. It reads the states and writes only
+acknowledgements and snoozes. The order of its rows is made when it opens, for a new filter and on request.
 
 Closing: the console is closed, the program gets a grace period, then only its own process is ended.
 Quitting waits for terminals that are still closing.
@@ -235,6 +239,12 @@ The window does not start it yet: that comes with the panel that explains the fi
   ignored. A repository is refused when its index has unusual names or modes, when a link stands in
   place of a tracked folder or inside `.git` (`hooks` and `lfs` may be links), or when a tracked name is
   now a folder whose own `.git` leads to another computer or has settings that are not known as harmless.
-  Links in the folders of single objects (`.git/objects/ab`) are not looked for. A name that ends with a
-  space or a dot can mean two things in Windows: it is refused in paths and left out of lists.
+  Links in the folders of single objects (`.git/objects/ab`) are looked for once per question; all the
+  others before each start of Git. A name that ends with a space or a dot can mean two things in Windows:
+  it is refused in paths and left out of lists.
+- When Git creates a worktree, it opens the folder of every one it knows, and the shared directory that each
+  record names (`gitdir` and `commondir` in `.git/worktrees/*`). A record that leads to another computer,
+  through any link, or to another shared directory is left out of the list and prevents a new worktree, even
+  in a repository the user trusts. The message names the record. One on the share that holds the repository
+  itself is accepted, and so is a path of WSL or of a container, which leads to a folder of this drive.
 - Pastes with several lines are shown in full first, unless the program supports bracketed paste.
