@@ -492,3 +492,256 @@ mod memory {
         assert!(!std::fs::read_to_string(ui.dir.join(FILE)).unwrap().contains(&alfa));
     }
 }
+
+mod crash {
+    use std::process::{Child, Command, Stdio};
+
+    use orbit::platform::process::started as process_started;
+    use orbit::recovery::{Marker, Process, Running, write_note};
+
+    use super::*;
+
+    const MARKER: &str = "running.json";
+
+    fn marker(dir: &Path) -> Option<Marker> {
+        serde_json::from_slice(&std::fs::read(dir.join(MARKER)).ok()?).ok()
+    }
+
+    fn put(dir: &Path, marker: &Marker) {
+        std::fs::write(dir.join(MARKER), serde_json::to_vec(marker).unwrap()).unwrap();
+    }
+
+    /// An Orbit that is gone: its number may now belong to anyone.
+    fn gone() -> Process {
+        Process { pid: std::process::id(), started: 1 }
+    }
+
+    /// What a kill leaves: the files as they are while Orbit runs, with the marker of a process that is gone.
+    fn killed(mut ui: Ui, running: usize) -> PathBuf {
+        ui.until_drawn("the marker", |ui| marker(&ui.dir).is_some_and(|m| m.sessions.len() == running));
+        let dir = Ui::folder();
+        for file in std::fs::read_dir(&ui.dir).unwrap().flatten().filter(|f| f.path().is_file()) {
+            std::fs::copy(file.path(), dir.join(file.file_name())).unwrap();
+        }
+        drop(ui);
+        let mut left = marker(&dir).unwrap();
+        left.orbit = gone();
+        put(&dir, &left);
+        dir
+    }
+
+    fn five_running() -> Ui {
+        let claude = |i, conversation: bool| Session {
+            conversation: conversation.then(orbit::platform::uuid_v4),
+            ..session(i, Kind::Claude, None)
+        };
+        let mut ui = opened(vec![
+            claude(0, true),
+            claude(1, true),
+            claude(2, false),
+            session(3, tool(&["echo", "E"]), None),
+            session(4, tool(&["echo", "E"]), None),
+            session(5, tool(&["echo", "E"]), None),
+        ]);
+        let five = NAMES[..5].iter().map(|n| id(&ui.app, n)).collect();
+        ui.app.start_several(five);
+        launched(&mut ui, 5);
+        ui
+    }
+
+    #[test]
+    fn after_a_kill_the_five_that_ran_are_listed_and_selected() {
+        let ui = open(killed(five_running(), 5));
+        assert_eq!(ui.app.notices().iter().filter(|n| n.contains("did not close properly")).count(), 1);
+        assert_eq!(in_list(&ui, "All terminals").len(), 1, "the list is open");
+        assert_eq!(in_list(&ui, "Reopen 5").len(), 1);
+        assert_eq!(in_list(&ui, "Was running").len(), 5);
+        assert_eq!(in_list(&ui, "Resume conversation").len(), 2);
+        assert_eq!(in_list(&ui, "New conversation").len(), 1);
+        assert!(started(&ui.app).is_empty() && ui.app.launches().is_empty(), "nothing starts by itself");
+        let ui = again(ui);
+        assert!(ui.app.notices().is_empty(), "said once");
+        assert!(in_list(&ui, "All terminals").is_empty());
+    }
+
+    #[test]
+    fn a_crash_does_not_start_sessions_by_itself() {
+        let dir = killed(five_running(), 5);
+        let file = dir.join("settings.json");
+        let mut settings: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        settings["data"]["reopen_sessions"] = true.into();
+        std::fs::write(&file, settings.to_string()).unwrap();
+        let ui = open(dir);
+        assert!(ui.app.launches().is_empty());
+        assert_eq!(in_list(&ui, "Reopen 5").len(), 1);
+    }
+
+    #[test]
+    fn a_clean_exit_leaves_no_marker() {
+        let dir = closed(five_running());
+        assert!(!dir.join(MARKER).exists());
+        let ui = open(dir);
+        assert!(ui.app.notices().is_empty());
+        let mut ui = ui;
+        ui.until_drawn("a new marker", |ui| marker(&ui.dir).is_some_and(|m| m.sessions.is_empty()));
+    }
+
+    /// A program of the previous run that is still there.
+    struct Left(Child);
+
+    impl Left {
+        fn new() -> Self {
+            let mut fixture = Command::new(super::super::fixture());
+            Self(fixture.arg("raw").stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap())
+        }
+
+        fn process(&self) -> Process {
+            Process { pid: self.0.id(), started: process_started(self.0.id()).unwrap() }
+        }
+    }
+
+    impl Drop for Left {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    fn left_over(processes: Vec<Process>) -> Ui {
+        let dir = Ui::folder();
+        save(&dir, vec![vec![session(0, tool(&["echo", "E"]), None)]]);
+        let doc: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(dir.join("workspaces.json")).unwrap()).unwrap();
+        let id = doc["data"]["workspaces"][0]["sessions"][0]["id"].as_str().unwrap().to_owned();
+        put(&dir, &Marker { orbit: gone(), sessions: vec![Running { id, processes }] });
+        open(dir)
+    }
+
+    #[test]
+    fn a_process_of_last_time_is_listed_and_not_ended() {
+        let left = Left::new();
+        let pid = left.0.id();
+        let ui = left_over(vec![left.process()]);
+        let said = ui.app.notices().join("\n");
+        assert!(said.contains(&format!("alfa (process {pid})")), "{said}");
+        let mut ui = ui;
+        ui.app.on_exit(None);
+        assert!(fixture_runs(pid));
+    }
+
+    #[test]
+    fn a_reused_process_number_is_not_a_leftover() {
+        let left = Left::new();
+        let reused = Process { started: left.process().started - 1, ..left.process() };
+        let ui = left_over(vec![reused]);
+        let said = ui.app.notices().join("\n");
+        assert!(said.contains("did not close properly") && !said.contains("process"), "{said}");
+    }
+
+    #[test]
+    fn a_second_orbit_is_not_a_crash_and_writes_nothing() {
+        let mut first = five_running();
+        let dir = first.dir.clone();
+        first.until_drawn("the marker", |ui| marker(&ui.dir).is_some_and(|m| m.sessions.len() == 5));
+        let document = std::fs::read(dir.join("workspaces.json")).unwrap();
+        let mut second = Ui::open(dir.clone());
+        second.settle();
+        let said = second.app.notices().join("\n");
+        assert!(said.contains("Another Orbit") && !said.contains("did not close"), "{said}");
+        second.app.doc.current_mut().name = "Renamed".into();
+        second.app.on_exit(None);
+        second.dir = dir.join("nothing");
+        drop(second);
+        assert_eq!(std::fs::read(dir.join("workspaces.json")).unwrap(), document);
+        assert_eq!(marker(&dir).unwrap().sessions.len(), 5, "the first one keeps its marker");
+    }
+
+    #[test]
+    fn the_crash_note_is_pointed_out() {
+        let dir = killed(five_running(), 5);
+        let note = write_note(&dir, gone(), Some("src/app/mod.rs:1:2")).unwrap();
+        let text = std::fs::read_to_string(&note).unwrap();
+        assert!(text.contains(env!("CARGO_PKG_VERSION")) && text.contains("src/app/mod.rs:1:2"), "{text}");
+        let ui = open(dir);
+        let name = note.file_stem().unwrap().to_str().unwrap();
+        assert!(ui.app.notices().iter().any(|n| n.contains(name)), "{:?}", ui.app.notices());
+    }
+
+    #[test]
+    fn an_older_copy_of_a_damaged_document_can_be_chosen() {
+        let dir = Ui::folder();
+        let copy = |file: &str, names: usize, day: u64| {
+            save(&dir, vec![(0..names).map(|i| session(i, tool(&["echo", "E"]), None)).collect()]);
+            let path = dir.join(file);
+            std::fs::rename(dir.join("workspaces.json"), &path).unwrap();
+            let at = std::time::UNIX_EPOCH + Duration::from_secs(day * 86_400 + 43_200);
+            std::fs::File::options().write(true).open(path).unwrap().set_modified(at).unwrap();
+        };
+        copy("workspaces.bak1.json", 1, 20_001);
+        copy("workspaces.bak2.json", 3, 20_000);
+        std::fs::write(dir.join("workspaces.json"), "{ cut").unwrap();
+        let mut ui = open(dir);
+        assert_eq!(ui.texts("1 terminal").len(), 1);
+        // 2024-10-04, noon UTC: the same date in every time zone but the farthest.
+        ui.click_text("2024-10-04");
+        assert_eq!(ui.texts("3 terminals").len(), 1);
+        let restore = ui.texts("Restore").into_iter().max_by(|a, b| a.y.total_cmp(&b.y)).unwrap();
+        ui.click(restore);
+        ui.settle();
+        assert_eq!(ui.app.doc.current().sessions.len(), 3);
+    }
+
+    #[test]
+    fn a_note_is_told_once_even_without_a_marker() {
+        let dir = Ui::folder();
+        write_note(&dir, gone(), None).unwrap();
+        let ui = open(dir);
+        assert!(ui.app.notices().iter().any(|n| n.contains("crash note")), "{:?}", ui.app.notices());
+        let ui = again(ui);
+        assert!(ui.app.notices().is_empty());
+    }
+
+    #[test]
+    fn a_second_stop_does_not_forget_what_was_not_decided() {
+        let ui = open(killed(five_running(), 5));
+        let ui = open(killed(ui, 5));
+        assert_eq!(in_list(&ui, "Reopen 5").len(), 1);
+        assert_eq!(in_list(&ui, "Was running").len(), 5);
+    }
+
+    #[test]
+    fn what_ran_in_another_workspace_is_listed_too() {
+        let dir = Ui::folder();
+        let two = |from: usize| (from..from + 2).map(|i| session(i, tool(&["echo", "E"]), None)).collect();
+        save(&dir, vec![two(0), two(2)]);
+        let doc: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(dir.join("workspaces.json")).unwrap()).unwrap();
+        let other = doc["data"]["workspaces"][1]["sessions"].as_array().unwrap();
+        let running = |s: &serde_json::Value| Running {
+            id: s["id"].as_str().unwrap().to_owned(),
+            processes: Vec::new(),
+        };
+        put(&dir, &Marker { orbit: gone(), sessions: other.iter().map(running).collect() });
+        let mut ui = open(dir);
+        assert_eq!(in_list(&ui, "Reopen 2").len(), 1);
+        assert_eq!(in_list(&ui, "charlie").len(), 1);
+        press_reopen(&mut ui, 2);
+        ui.until("both programs", |a| {
+            a.doc.workspaces[1].sessions.iter().all(|s| a.terminal(&s.id).is_some())
+        });
+    }
+
+    #[test]
+    fn a_program_started_later_in_a_shell_is_recorded() {
+        let mut ui = opened(vec![session(0, Kind::Cmd, None)]);
+        let shell = id(&ui.app, "alfa");
+        ui.app.start(&shell, orbit::app::Start::Fresh);
+        ui.wait(&shell, ">");
+        ui.app.activate(Some(&shell));
+        ui.text("ping -n 60 127.0.0.1");
+        ui.key(Key::Enter, Modifiers::NONE);
+        ui.until_drawn("the program in the marker", |ui| {
+            marker(&ui.dir).is_some_and(|m| m.sessions.iter().any(|s| s.processes.len() > 1))
+        });
+    }
+}

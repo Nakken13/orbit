@@ -5,10 +5,11 @@ use std::ptr::{null, null_mut};
 use std::time::Duration;
 
 use windows_sys::Win32::Foundation::FILETIME;
+use windows_sys::Win32::Foundation::STILL_ACTIVE;
 use windows_sys::Win32::System::JobObjects::*;
 use windows_sys::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX};
 use windows_sys::Win32::System::Threading::{
-    GetCurrentProcess, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    GetCurrentProcess, GetExitCodeProcess, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 
 use super::Handle;
@@ -126,6 +127,22 @@ pub fn own_usage() -> Usage {
 pub fn load_percent(cpu_time: u64, span: Duration) -> f32 {
     let cores = std::thread::available_parallelism().map_or(1, usize::from) as f32;
     cpu_time as f32 / 1e7 / span.as_secs_f32().max(0.1) / cores * 100.0
+}
+
+/// When the process that has this number was started, if it still runs. The two together name one process:
+/// Windows gives the number of an ended one to another.
+pub fn started(pid: u32) -> Option<u64> {
+    // SAFETY: OpenProcess result is owned by Handle.
+    let h = Handle::new(unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) })?;
+    let (mut code, mut created) = (0, FILETIME::default());
+    let (mut exited, mut kernel, mut user) = (FILETIME::default(), FILETIME::default(), FILETIME::default());
+    // SAFETY: a valid handle and live out-parameters.
+    let known = unsafe {
+        GetExitCodeProcess(h.raw(), &mut code) != 0
+            && GetProcessTimes(h.raw(), &mut created, &mut exited, &mut kernel, &mut user) != 0
+    };
+    let ticks = (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime);
+    (known && code == STILL_ACTIVE as u32).then_some(ticks)
 }
 
 pub fn pid_usage(pid: u32) -> Option<Usage> {

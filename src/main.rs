@@ -11,6 +11,7 @@ fn main() {
         message("Orbit is already running.");
         return;
     };
+    orbit::recovery::note_crashes(dir.clone());
     let run = eframe::run_native(
         "Orbit",
         native_options([1440.0, 900.0]),

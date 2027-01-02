@@ -7,6 +7,7 @@ mod clipboard;
 mod composer;
 #[doc(hidden)]
 pub mod controls;
+mod crash;
 mod dialogs;
 mod edit;
 mod insert;
@@ -36,7 +37,7 @@ use crate::git::GitCache;
 use crate::model::{Document, History};
 use crate::persist::{self, Saved, Writer};
 use crate::platform::load::Monitor;
-use crate::recovery::Memory;
+use crate::recovery::{self, Before, Memory};
 use crate::settings::{Action, Settings};
 use crate::terminal::render::{Glyphs, MeshCache, advance_ratio, cell_size};
 use crate::terminal::{NEVER, Terminal, Waker};
@@ -174,6 +175,8 @@ pub struct App {
     /// Damaged files, not written before the user has answered.
     offers: Vec<Offer>,
     reopen: restore::Reopen,
+    /// `None` when the marker of a run is not ours to write.
+    marker: Option<crash::Marked>,
     saver: Sender<Save>,
     save_thread: Option<std::thread::JoinHandle<()>>,
     dirty_since: Option<Instant>,
@@ -268,6 +271,8 @@ enum Change {
     Write(Box<dyn Fn() -> io::Result<Vec<u8>> + Send>),
     /// The user did not want this backup.
     Declined(PathBuf),
+    /// The marker of a run: the terminals that run, with the numbers of their processes.
+    Mark(Vec<(String, Vec<u32>)>, Vec<recovery::Running>),
 }
 
 impl App {
@@ -276,12 +281,27 @@ impl App {
     }
 
     pub fn with_dir(ctx: &Context, dir: PathBuf) -> Self {
+        let previous = recovery::before(&dir);
         let mut opening = Opening::default();
+        // The lock of `main` keeps a second window away; this holds for whatever comes around it.
+        if previous == Before::Open {
+            opening.read_only = true;
+            opening.problems.push("Another Orbit uses these files. Changes will not be saved".into());
+        }
         let settings: Settings = opening.load(&dir, Restored::Settings).unwrap_or_default();
         let saved: Option<Document> = opening.load(&dir, Restored::Document);
         let first = saved.is_none() && opening.is_clean();
         let doc = saved.unwrap_or_default();
-        let reopen = restore::Reopen::new(opening.load_memory(&dir), &doc);
+        let mut reopen = restore::Reopen::new(opening.load_memory(&dir), &doc);
+        // Not the same as read only: the marker of an Orbit that is gone is ours to replace.
+        let ours = previous != Before::Open;
+        let stopped = match previous {
+            Before::Stopped(s) => Some(s),
+            _ => None,
+        };
+        if let Some(s) = &stopped {
+            reopen.stopped(s, &doc);
+        }
         let Opening { mut problems, offers, held, read_only } = opening;
         ctx.set_fonts(theme::fonts(settings.font_family.as_deref()));
         theme::apply(ctx);
@@ -340,6 +360,7 @@ impl App {
             dialog: (!offers.is_empty()).then_some(Dialog::Restore),
             offers,
             reopen,
+            marker: ours.then(Default::default),
             find: None,
             queue_open: false,
             filter: None,
@@ -365,6 +386,14 @@ impl App {
             frames: 0,
         };
         problems.into_iter().for_each(|p| app.error(p));
+        if let Some(s) = stopped {
+            app.tell_of_stop(s);
+        }
+        if ours && let Some(note) = recovery::new_note(&app.dir) {
+            app.error(format!("A crash note was written: {}", note.display()));
+        }
+        let undecided = app.undecided();
+        app.send_marker(Vec::new(), undecided);
         app.apply_settings();
         app.find_cli();
         app
@@ -780,6 +809,10 @@ impl eframe::App for App {
         if let Some(t) = self.save_thread.take() {
             let _ = t.join();
         }
+        // Last: until here, a stop would be one to tell about.
+        if self.marker.take().is_some() {
+            let _ = recovery::unmark(&self.dir);
+        }
     }
 }
 
@@ -788,9 +821,17 @@ fn start_saver(dir: PathBuf, tx: Sender<Msg>, ctx: Context) -> (Sender<Save>, st
     let thread = std::thread::spawn(move || {
         let mut writers =
             [Writer::new::<Document>(&dir), Writer::new::<Settings>(&dir), Writer::new::<Memory>(&dir)];
+        let orbit = recovery::Process::own();
         while let Ok(first) = requests.recv() {
             let batch: Vec<_> = std::iter::once(first).chain(requests.try_iter()).collect();
             for (i, Save { file, change }) in batch.iter().enumerate() {
+                if let Change::Mark(running, undecided) = change {
+                    // Without it only the next start knows less; there is nothing for the user to do.
+                    if !batch[i + 1..].iter().any(|s| matches!(s.change, Change::Mark(..))) {
+                        let _ = recovery::mark(&dir, orbit, running, undecided);
+                    }
+                    continue;
+                }
                 let Some(writer) = writers.iter_mut().find(|w| w.file == *file) else { continue };
                 let newer = |s: &Save| s.file == *file && matches!(s.change, Change::Write(_));
                 let result = match change {
@@ -798,10 +839,11 @@ fn start_saver(dir: PathBuf, tx: Sender<Msg>, ctx: Context) -> (Sender<Save>, st
                     Change::Write(_) if batch[i + 1..].iter().any(newer) => continue,
                     Change::Write(encode) => encode().and_then(|bytes| writer.write(&bytes)),
                     Change::Declined(copy) => writer.keep_declined(copy),
+                    Change::Mark(..) => continue,
                 };
                 if let Err(e) = result {
                     let declined = match change {
-                        Change::Write(_) => None,
+                        Change::Write(_) | Change::Mark(..) => None,
                         Change::Declined(copy) => Some(copy.clone()),
                     };
                     let _ = tx.send(Msg::SaveFailed(file, declined, e.to_string()));

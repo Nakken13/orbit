@@ -1,17 +1,22 @@
 //! What the user needs to choose which terminals to reopen: when each was last used, its last state, and
 //! the choice made last time.
 //!
-//! Names of states and times only. Programs end with Orbit, so nothing here can find one again.
+//! Names of states and times only.
+//!
+//! Also what tells that Orbit did not close: a marker that is there while it runs, with the processes of its
+//! terminals, and a note of where it stopped after an internal error. Neither holds anything from a terminal.
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
+use std::{fs, io};
 
 use serde::{Deserialize, Serialize};
 
 use crate::model::{Kind, Session};
-use crate::persist::{Saved, Step};
+use crate::persist::{self, Saved, Step};
+use crate::platform::process;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -98,6 +103,162 @@ pub fn now() -> u64 {
     SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
 
+pub const MARKER: &str = "running.json";
+
+/// A process, by a number that Windows reuses and the time it started, which tells two of them apart.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Process {
+    pub pid: u32,
+    pub started: u64,
+}
+
+impl Process {
+    /// `None` when no process with this number runs.
+    pub fn running(pid: u32) -> Option<Self> {
+        process::started(pid).map(|started| Self { pid, started })
+    }
+
+    pub fn own() -> Self {
+        let pid = std::process::id();
+        Self::running(pid).unwrap_or(Self { pid, started: 0 })
+    }
+
+    pub fn is_running(self) -> bool {
+        Self::running(self.pid) == Some(self)
+    }
+}
+
+/// A terminal that runs, with every process that was in it at its last change.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Running {
+    pub id: String,
+    pub processes: Vec<Process>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Marker {
+    pub orbit: Process,
+    pub sessions: Vec<Running>,
+}
+
+/// How the Orbit that used this folder before ended.
+#[derive(Debug, PartialEq)]
+pub enum Before {
+    Closed,
+    /// It has not: it still runs.
+    Open,
+    Stopped(Stopped),
+}
+
+#[derive(Debug, Default, PartialEq)]
+pub struct Stopped {
+    /// Sessions that were running.
+    pub sessions: Vec<String>,
+    /// Those of them with processes that still run.
+    pub leftovers: Vec<Running>,
+}
+
+pub fn before(dir: &Path) -> Before {
+    let Ok(bytes) = persist::patiently(|| fs::read(dir.join(MARKER))) else { return Before::Closed };
+    // A cut marker still says that Orbit did not close.
+    let marker: Marker = serde_json::from_slice(&bytes).unwrap_or_default();
+    if marker.orbit.is_running() {
+        return Before::Open;
+    }
+    let left = |r: &Running| {
+        let processes: Vec<_> = r.processes.iter().copied().filter(|p| p.is_running()).collect();
+        (!processes.is_empty()).then(|| Running { id: r.id.clone(), processes })
+    };
+    Before::Stopped(Stopped {
+        leftovers: marker.sessions.iter().filter_map(left).collect(),
+        sessions: marker.sessions.into_iter().map(|r| r.id).collect(),
+    })
+}
+
+/// Writes the marker, with the sessions that run and the numbers of their processes, and those of a run
+/// before that the user has not decided about: another stop must not forget them.
+pub fn mark(
+    dir: &Path,
+    orbit: Process,
+    running: &[(String, Vec<u32>)],
+    undecided: &[Running],
+) -> io::Result<()> {
+    let sessions = running
+        .iter()
+        .map(|(id, pids)| {
+            let processes = pids.iter().filter_map(|pid| Process::running(*pid)).collect();
+            Running { id: id.clone(), processes }
+        })
+        .chain(undecided.iter().cloned())
+        .collect();
+    persist::write_atomic(&dir.join(MARKER), &serde_json::to_vec(&Marker { orbit, sessions })?)
+}
+
+/// Orbit closes.
+pub fn unmark(dir: &Path) -> io::Result<()> {
+    persist::patiently(|| fs::remove_file(dir.join(MARKER)))
+}
+
+fn note_name(orbit: Process) -> String {
+    format!("crash-{}-{}.txt", orbit.pid, orbit.started)
+}
+
+/// The version and the place in the code. Not the message of the error, which may quote a terminal.
+pub fn write_note(dir: &Path, orbit: Process, place: Option<&str>) -> io::Result<PathBuf> {
+    let path = dir.join(note_name(orbit));
+    let text = format!(
+        "Orbit {} stopped after an internal error.\nPlace in the code: {}\n",
+        env!("CARGO_PKG_VERSION"),
+        place.unwrap_or("unknown")
+    );
+    fs::write(&path, text)?;
+    Ok(path)
+}
+
+/// The newest note that the user was not told about yet. Each is told once, whatever became of the marker:
+/// a stop can come before it is written.
+pub fn new_note(dir: &Path) -> Option<PathBuf> {
+    let mut newest = None;
+    for file in fs::read_dir(dir).ok()?.flatten() {
+        let name = file.file_name().to_string_lossy().into_owned();
+        let Some(stem) = name.strip_prefix("crash-").and_then(|n| n.strip_suffix(".txt")) else { continue };
+        if stem.ends_with("-told") {
+            continue;
+        }
+        let told = dir.join(format!("crash-{stem}-told.txt"));
+        if fs::rename(file.path(), &told).is_ok() {
+            let written = fs::metadata(&told).and_then(|m| m.modified()).ok();
+            newest = newest.max(Some((written, told)));
+        }
+    }
+    newest.map(|n| n.1)
+}
+
+/// Writes a note on this computer when an internal error stops Orbit. Nothing is sent.
+pub fn note_crashes(dir: PathBuf) {
+    let orbit = Process::own();
+    let next = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let place = info.location().map(|l| format!("{}:{}:{}", short(l.file()), l.line(), l.column()));
+        let _ = write_note(&dir, orbit, place.as_deref());
+        next(info);
+    }));
+}
+
+/// A file of a library comes with a path of the computer that built Orbit: only its end is kept.
+fn short(file: &str) -> String {
+    let path = Path::new(file);
+    if !path.has_root() {
+        return file.to_owned();
+    }
+    let mut last: Vec<_> = path.components().rev().take(3).collect();
+    last.reverse();
+    last.iter().collect::<PathBuf>().display().to_string()
+}
+
 /// What starting a stopped session again gives. Never the program of last time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Way {
@@ -174,6 +335,27 @@ mod tests {
     fn session(name: &str, folder: Option<&str>) -> Session {
         let rect = Rect::new(0.0, 0.0, 400.0, 300.0);
         Session { id: name.into(), ..Session::new(name, Kind::Cmd, folder.map(PathBuf::from), rect) }
+    }
+
+    #[test]
+    fn a_marker_that_was_cut_still_tells_of_a_stop() {
+        let dir = std::env::temp_dir().join(format!("orbit-marker-{}", crate::platform::uuid_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        assert_eq!(before(&dir), Before::Closed);
+        fs::write(dir.join(MARKER), "{ cut").unwrap();
+        assert_eq!(before(&dir), Before::Stopped(Stopped::default()));
+        mark(&dir, Process::own(), &[], &[]).unwrap();
+        assert_eq!(before(&dir), Before::Open);
+        unmark(&dir).unwrap();
+        assert_eq!(before(&dir), Before::Closed);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_place_in_the_code_has_no_path_of_the_computer_that_built_it() {
+        assert_eq!(short(r"src\app\chrome\notices.rs"), r"src\app\chrome\notices.rs");
+        let built = r"C:\Users\someone\.cargo\registry\src\index\egui-0.38.0\src\context.rs";
+        assert_eq!(short(built), r"egui-0.38.0\src\context.rs");
     }
 
     #[test]

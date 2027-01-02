@@ -7,7 +7,7 @@ use orbit::geometry::Rect;
 use orbit::model::{Document, Kind, Session};
 use orbit::persist;
 use orbit::platform::uuid_v4;
-use orbit::recovery::{LastState, Memory, now};
+use orbit::recovery::{LastState, Marker, Memory, Process, Running, now, write_note};
 use orbit::settings::{Action, Settings};
 
 use super::{SCENE, Scene, on_screen, stopped};
@@ -98,6 +98,30 @@ pub const SCENES: &[Scene] = &[
         ..SCENE
     },
     Scene {
+        name: "damaged-copies",
+        files: |dir| {
+            for n in 1..=3 {
+                let copy = dir.join(format!("workspaces.bak{n}.json"));
+                std::fs::write(&copy, LAYOUT).unwrap();
+                let age = Duration::from_secs(n * 86_400 + 43_200);
+                let file = std::fs::File::options().write(true).open(copy).unwrap();
+                file.set_modified(SystemTime::now() - age).unwrap();
+            }
+            std::fs::write(dir.join("workspaces.json"), "{").unwrap();
+            None
+        },
+        stays: true,
+        shows: "Restore your workspaces?",
+        ..SCENE
+    },
+    Scene {
+        name: "crashed",
+        files: crashed,
+        show: |_| on_screen(Step::Click(Spot::Window(60.0, 76.0))),
+        shows: "All terminals",
+        ..SCENE
+    },
+    Scene {
         name: "newer",
         files: |dir| {
             std::fs::write(dir.join("workspaces.json"), r#"{"version":9,"data":{}}"#).unwrap();
@@ -118,6 +142,22 @@ pub const SCENES: &[Scene] = &[
         ..SCENE
     },
 ];
+
+/// Yesterday, with five terminals running when Orbit was stopped. One program of theirs still runs: this one.
+fn crashed(dir: &std::path::Path) -> Option<std::fs::File> {
+    yesterday(dir, true);
+    let persist::Loaded::Ok(doc) = persist::load::<Document>(dir) else { unreachable!() };
+    let gone = Process { pid: std::process::id(), started: 1 };
+    let running = |(i, s): (usize, &Session)| {
+        let processes = if i == 2 { vec![Process::own()] } else { Vec::new() };
+        Running { id: s.id.clone(), processes }
+    };
+    let sessions = doc.current().sessions.iter().enumerate().take(5).map(running).collect();
+    let marker = Marker { orbit: gone, sessions };
+    std::fs::write(dir.join("running.json"), serde_json::to_vec(&marker).unwrap()).unwrap();
+    write_note(dir, gone, Some("src/app/mod.rs:1:1")).unwrap();
+    None
+}
 
 /// Claude Code is a program that says this version, or is not there.
 fn claude(dir: &std::path::Path, version: Option<&str>) -> Option<std::fs::File> {

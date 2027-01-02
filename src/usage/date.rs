@@ -47,6 +47,17 @@ fn days(year: u64, month: u64, day: u64) -> Option<u64> {
 
 /// Days since 1970 in the time zone of Windows, with the summer time of that date.
 pub fn local_day(ms: u64) -> u32 {
+    let day = local(ms).and_then(|t| days(t.wYear.into(), t.wMonth.into(), t.wDay.into()));
+    day.unwrap_or(ms / DAY) as u32
+}
+
+/// `2026-01-01 14:05` in the time zone of Windows.
+pub fn local_minute(ms: u64) -> Option<String> {
+    let t = local(ms)?;
+    Some(format!("{:04}-{:02}-{:02} {:02}:{:02}", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute))
+}
+
+fn local(ms: u64) -> Option<SYSTEMTIME> {
     let ticks = ms.saturating_mul(10_000).saturating_add(116_444_736_000_000_000);
     let time = FILETIME { dwLowDateTime: ticks as u32, dwHighDateTime: (ticks >> 32) as u32 };
     let mut universal = SYSTEMTIME::default();
@@ -56,8 +67,7 @@ pub fn local_day(ms: u64) -> u32 {
         FileTimeToSystemTime(&time, &mut universal) != 0
             && SystemTimeToTzSpecificLocalTime(null(), &universal, &mut local) != 0
     };
-    let day = || days(local.wYear.into(), local.wMonth.into(), local.wDay.into());
-    known.then(day).flatten().unwrap_or(ms / DAY) as u32
+    known.then_some(local)
 }
 
 /// `2026-01-01`, from days since 1970.

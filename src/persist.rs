@@ -175,29 +175,41 @@ fn stamped(path: &Path, what: &str) -> PathBuf {
     path.with_extension(format!("{what}-{}.json", crate::platform::filetime_now()))
 }
 
+/// `Err` with the path of a copy that cannot be used now but may be good later.
+fn backup<T: Saved>(path: &Path, n: u32) -> Result<Option<Backup<T>>, PathBuf> {
+    let path = backup_path(path, n);
+    let saved = std::fs::metadata(&path).and_then(|m| m.modified());
+    match read(&path).map(|b| decode::<T>(&b)) {
+        Ok(Content::Good(_, data)) => {
+            let saved = saved.unwrap_or(SystemTime::UNIX_EPOCH);
+            Ok(Some(Backup { data: data.sanitize(), saved, path }))
+        }
+        Ok(Content::Damaged) => Ok(None),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(_) | Ok(Content::NotUpgraded(_) | Content::TooNew(_)) => Err(path),
+    }
+}
+
 /// `Err` when there is no good backup but one that may be good later.
 fn newest_backup<T: Saved>(path: &Path) -> Result<Option<Backup<T>>, String> {
     let mut doubt = None;
     for n in 1..=BACKUPS {
-        let path = backup_path(path, n);
-        let saved = std::fs::metadata(&path).and_then(|m| m.modified());
-        match read(&path).map(|b| decode::<T>(&b)) {
-            Ok(Content::Good(_, data)) => {
-                return Ok(Some(Backup {
-                    data: data.sanitize(),
-                    saved: saved.unwrap_or(SystemTime::UNIX_EPOCH),
-                    path,
-                }));
-            }
-            Ok(Content::Damaged) => {}
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-            Err(_) | Ok(Content::NotUpgraded(_) | Content::TooNew(_)) => {
-                let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        match backup(path, n) {
+            Ok(Some(b)) => return Ok(Some(b)),
+            Ok(None) => {}
+            Err(copy) => {
+                let name = copy.file_name().unwrap_or_default().to_string_lossy().into_owned();
                 doubt.get_or_insert(format!("it is damaged and its copy {name} cannot be used now"));
             }
         }
     }
     doubt.map_or(Ok(None), Err)
+}
+
+/// Every earlier save that can be read now, the newest first.
+pub fn backups<T: Saved>(dir: &Path) -> Vec<Backup<T>> {
+    let path = dir.join(T::FILE);
+    (1..=BACKUPS).filter_map(|n| backup(&path, n).ok().flatten()).collect()
 }
 
 /// Loads a document, upgrading older versions step by step in memory.

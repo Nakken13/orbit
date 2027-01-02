@@ -1,14 +1,16 @@
 //! What happens to saved files and sessions when Orbit opens.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::time::SystemTime;
 
 use eframe::egui::{
     Align2, Color32, Context, FontId, Key, Modifiers, Painter, Rangef, Response, Sense, Ui, pos2, vec2,
 };
 
 use super::chrome::floating;
-use super::controls::{Button, actions, by_key, checkbox, icon_button, scroll};
+use super::controls::{Button, actions, by_key, checkbox, icon_button, scroll, segmented};
+use super::crash::numbers;
 use super::dialogs::confirm::contents;
 use super::dialogs::{Outcome, modal, title};
 use super::status::{self, Kind, count, elapsed};
@@ -16,17 +18,35 @@ use super::widgets::{elided, hint, panel, text};
 use super::{App, Change, Save};
 use crate::icons::Icon;
 use crate::model::{Document, Session};
-use crate::persist::{self, Loaded, Saved};
-use crate::recovery::{self, LastState, Memory, Project, Way, projects};
+use crate::persist::{self, Backup, Loaded, Saved};
+use crate::recovery::{self, LastState, Memory, Process, Project, Running, Stopped, Way, projects};
 use crate::settings::Settings;
 use crate::theme::{self, bar, icon, size, space};
+use crate::usage::date::local_minute;
 
-/// A good backup of a damaged file, waiting for the user's decision.
+/// The good backups of a damaged file, waiting for the user's decision.
 pub(super) struct Offer {
     pub(super) file: &'static str,
-    saved: std::time::SystemTime,
-    copy: PathBuf,
+    /// Never empty, the newest first.
+    copies: Vec<Copy>,
+    /// The one that the user looks at.
+    at: usize,
+}
+
+struct Copy {
+    saved: SystemTime,
+    path: PathBuf,
     data: Restored,
+}
+
+impl Offer {
+    /// The name of a session in one of the copies, for what is said before the user chooses one.
+    pub(super) fn name_of(&self, id: &str) -> Option<String> {
+        self.copies.iter().find_map(|c| match &c.data {
+            Restored::Document(d) => d.locate(id).map(|(_, s)| s.name.clone()),
+            Restored::Settings(_) => None,
+        })
+    }
 }
 
 pub(super) enum Restored {
@@ -48,9 +68,14 @@ impl Opening {
         match persist::load(dir) {
             Loaded::Ok(v) => return Some(v),
             Loaded::Missing => {}
-            Loaded::Damaged(b) => {
-                let data = restored(b.data);
-                self.offers.push(Offer { file: T::FILE, saved: b.saved, copy: b.path, data });
+            Loaded::Damaged(newest) => {
+                let mut all = persist::backups::<T>(dir);
+                if all.is_empty() {
+                    all.push(newest);
+                }
+                let copy = |b: Backup<T>| Copy { saved: b.saved, path: b.path, data: restored(b.data) };
+                let copies = all.into_iter().map(copy).collect();
+                self.offers.push(Offer { file: T::FILE, copies, at: 0 });
             }
             Loaded::Recovered(aside) => {
                 let name = aside.file_name().unwrap_or_default().to_string_lossy().into_owned();
@@ -141,6 +166,12 @@ pub(super) struct Reopen {
     offered: HashSet<String>,
     picked: HashSet<String>,
     pub(super) open: bool,
+    /// Orbit did not close: nothing starts by itself.
+    crashed: bool,
+    /// Terminals that were running then.
+    lost: HashSet<String>,
+    /// Those of them with processes that still ran when Orbit opened.
+    left: HashMap<String, Vec<Process>>,
 }
 
 impl Reopen {
@@ -153,6 +184,35 @@ impl Reopen {
     fn offer(&mut self, doc: &Document) {
         self.offered = doc.workspaces.iter().flat_map(|w| &w.sessions).map(|s| s.id.clone()).collect();
         self.picked = self.offered.iter().filter(|id| self.memory.is_chosen(id)).cloned().collect();
+        let lost: HashSet<String> = self.offered.intersection(&self.lost).cloned().collect();
+        if !lost.is_empty() {
+            (self.picked, self.open) = (lost, true);
+        }
+    }
+
+    /// After a stop the list opens by itself, with what was running selected.
+    pub(super) fn stopped(&mut self, before: &Stopped, doc: &Document) {
+        self.crashed = true;
+        self.lost = before.sessions.iter().cloned().collect();
+        self.left = before.leftovers.iter().map(|r| (r.id.clone(), r.processes.clone())).collect();
+        self.offer(doc);
+    }
+
+    /// Terminals of a stopped run that the user has not decided about and that do not run again.
+    /// `all` while the saved workspaces are not known. Those that wait for their turn to start still count.
+    pub(super) fn undecided(&self, all: bool, coming: impl Fn(&str) -> bool) -> Vec<Running> {
+        let waits = |id: &&String| all || self.offered.contains(*id) || coming(id);
+        let mut ids: Vec<&String> = self.lost.iter().filter(waits).collect();
+        ids.sort_unstable();
+        let processes = |id: &String| self.left.get(id).cloned().unwrap_or_default();
+        ids.into_iter().map(|id| Running { id: id.clone(), processes: processes(id) }).collect()
+    }
+
+    /// Once it runs again, what it did before the stop is of no more use.
+    pub(super) fn ran<'a>(&mut self, ids: impl Iterator<Item = &'a String>) {
+        for id in ids {
+            self.lost.remove(id);
+        }
     }
 
     fn decided(&mut self, ids: &[String]) {
@@ -188,10 +248,12 @@ fn cut(p: &Painter, text: &str, font: FontId, width: f32) -> String {
 }
 
 impl App {
-    /// Uses the first offered backup, or keeps the empty start. The writer sets the damaged file aside.
+    /// Uses the backup that the user looks at, or keeps the empty start. The writer sets the damaged file
+    /// aside.
     fn answer_offer(&mut self, restore: bool) {
-        let offer = self.offers.remove(0);
-        match offer.data {
+        let mut offer = self.offers.remove(0);
+        let copy = offer.copies.swap_remove(if restore { offer.at } else { 0 });
+        match copy.data {
             Restored::Document(d) if restore => self.doc = d,
             Restored::Settings(s) if restore => {
                 self.settings = s;
@@ -199,7 +261,7 @@ impl App {
                 self.find_cli();
             }
             _ => {
-                let _ = self.saver.send(Save { file: offer.file, change: Change::Declined(offer.copy) });
+                let _ = self.saver.send(Save { file: offer.file, change: Change::Declined(copy.path) });
             }
         }
         if offer.file == Document::FILE {
@@ -217,7 +279,7 @@ impl App {
 
     /// Starts the sessions of the current workspace when the user wants that at each opening.
     pub(super) fn reopen_sessions(&mut self) {
-        if !self.settings.reopen_sessions {
+        if !self.settings.reopen_sessions || self.reopen.crashed {
             return;
         }
         let all: Vec<String> = self.doc.current().sessions.iter().map(|s| s.id.clone()).collect();
@@ -242,6 +304,7 @@ impl App {
             memory.used(id, now);
         }
         self.reopen.memory = memory;
+        self.mark_running(news);
         // At once: waiting for more news would need a timer, and the saver writes only the last of several.
         if news {
             self.save_memory();
@@ -258,10 +321,19 @@ impl App {
         self.save(&self.reopen.memory);
     }
 
-    /// Sessions of this workspace that are still to be decided about.
+    /// Sessions of this workspace that are still to be decided about, and those of any workspace that
+    /// were running when Orbit stopped.
     fn reopenable(&self) -> Vec<&Session> {
         let stopped = |s: &&Session| self.reopen.offered.contains(&s.id) && !self.live.contains_key(&s.id);
-        let mut sessions: Vec<_> = self.doc.current().sessions.iter().filter(stopped).collect();
+        let current = &self.doc.current().id;
+        let lost = |s: &&Session| self.reopen.lost.contains(&s.id);
+        let mut sessions: Vec<_> = self
+            .doc
+            .workspaces
+            .iter()
+            .flat_map(|w| w.sessions.iter().filter(move |s| w.id == *current || lost(s)))
+            .filter(stopped)
+            .collect();
         if !sessions.is_empty() {
             let mut coming = self.launches();
             coming.retain(|(_, state)| state.can_cancel() || state.busy());
@@ -365,7 +437,13 @@ impl App {
                     }
                 });
                 ui.add_space(space::S);
-                hint(ui, "Their programs ended when Orbit closed. New ones will start.");
+                let still = all.iter().any(|id| self.reopen.left.contains_key(id));
+                let words = if still {
+                    "Some programs of last time were still running. New ones start beside them."
+                } else {
+                    "Their programs ended when Orbit closed. New ones will start."
+                };
+                hint(ui, words);
                 actions(ui, |ui| {
                     let label = if n > 0 { format!("Reopen {n}") } else { "Reopen".into() };
                     let none = (n == 0).then_some("Select at least one terminal");
@@ -424,7 +502,7 @@ impl App {
         let room = ui.available_width() - way.size().x - INDENT - 2.0 * space::S;
         let r = self.pick_box(ui, std::slice::from_ref(&s.id), &s.name, room, act);
         p.galley(pos2(right - way.size().x, r.rect.center().y - way.size().y / 2.0), way, theme::SECONDARY);
-        let words = match self.reopen.memory.last(&s.id) {
+        let mut words = match self.reopen.memory.last(&s.id) {
             Some(l) => {
                 let age = status::age_ms(l.used, now);
                 ui.ctx().request_repaint_after(status::next_age(age, now));
@@ -432,6 +510,11 @@ impl App {
             }
             None => "Last state not available".into(),
         };
+        if let Some(pids) = self.reopen.left.get(&s.id) {
+            words = format!("Still running when Orbit opened: {}", numbers(pids));
+        } else if self.reopen.lost.contains(&s.id) {
+            words = format!("Was running. {words}");
+        }
         // As high as its text, not as a control.
         let font = theme::ui_font(size::SMALL);
         let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), LAST_LINE), Sense::hover());
@@ -464,9 +547,18 @@ impl App {
     /// Nothing is saved over the damaged file before an answer, so Escape does not close this
     /// and Enter has no default: the question comes by itself, maybe while the user types.
     pub(super) fn restore_dialog(&mut self, ctx: &Context) -> Outcome {
-        let Some(offer) = self.offers.first() else { return Outcome::Close };
-        let age = offer.saved.elapsed().unwrap_or_default().as_millis() as u64;
-        let (heading, holds, without) = match &offer.data {
+        let Some(offer) = self.offers.first_mut() else { return Outcome::Close };
+        let since_1970 = |t: SystemTime| t.duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default();
+        let dates: Vec<(usize, String)> = offer
+            .copies
+            .iter()
+            .map(|c| local_minute(since_1970(c.saved).as_millis() as u64).unwrap_or_default())
+            .enumerate()
+            .collect();
+        let (file, mut at) = (offer.file, offer.at);
+        let copy = &offer.copies[at];
+        let age = copy.saved.elapsed().unwrap_or_default().as_millis() as u64;
+        let (heading, holds, without) = match &copy.data {
             Restored::Document(d) => (
                 "Restore your workspaces?",
                 format!(
@@ -483,12 +575,15 @@ impl App {
         };
         let (answer, _) = modal(ctx, 420.0, |ui| {
             title(ui, heading);
-            ui.label(format!(
-                "{} is damaged. Orbit has a copy saved {} ago.{holds}",
-                offer.file,
-                elapsed(age)
-            ));
-            hint(ui, "The damaged file is kept. Starting empty keeps the copy too.");
+            let many = dates.len() > 1;
+            let which = if many { "copies. This one was saved" } else { "a copy saved" };
+            let on = &dates[at].1;
+            ui.label(format!("{file} is damaged. Orbit has {which} on {on}, {} ago.{holds}", elapsed(age)));
+            if many {
+                let choices: Vec<(usize, &str)> = dates.iter().map(|(i, d)| (*i, d.as_str())).collect();
+                segmented(ui, &mut at, &choices, None);
+            }
+            hint(ui, "The damaged file is kept. Starting empty keeps the newest copy too.");
             let mut answer = None;
             actions(ui, |ui| {
                 if Button::main("Restore").show(ui).clicked() {
@@ -500,6 +595,10 @@ impl App {
             });
             answer
         });
+        if at != offer.at {
+            offer.at = at;
+            ctx.request_repaint();
+        }
         let Some(restore) = answer else { return Outcome::Keep };
         self.answer_offer(restore);
         Outcome::Close
