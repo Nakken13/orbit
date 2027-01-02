@@ -13,7 +13,7 @@
 | `src/timeline.rs` | History of session events on disk: limits, clearing, pages |
 | `src/prompts.rs` | Prompts: saved data, filling of the variables, Markdown import and export |
 | `src/usage/` | Token counts from Claude Code transcripts: one line (`transcript`), all files (`index`), thread (`mod`) |
-| `src/git.rs`, `src/git/` | Repository metadata and worktrees. `trust`: rules judged from files. `checked`: the check before every question to Git. `run`: Git with a limit on time and output. `untracked`: files Git does not know. `query`: changes, diff, log, branches. `watch`: one thread that keeps the answers on screen up to date. `conflicts`: which sessions share a tree, and whether both edit. The same file is never claimed: file names do not cross the hook pipe |
+| `src/git.rs`, `src/git/` | Repository metadata and worktrees. `trust`: rules judged from files. `checked`: the check before every question to Git. `checkout`: which of the user's filters run while a worktree is filled. `run`: Git with a limit on time and output. `untracked`: files Git does not know. `query`: changes, diff, log, branches. `watch`: one thread that keeps the answers on screen up to date. `conflicts`: which sessions share a tree, and whether both edit. The same file is never claimed: file names do not cross the hook pipe |
 | `src/launch.rs` | Launch queue: whose turn it is, limits, checks before a start. Knows neither window nor processes |
 | `src/markdown.rs` | Markdown as blocks of styled words, for documents; HTML stays text, nothing is fetched |
 | `src/letters.rs` | Letters that a reader cannot see, for pasted, inserted and imported texts |
@@ -262,9 +262,10 @@ The window does not start it yet: that comes with the panel that explains the fi
 - The checkout of a new worktree runs the user's filters, so that Git LFS files arrive whole. No filter
   runs, and LFS files stay pointers until `git lfs pull`, when the repository could send Git LFS elsewhere:
   `HEAD` has a `.lfsconfig`; `.git/lfs` is a link or holds one; a remote is a share or any path, which a
-  link could lead to one; or remotes are kept in `.git/remotes` or `.git/branches`. A remote over HTTP, SSH
-  or Git's protocol is contacted, even one planted in a copied folder: accepted, so that ordinary clones
-  keep their files.
+  link could lead to one; a remote has no URL, since Git LFS then takes its name for one; remotes are kept
+  in `.git/remotes` or `.git/branches`; or a setting of the repository holds a line break. A remote over
+  HTTP, SSH or Git's protocol is contacted, even one planted in a copied folder: accepted, so that
+  ordinary clones keep their files.
 - Pastes with several lines are shown in full first, unless the program supports bracketed paste.
 - Text of a feature goes through `App::insert`: the user sees its target and can edit it, and it is never sent.
   Control characters, letters that show nothing, marks that change the direction of text and line breaks at the end

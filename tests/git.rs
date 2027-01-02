@@ -632,7 +632,8 @@ fn a_repository_cannot_start_the_programs_of_the_user() {
 fn an_lfs_setting_remote_or_link_that_could_lead_away_keeps_filters_out_of_a_new_worktree() {
     const CHILD: &str = "ORBIT_TEST_LFS";
     if let Some(root) = std::env::var_os(CHILD) {
-        create_worktree(Path::new(&root), "new", false).unwrap();
+        // Trusted: some of the settings below are not known as harmless.
+        create_worktree(Path::new(&root), "new", true).unwrap();
         return;
     }
     type Prepare = fn(&Repo);
@@ -642,13 +643,16 @@ fn an_lfs_setting_remote_or_link_that_could_lead_away_keeps_filters_out_of_a_new
     fn remote(repo: &Repo, url: &str) {
         repo.git(&["config", "remote.origin.url", url]);
     }
+    fn set(repo: &Repo, key: &str, value: &str) {
+        repo.git(&["config", key, value]);
+    }
     fn linked(repo: &Repo, place: &str) {
         let (link, kept) = (repo.root.join(place), repo.base.join("kept"));
         std::fs::create_dir_all(link.parent().unwrap()).unwrap();
         std::fs::create_dir_all(&kept).unwrap();
         junction(&link, &kept.display().to_string());
     }
-    let cases: [(&str, Prepare, bool); 13] = [
+    let cases: [(&str, Prepare, bool); 20] = [
         ("nothing", |_| {}, true),
         ("a setting", |r| setting(r, ".lfsconfig"), false),
         ("a setting in capitals", |r| setting(r, ".LFSConfig"), false),
@@ -663,6 +667,20 @@ fn an_lfs_setting_remote_or_link_that_could_lead_away_keeps_filters_out_of_a_new
             |r| drop(r.git(&["config", "branch.main.remote", "//host.invalid/share/x"])),
             false,
         ),
+        ("a remote without URL, named by a path", |r| set(r, "remote.../other.git.fetch", "x"), false),
+        ("a server of Git LFS", |r| set(r, "lfs.url", "//host.invalid/x"), false),
+        (
+            "a server of Git LFS for one remote",
+            |r| {
+                remote(r, "https://example.invalid/x.git");
+                set(r, "remote.origin.lfsurl", "//host.invalid/x");
+            },
+            false,
+        ),
+        ("a share after the scheme of files", |r| remote(r, r"file:/\\host.invalid\share"), false),
+        ("a second line in a value", |r| set(r, "user.name", "a\nlfs.url=//host.invalid/x"), false),
+        ("an old file of a remote", |r| r.write(".git/remotes/origin", "URL: //host.invalid/x\n"), false),
+        ("a link for old files of remotes", |r| linked(r, ".git/remotes"), false),
         ("its folder", |r| std::fs::create_dir_all(r.root.join(".git/lfs/objects")).unwrap(), true),
         ("a link for its folder", |r| linked(r, ".git/lfs"), false),
         ("a link in its folder", |r| linked(r, ".git/lfs/objects/ab"), false),
