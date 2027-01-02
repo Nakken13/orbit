@@ -3,7 +3,7 @@
 use std::io::Write as _;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use eframe::egui::{Key, Modifiers};
+use eframe::egui::{self, Key, Modifiers};
 use orbit::settings::Action;
 
 use super::Ui;
@@ -173,7 +173,6 @@ fn the_events_of_a_claude_session_are_recorded_with_its_project() {
         a.status(a.doc.locate(&id).unwrap().1).kind == orbit::app::status::Kind::Finished
     });
     ui.app.activate(None);
-    ui.open_history();
 
     // The store writes in batches, and an answer writes what is waiting first.
     for _ in 0..100 {
@@ -265,4 +264,95 @@ fn the_top_bar_opens_the_history() {
     let middle = ui.bar("tools").center();
     ui.click(middle);
     ui.reads("Nothing recorded yet");
+}
+
+#[test]
+fn nothing_is_recorded_or_removed_before_damaged_settings_are_answered() {
+    let dir = Ui::folder();
+    let file = dir.join("settings.json");
+    let mut settings: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    settings["data"]["timeline"] = serde_json::json!({ "enabled": false, "days": 90 });
+    std::fs::write(dir.join("settings.bak1.json"), settings.to_string()).unwrap();
+    std::fs::write(&file, "{ cut").unwrap();
+    // Older than the default keeps, younger than the user does.
+    let at = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64 - 40 * 86_400_000;
+    let month = orbit::usage::date::name((at / 86_400_000) as u32);
+    let kept = dir.join("timeline").join(format!("{}.jsonl", &month[..7]));
+    std::fs::create_dir_all(dir.join("timeline")).unwrap();
+    std::fs::write(&kept, format!("{{\"at\":{at},\"type\":\"failed\",\"session\":\"a\"}}\n")).unwrap();
+
+    let mut ui = Ui::open(dir);
+    ui.settle();
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(kept.exists(), "the default of 30 days was applied");
+
+    let restore = ui.texts("Restore").into_iter().max_by(|a, b| a.y.total_cmp(&b.y)).unwrap();
+    ui.click(restore);
+    ui.settle();
+    assert!(!ui.app.settings.blocks.timeline.enabled);
+    ui.open_history();
+    ui.reads("Failed");
+    assert!(!ui.absent("History is off"));
+}
+
+#[test]
+fn keeping_for_less_time_asks_first() {
+    let mut ui = Ui::new();
+    ui.seed(&[(20 * 24 * 60 * MINUTE, "failed", "a", "")]);
+    ui.open_history();
+    ui.reads("Failed");
+
+    ui.click_text("7 days");
+    assert_eq!(ui.app.settings.blocks.timeline.days, 30, "nothing changes at the first click");
+    assert!(!ui.absent("Failed"));
+
+    ui.click_text("Delete older events");
+    assert_eq!(ui.app.settings.blocks.timeline.days, 7);
+    ui.reads("Nothing recorded yet");
+}
+
+#[test]
+fn enter_goes_to_the_session_of_the_chosen_event_and_types_nothing() {
+    let mut ui = Ui::new();
+    let id = ui.add("checkout", &["echo", "C"], 100.0);
+    ui.wait(&id, "echo C ready");
+    ui.app.activate(None);
+    ui.app.select(vec![]);
+    ui.seed(&[(2 * MINUTE, "response_finished", &id, ""), (MINUTE, "failed", "gone", "")]);
+    ui.open_history();
+    ui.reads("Response finished");
+
+    // The first event is of a session that is closed.
+    ui.key(Key::ArrowDown, Modifiers::NONE);
+    ui.key(Key::Enter, Modifiers::NONE);
+    assert!(ui.app.dialog_open());
+
+    ui.key(Key::ArrowDown, Modifiers::NONE);
+    let enter = |pressed, repeat| egui::Event::Key {
+        key: Key::Enter,
+        physical_key: Some(Key::Enter),
+        pressed,
+        repeat,
+        modifiers: Modifiers::NONE,
+    };
+    ui.frame(vec![enter(true, false)]);
+    assert!(!ui.app.dialog_open());
+    assert_eq!(ui.app.selected(), std::slice::from_ref(&id));
+    // Held down for a while.
+    ui.frame(vec![enter(true, true)]);
+    ui.frame(vec![enter(false, false)]);
+    ui.settle();
+    std::thread::sleep(Duration::from_millis(300));
+    ui.settle();
+    assert!(!ui.screen(&id).contains("[C]"), "{}", ui.screen(&id));
+}
+
+#[test]
+fn its_shortcut_closes_the_history() {
+    let mut ui = Ui::new();
+    ui.open_history();
+    ui.key(Key::T, super::CTRL_SHIFT);
+    ui.settle();
+    assert!(!ui.app.dialog_open());
 }

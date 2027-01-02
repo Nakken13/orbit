@@ -268,6 +268,7 @@ impl App {
             self.save_document();
         } else {
             self.save_settings();
+            self.start_history();
         }
         if self.offers.is_empty() {
             self.reopen.offer(&self.doc);

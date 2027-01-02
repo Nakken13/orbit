@@ -325,11 +325,6 @@ impl App {
         if hub.is_none() {
             problems.push("Claude state detection is unavailable".into());
         }
-        let events = hub.clone().filter(|_| !read_only).and_then(|h| {
-            let preferences = settings.blocks.timeline.clone();
-            let started = crate::timeline::History::start(&dir, h, preferences, waker.clone());
-            started.map_err(|e| problems.push(format!("The history is not recorded: {e}"))).ok()
-        });
         let (tx, rx) = channel();
         let (saver, save_thread) = start_saver(dir.clone(), tx.clone(), ctx.clone());
         let mut app = Self {
@@ -350,7 +345,7 @@ impl App {
             closed: Vec::new(),
             runs: 0,
             hub,
-            events,
+            events: None,
             away: timeline::Away::new(),
             cli: CliState::Searching,
             searches: 0,
@@ -416,6 +411,7 @@ impl App {
         }
         let undecided = app.undecided();
         app.send_marker(Vec::new(), undecided);
+        app.start_history();
         app.apply_settings();
         app.find_cli();
         app

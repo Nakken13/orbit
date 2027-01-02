@@ -1,15 +1,21 @@
 //! The history of events over the canvas. It only reads what the store kept and moves the user.
 
+use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, TryRecvError};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
-use eframe::egui::{Context, Event, IdSalt, Key, Modifiers, ScrollArea, Ui, vec2};
+use eframe::egui::{Context, Event, FocusDirection, IdSalt, Key, Modifiers, ScrollArea, Ui, vec2};
 
 use super::App;
-use super::controls::{Blank, Button, Field, actions, answer, autofocus, option, row, segmented, was_enter};
+use super::controls::{
+    Blank, Button, Field, actions, answer, autofocus, option, refocus, row, segmented, was_enter,
+};
 use super::dialogs::{Dialog, Outcome, modal, title};
+use super::status::count;
 use super::widgets::{hint, text};
-use crate::settings::Action;
+use crate::persist::Saved;
+use crate::recovery;
+use crate::settings::{Action, Settings};
 use crate::theme::{self, size, space};
 use crate::timeline::{Answer, History, Position, Query, Record, Type};
 use crate::usage::date::local_minute;
@@ -26,7 +32,7 @@ const AWAY: u64 = 10 * 60_000;
 const PAUSE: u64 = 10 * 60_000;
 /// Tools of one session that follow each other within this are one line.
 const TOGETHER: u64 = 5 * 60_000;
-const DAYS: [u32; 3] = [7, 30, 90];
+const DAYS: &[(u32, &str)] = &[(7, "7 days"), (30, "30 days"), (90, "90 days")];
 
 /// When the user last did something, and where they left the last time they were away. In memory only.
 pub(super) struct Away {
@@ -36,7 +42,7 @@ pub(super) struct Away {
 
 impl Away {
     pub(super) fn new() -> Self {
-        Self { last: now(), left: None }
+        Self { last: recovery::now(), left: None }
     }
 
     fn used(&mut self, at: u64) {
@@ -45,10 +51,6 @@ impl Away {
         }
         self.last = at;
     }
-}
-
-fn now() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -111,13 +113,15 @@ pub struct Timeline {
     replaces: bool,
     records: Vec<Record>,
     next: Option<Position>,
-    rows: Vec<Row>,
+    rows: Rows,
     failure: Option<String>,
     /// Where the user left, and what was counted since.
     left: Option<u64>,
     counting: Option<Receiver<Answer>>,
     counts: Option<[usize; 3]>,
     clearing: bool,
+    /// The shorter period that waits for a second click: it removes events for good.
+    shorter: Option<u32>,
     /// The event row that Enter goes to.
     cursor: Option<usize>,
     /// Changes with the question, so that the new list starts at its top.
@@ -126,49 +130,67 @@ pub struct Timeline {
     seen: std::ops::Range<usize>,
 }
 
-/// Newest first, as the records are.
-fn rows_of(records: &[Record], left: Option<u64>, pauses: bool, all_read: bool) -> Vec<Row> {
-    let mut rows: Vec<Row> = Vec::new();
-    // The row of the tools of each session that may still take an older one.
-    let mut open: std::collections::HashMap<&str, usize> = Default::default();
-    let mut left = left;
-    let mut day = String::new();
-    let mut newer: Option<u64> = None;
-    for (i, r) in records.iter().enumerate() {
-        if left.is_some_and(|at| r.at < at) {
-            rows.push(Row::Left(left.take().unwrap_or_default()));
-            open.clear();
-        }
-        if r.kind == Type::ToolStarted
-            && let Some(Row::Events { first, count, .. }) =
-                open.get(r.session.as_str()).and_then(|&at| rows.get_mut(at))
-            && first.saturating_sub(r.at) <= TOGETHER
-        {
-            *first = r.at;
-            *count += 1;
-            newer = Some(r.at);
-            continue;
-        }
-        if pauses && let Some(gap) = newer.map(|n| n.saturating_sub(r.at)).filter(|g| *g >= PAUSE) {
-            rows.push(Row::Pause(gap / 60_000));
-        }
-        newer = Some(r.at);
-        let date = local_minute(r.at).map(|t| t[..10].to_owned()).unwrap_or_default();
-        if date != day {
-            day.clone_from(&date);
-            rows.push(Row::Day(date));
-        }
-        if r.kind == Type::ToolStarted {
-            open.insert(&r.session, rows.len());
-        } else {
-            open.remove(r.session.as_str());
-        }
-        rows.push(Row::Events { record: i, first: r.at, count: 1 });
+/// What the rows so far leave to the next page.
+#[derive(Default)]
+struct Rows {
+    list: Vec<Row>,
+    /// The row of the tools of each session that may still take an older one.
+    open: HashMap<String, usize>,
+    /// Where the user left, until its row is placed.
+    left: Option<u64>,
+    day: String,
+    newer: Option<u64>,
+    /// Records that already have their row.
+    read: usize,
+}
+
+impl Rows {
+    fn new(left: Option<u64>) -> Self {
+        Self { left, ..Self::default() }
     }
-    if all_read && !records.is_empty() {
-        rows.extend(left.map(Row::Left));
+
+    /// Adds the records that have no row yet. Newest first, as the records are.
+    fn add(&mut self, records: &[Record], pauses: bool, all_read: bool) {
+        for (i, r) in records.iter().enumerate().skip(self.read) {
+            if self.left.is_some_and(|at| r.at < at) {
+                self.list.extend(self.left.take().map(Row::Left));
+                self.open.clear();
+            }
+            if r.kind == Type::ToolStarted
+                && let Some(Row::Events { first, count, .. }) =
+                    self.open.get(&r.session).and_then(|&at| self.list.get_mut(at))
+                && first.saturating_sub(r.at) <= TOGETHER
+            {
+                *first = r.at;
+                *count += 1;
+                self.newer = Some(r.at);
+                continue;
+            }
+            let gap = self.newer.map(|n| n.saturating_sub(r.at)).filter(|g| pauses && *g >= PAUSE);
+            self.list.extend(gap.map(|g| Row::Pause(g / 60_000)));
+            self.newer = Some(r.at);
+            let date = local_minute(r.at).map(|t| t[..10].to_owned()).unwrap_or_default();
+            if date != self.day {
+                self.day.clone_from(&date);
+                self.list.push(Row::Day(date));
+            }
+            if r.kind == Type::ToolStarted {
+                self.open.insert(r.session.clone(), self.list.len());
+            } else {
+                self.open.remove(&r.session);
+            }
+            self.list.push(Row::Events { record: i, first: r.at, count: 1 });
+        }
+        self.read = records.len();
+        if all_read && !records.is_empty() {
+            self.list.extend(self.left.take().map(Row::Left));
+        }
     }
-    rows
+}
+
+/// `14:05`, in the time zone of Windows.
+fn clock(at: u64) -> String {
+    local_minute(at).map(|t| t[11..].to_owned()).unwrap_or_default()
 }
 
 fn words(r: &Record, first: u64, count: usize) -> String {
@@ -198,10 +220,6 @@ fn words(r: &Record, first: u64, count: usize) -> String {
     if r.inferred { what + " (inferred)" } else { what }
 }
 
-fn counted(n: usize, one: &str) -> String {
-    format!("{n} {one}{}", if n == 1 { "" } else { "s" })
-}
-
 impl App {
     /// Pretends that the user did nothing for this long.
     #[doc(hidden)]
@@ -211,7 +229,20 @@ impl App {
 
     pub(super) fn note_use(&mut self, new: &[Event]) {
         if new.iter().any(|e| !matches!(e, Event::WindowFocused(_))) {
-            self.away.used(now());
+            self.away.used(recovery::now());
+        }
+    }
+
+    /// Starts recording, unless the files are not ours to write, or the user's choices about the history
+    /// are not known: recording or removing events on the defaults could not be undone.
+    pub(super) fn start_history(&mut self) {
+        let file = Settings::FILE;
+        let unknown = self.held.contains(&file) || self.offers.iter().any(|o| o.file == file);
+        let Some(hub) = self.hub.clone().filter(|_| !self.read_only && !unknown) else { return };
+        let preferences = self.settings.blocks.timeline.clone();
+        match History::start(&self.dir, hub, preferences, self.waker.clone()) {
+            Ok(history) => self.events = Some(history),
+            Err(e) => self.error(format!("The history is not recorded: {e}")),
         }
     }
 
@@ -221,10 +252,8 @@ impl App {
             .map(str::to_owned)
             .or_else(|| self.active.clone())
             .or_else(|| (self.selection.len() == 1).then(|| self.selection[0].clone()));
-        let found = id.and_then(|id| {
-            let (ws, _) = self.doc.locate(&id)?;
-            self.doc.workspaces[ws].session(&id).map(|s| (s.project(), (id.clone(), s.name.clone())))
-        });
+        let found =
+            id.and_then(|id| self.doc.locate(&id).map(|(_, s)| (s.project(), (id.clone(), s.name.clone()))));
         let (project, session) = found.map_or((None, None), |(p, s)| (p, Some(s)));
         let mut t = Box::new(Timeline {
             scope: if only.is_some() && session.is_some() { Scope::Session } else { Scope::Everything },
@@ -236,12 +265,13 @@ impl App {
             replaces: true,
             records: Vec::new(),
             next: None,
-            rows: Vec::new(),
+            rows: Rows::default(),
             failure: None,
             left: self.away.left,
             counting: None,
             counts: None,
             clearing: false,
+            shorter: None,
             cursor: None,
             round: 0,
             seen: 0..0,
@@ -252,7 +282,7 @@ impl App {
 
     /// What the scope and the search let through. `None` when no session can match.
     fn question(&self, t: &Timeline) -> Option<Query> {
-        let mut q = Query { limit: PAGE, ..Query::default() };
+        let mut q = Query { limit: PAGE, kinds: t.sort.kinds(), ..Query::default() };
         match t.scope {
             Scope::Everything => {}
             Scope::Project => q.project.clone_from(&t.project),
@@ -285,10 +315,7 @@ impl App {
         t.seen = 0..0;
         let question = self.question(t);
         let history = self.events.as_ref();
-        t.asked = question.clone().zip(history).map(|(mut q, h)| {
-            q.kinds = t.sort.kinds();
-            h.ask(q)
-        });
+        t.asked = question.clone().zip(history).map(|(q, h)| h.ask(q));
         t.counting = question.zip(history).zip(t.left).map(|((mut q, h), left)| {
             q.kinds =
                 [Sort::Responses, Sort::Requests, Sort::Errors].into_iter().flat_map(Sort::kinds).collect();
@@ -298,7 +325,7 @@ impl App {
         });
         if t.asked.is_none() {
             t.records.clear();
-            t.rows.clear();
+            t.rows = Rows::default();
         }
     }
 
@@ -321,12 +348,13 @@ impl App {
             Ok(Answer::Page { records, next }) => {
                 if std::mem::take(&mut t.replaces) {
                     t.records = records;
+                    t.rows = Rows::new(t.left);
                 } else {
                     t.records.extend(records);
                 }
                 t.next = next;
                 let pauses = t.sort == Sort::All && t.search.trim().is_empty();
-                t.rows = rows_of(&t.records, t.left, pauses, t.next.is_none());
+                t.rows.add(&t.records, pauses, t.next.is_none());
             }
             Ok(Answer::Changed) => return self.ask_anew(t),
             Ok(Answer::Failed(why)) => t.failure = Some(why),
@@ -337,29 +365,32 @@ impl App {
 
     /// Asks for older events when the view comes close to the end of what was read.
     fn ask_older(&self, t: &mut Timeline) {
-        if t.asked.is_some() || t.seen.end + AHEAD < t.rows.len() {
+        if t.next.is_none() || t.asked.is_some() || t.seen.end + AHEAD < t.rows.list.len() {
             return;
         }
         let (Some(after), Some(mut q), Some(h)) = (t.next.take(), self.question(t), self.events.as_ref())
         else {
             return;
         };
-        q.kinds = t.sort.kinds();
         q.after = Some(after);
         t.asked = Some(h.ask(q));
     }
 
     /// Moves the cursor with the arrows. Returns the session that Enter goes to.
-    fn timeline_keys(&self, ctx: &Context, t: &mut Timeline) -> Option<(String, bool)> {
+    /// Returns the session that Enter goes to, and whether the cursor moved.
+    fn timeline_keys(&self, ctx: &Context, t: &mut Timeline) -> (Option<String>, bool) {
         let field = ctx.text_edit_focused() || ctx.memory(|m| m.focused()).is_none();
         let arrow = |key| ctx.input_mut(|i| i.consume_key(Modifiers::NONE, key));
         let (up, down) = (arrow(Key::ArrowUp), arrow(Key::ArrowDown));
-        let events = |at: &usize| matches!(t.rows.get(*at), Some(Row::Events { .. }));
+        let events = |at: &usize| matches!(t.rows.list.get(*at), Some(Row::Events { .. }));
         let mut moved = false;
         if up || down {
+            refocus(ctx);
+            // egui has already read the arrow, and would go to another control after this frame.
+            ctx.memory_mut(|m| m.move_focus(FocusDirection::None));
             let found = match (t.cursor, down) {
-                (None, _) => (0..t.rows.len()).find(events),
-                (Some(at), true) => (at + 1..t.rows.len()).find(events),
+                (None, _) => (0..t.rows.list.len()).find(events),
+                (Some(at), true) => (at + 1..t.rows.list.len()).find(events),
                 (Some(at), false) => (0..at).rev().find(events),
             };
             if found.is_some() {
@@ -372,11 +403,11 @@ impl App {
             ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
         }
         let chosen = enter.then(|| self.session_of(t, t.cursor?)).flatten();
-        chosen.map(|id| (id, true)).or_else(|| moved.then(|| (String::new(), false)))
+        (chosen, moved)
     }
 
     fn session_of(&self, t: &Timeline, at: usize) -> Option<String> {
-        let Some(Row::Events { record, .. }) = t.rows.get(at) else { return None };
+        let Some(Row::Events { record, .. }) = t.rows.list.get(at) else { return None };
         let id = &t.records.get(*record)?.session;
         self.doc.locate(id).map(|_| id.clone())
     }
@@ -395,13 +426,7 @@ impl App {
             return Outcome::Close;
         }
         let mut again = ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F5));
-        let mut go = None;
-        let mut moved = false;
-        match self.timeline_keys(ctx, t) {
-            Some((id, true)) => go = Some(id),
-            Some(_) => moved = true,
-            None => {}
-        }
+        let (mut go, moved) = self.timeline_keys(ctx, t);
         let before = (t.scope.clone(), t.sort, t.search.clone());
         let mut preferences = self.settings.blocks.timeline.clone();
         let mut clear = None;
@@ -414,7 +439,7 @@ impl App {
             }
             if let (Some([responses, requests, errors]), true) = (t.counts, t.left.is_some()) {
                 let since = [(responses, "response"), (requests, "request"), (errors, "error")];
-                let since: Vec<_> = since.iter().map(|(n, one)| counted(*n, one)).collect();
+                let since: Vec<_> = since.iter().map(|(n, one)| count(*n, one)).collect();
                 hint(ui, format!("Since then: {}", since.join(", ")));
             }
             let height = (ui.ctx().content_rect().height() - 300.0).clamp(4.0 * ROW, 520.0);
@@ -425,9 +450,23 @@ impl App {
             option(ui, &mut preferences.enabled, "Record history", "Event names and times only", None);
             ui.horizontal(|ui| {
                 hint(ui, "Keep for");
-                let labels: Vec<String> = DAYS.iter().map(|d| format!("{d} days")).collect();
-                let choices: Vec<_> = DAYS.iter().copied().zip(labels.iter().map(String::as_str)).collect();
-                segmented(ui, &mut preferences.days, &choices, None);
+                let mut days = preferences.days;
+                segmented(ui, &mut days, DAYS, None);
+                if days > preferences.days {
+                    preferences.days = days;
+                    t.shorter = None;
+                } else if days < preferences.days {
+                    t.shorter = Some(days);
+                }
+                if let Some(days) = t.shorter {
+                    if Button::danger("Delete older events").show(ui).clicked() {
+                        preferences.days = days;
+                        t.shorter = None;
+                    }
+                    if Button::new("Keep them").show(ui).clicked() {
+                        t.shorter = None;
+                    }
+                }
             });
             let mut done = false;
             actions(ui, |ui| {
@@ -494,7 +533,7 @@ impl App {
     fn timeline_list(&self, ui: &mut Ui, t: &mut Timeline, height: f32, moved: bool) -> Option<String> {
         let blank = if let Some(why) = &t.failure {
             Some(Blank::error(why))
-        } else if !t.rows.is_empty() {
+        } else if !t.rows.list.is_empty() {
             None
         } else if t.asked.is_some() {
             Some(Blank::loading("Reading the history"))
@@ -518,10 +557,10 @@ impl App {
                 .max_height(height)
                 .min_scrolled_height(height)
                 .auto_shrink(false);
-            if let Some(at) = t.cursor.filter(|at| moved && !t.seen.contains(at)) {
+            if let Some(at) = t.cursor.filter(|&at| moved && !(at > t.seen.start && at + 1 < t.seen.end)) {
                 area = area.vertical_scroll_offset(at.saturating_sub(2) as f32 * (ROW + GAP));
             }
-            area.show_rows(ui, ROW, t.rows.len(), |ui, range| {
+            area.show_rows(ui, ROW, t.rows.list.len(), |ui, range| {
                 t.seen = range.clone();
                 for at in range {
                     if self.timeline_row(ui, t, at) {
@@ -535,30 +574,28 @@ impl App {
 
     /// Returns whether the row was clicked.
     fn timeline_row(&self, ui: &mut Ui, t: &Timeline, at: usize) -> bool {
-        let line = match &t.rows[at] {
+        let line = match &t.rows.list[at] {
             Row::Day(date) => date.clone(),
             Row::Pause(minutes) => format!("No events for {minutes} min"),
             Row::Left(left) => {
-                let time = local_minute(*left).map(|t| t[11..].to_owned()).unwrap_or_default();
-                format!("You left here at {time}")
+                format!("You left here at {}", clock(*left))
             }
             Row::Events { record, first, count } => {
                 return self.event_row(ui, &t.records[*record], *first, *count, t.cursor == Some(at));
             }
         };
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), eframe::egui::Sense::hover());
-        let ink = if matches!(t.rows[at], Row::Left(_)) { theme::TEXT } else { theme::SECONDARY };
+        let ink = if matches!(t.rows.list[at], Row::Left(_)) { theme::TEXT } else { theme::SECONDARY };
         let from = rect.left_center() + vec2(space::S, 0.0);
         text(ui.painter(), from, &line, theme::ui_font(size::SMALL), ink, rect.width());
         false
     }
 
     fn event_row(&self, ui: &mut Ui, r: &Record, first: u64, count: usize, on: bool) -> bool {
-        let session =
-            self.doc.locate(&r.session).and_then(|(ws, _)| self.doc.workspaces[ws].session(&r.session));
+        let session = self.doc.locate(&r.session).map(|(_, s)| s);
         let name = session.map_or("Closed session", |s| s.name.as_str());
         let what = words(r, first, count);
-        let time = local_minute(r.at).map(|t| t[11..].to_owned()).unwrap_or_default();
+        let time = clock(r.at);
         let response = row(ui, ROW, on, || format!("{time} {name} {what}"), None);
         let rect = response.rect;
         if ui.is_rect_visible(rect) {
