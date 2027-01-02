@@ -57,6 +57,7 @@ pub struct Blocks {
     pub inspector: crate::app::inspector::Preferences,
     pub launch: crate::launch::Limits,
     pub peek: crate::app::canvas::peek::Preferences,
+    pub timeline: crate::timeline::Preferences,
 }
 
 impl Saved for Settings {

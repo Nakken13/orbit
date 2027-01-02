@@ -27,6 +27,7 @@
 | `src/app/{keyboard,status,widgets}.rs` | Keyboard owner; session states shown to the user; painting helpers |
 | `src/app/inspector.rs` | Panel about the selected session. `SLOTS` takes the sections of other features |
 | `src/app/composer/` | Starting several sessions: follows the queue (`mod`), its line and list (`panel`). Preparing them: entries and their problems (`entry`), places (`place`), folders, programs and memory looked up on threads (`facts`), the draft (`draft`), the dialog (`dialog`, `board`, `form`), what stays for the inspector (`texts`). Templates (`templates/`): the list (`browse`), the chosen one (`details`), saving (`save`), a file before it is added (`review`) |
+| `src/app/timeline.rs` | The history as a view: pages asked of the store, grouped rows, filters, clearing |
 | `src/app/mission/` | Mission Control: keys and actions (`mod`), filters and a stable order (`list`), drawing (`panel`) |
 | `src/app/controls/` | Buttons, fields, choices, menus, lists and parts of forms with all their states, and the ring of the keyboard |
 | `src/app/objects/` | What a kind of object draws and edits (`Face`, `Editor`), one file per kind; what the toolbar and the menus offer to make (`OFFERS`); the edited object (`editing`) |
@@ -176,7 +177,9 @@ does not know. The order of the fields matters only for speed. The history is ke
 limits are applied at start, then with the first event of each day and whenever the files are too large. They
 trust the clock: one set far ahead makes everything too old.
 
-The window does not start it yet: that comes with the view that can clear it and turn it off.
+The window starts it after the hub, unless its files are read only, and drops it after the sessions ended.
+`app/timeline.rs` asks for pages of 500 events, groups the tools of one session into one row and draws only the
+rows in view. When the user was away is kept in memory only.
 
 ### Reopening
 

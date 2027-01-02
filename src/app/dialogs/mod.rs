@@ -17,6 +17,7 @@ use super::composer::Templates;
 use super::controls::let_go;
 use super::insert::Draft;
 use super::mission::Mission;
+use super::timeline::Timeline;
 use super::widgets::{hint, panel};
 use super::{App, Msg};
 use crate::theme::{self, radius, size, space};
@@ -50,6 +51,7 @@ pub enum Dialog {
     Insert(Box<Draft>),
     Palette(Palette),
     Mission(Box<Mission>),
+    Timeline(Box<Timeline>),
     Settings(Tab),
     Worktrees(Box<Trees>),
     GroupFolder(String),
@@ -121,6 +123,7 @@ impl App {
             Dialog::Insert(d) => self.insert_dialog(ctx, d),
             Dialog::Palette(p) => self.palette(ctx, p),
             Dialog::Mission(m) => self.mission(ctx, m),
+            Dialog::Timeline(t) => self.timeline(ctx, t),
             Dialog::Settings(tab) => self.settings_dialog(ctx, tab),
             Dialog::Worktrees(t) => self.worktree_dialog(ctx, t),
             Dialog::Restore => self.restore_dialog(ctx),

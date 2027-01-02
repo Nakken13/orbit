@@ -16,6 +16,7 @@ mod resources;
 mod restore;
 mod session;
 mod shell;
+mod timeline;
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};

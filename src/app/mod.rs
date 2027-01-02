@@ -19,6 +19,7 @@ mod resources;
 mod restore;
 mod sessions;
 pub mod status;
+mod timeline;
 mod widgets;
 
 use std::collections::{HashMap, HashSet};
@@ -191,6 +192,9 @@ pub struct App {
     closed: Vec<(String, crate::model::Session)>,
     runs: u64,
     hub: Option<Arc<Hub>>,
+    /// The history of events. `None` when the files are not ours to write.
+    events: Option<crate::timeline::History>,
+    away: timeline::Away,
     git: GitCache,
     /// Started the first time the load is shown.
     load: Option<Monitor>,
@@ -321,6 +325,11 @@ impl App {
         if hub.is_none() {
             problems.push("Claude state detection is unavailable".into());
         }
+        let events = hub.clone().filter(|_| !read_only).and_then(|h| {
+            let preferences = settings.blocks.timeline.clone();
+            let started = crate::timeline::History::start(&dir, h, preferences, waker.clone());
+            started.map_err(|e| problems.push(format!("The history is not recorded: {e}"))).ok()
+        });
         let (tx, rx) = channel();
         let (saver, save_thread) = start_saver(dir.clone(), tx.clone(), ctx.clone());
         let mut app = Self {
@@ -341,6 +350,8 @@ impl App {
             closed: Vec::new(),
             runs: 0,
             hub,
+            events,
+            away: timeline::Away::new(),
             cli: CliState::Searching,
             searches: 0,
             searched: None,
@@ -585,6 +596,7 @@ impl App {
             }
             Action::NewNote => self.create_note(self.view_middle()),
             Action::Palette => self.dialog = Some(Dialog::palette(false)),
+            Action::Timeline => self.open_timeline(None),
             Action::SearchSessions => self.dialog = Some(Dialog::palette(true)),
             Action::NextAttention => {
                 let queue = self.queue();
@@ -723,6 +735,7 @@ impl eframe::App for App {
         // When eframe cannot draw, it keeps its input and brings it here again with what came since.
         let mut new = input.events.split_off(self.routed.min(input.events.len()));
         self.keep_order(ctx, &input.events, &mut new);
+        self.note_use(&new);
         let seen = std::mem::replace(&mut input.events, new);
         self.watch_peek(input);
         self.route_keyboard(ctx, input);
@@ -745,6 +758,7 @@ impl eframe::App for App {
                 t.set_cadence(NEVER);
             }
         }
+        self.history_problem();
         if self.ask_to_quit(ctx) && hidden {
             // The question is in the window.
             ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
@@ -842,6 +856,8 @@ impl eframe::App for App {
         let closing = self.closing.iter().filter_map(|e| e.term.as_deref()).collect();
         wait(closing, CLOSE_GRACE + Duration::from_millis(500));
         self.closing.clear();
+        // After the sessions ended: this writes the rest of their events.
+        self.events = None;
         if let Some(t) = self.save_thread.take() {
             let _ = t.join();
         }

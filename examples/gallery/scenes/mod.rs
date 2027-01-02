@@ -14,6 +14,7 @@ pub mod programs;
 mod shell;
 mod start;
 mod templates;
+mod timeline;
 
 use std::fs::File;
 use std::path::Path;
@@ -71,6 +72,7 @@ pub fn all() -> impl Iterator<Item = &'static Scene> {
         composer::SCENES,
         templates::SCENES,
         mission::SCENES,
+        timeline::SCENES,
         menus::SCENES,
         dialogs::SCENES,
         controls::SCENES,

@@ -16,8 +16,14 @@ impl App {
     pub(super) fn top_right(&mut self, ctx: &Context) {
         let opacity = self.opacity(ctx, "tools");
         strip(ctx, "tools", Align2::RIGHT_TOP, vec2(-bar::EDGE, bar::EDGE), opacity, |ui| {
-            // The history of events goes between them (`e12-timeline-panel`).
-            for (icon, action) in [(Icon::Search, Action::Palette), (Icon::Settings, Action::Settings)] {
+            let tools = [
+                (Icon::Search, Action::Palette),
+                (Icon::Clock, Action::Timeline),
+                (Icon::Settings, Action::Settings),
+            ];
+            // A narrow window has no room for it beside the counts; the shortcut and the palette stay.
+            let small = ctx.content_rect().width() < 800.0;
+            for (icon, action) in tools.into_iter().filter(|t| !small || t.1 != Action::Timeline) {
                 if icon_button(ui, icon, &self.tip(action)).clicked() {
                     self.actions.push(action);
                 }

@@ -189,7 +189,11 @@ fn each_bar_has_its_place() {
     assert_eq!(left.min, pos2(12.0, 12.0));
     assert_eq!((top.top(), top.center().x.round()), (12.0, window.center().x));
     assert_eq!(ui.bar("tools").right_top(), pos2(window.right() - 12.0, 12.0));
-    assert_eq!(ui.bar("tools").width(), 70.0, "search and settings, nothing for what does not exist yet");
+    assert_eq!(
+        ui.bar("tools").width(),
+        102.0,
+        "search, history and settings, nothing for what does not exist yet"
+    );
     let corner = ui.bar("minimap");
     assert_eq!(corner.max, window.max - vec2(12.0, 12.0));
     assert_eq!(corner.width(), 200.0);

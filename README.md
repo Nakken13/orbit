@@ -72,6 +72,10 @@ without `orbit-hook.exe`, Claude sessions run but report no state.
 - **Mission Control**: `Ctrl+Shift+E` lists every session of every workspace, the most urgent first. Filter it or
   type a name, then go to a session, peek at its screen, acknowledge or snooze. Rows do not move while you use the
   list: what is new is announced above it.
+- **History**: `Ctrl+Shift+T`, the top bar, the command palette or the menu of a terminal shows what happened: every session,
+  one project or one session. Filter by type, search by session name, click an event to go to its session. After
+  ten minutes away it marks where you left and counts what came since. It keeps event names and times only, and
+  is kept for 30 days, cleared or turned off in the same place.
 - **Inspector**: `Ctrl+Shift+O`, the header or the menu of a terminal shows its state and who reported it, last
   events, folder, branch, conversation, model and processes. Click a value to copy it.
 - **Corner panel**: minimap, zoom, and load, at the bottom right: by default CPU and memory of the computer and
@@ -111,6 +115,7 @@ without `orbit-hook.exe`, Claude sessions run but report no state.
 | Command palette | Ctrl+Shift+K |
 | Next session needing attention / queue | Ctrl+Shift+J / Ctrl+Shift+U |
 | Mission Control | Ctrl+Shift+E |
+| History | Ctrl+Shift+T |
 | Handle interventions | Ctrl+Shift+I |
 | Search sessions / find in terminal | Ctrl+Shift+F / Ctrl+Shift+H |
 | Previous view / next view | Ctrl+Shift+B / Ctrl+Shift+Y |

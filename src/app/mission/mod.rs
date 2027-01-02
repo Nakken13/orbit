@@ -240,7 +240,7 @@ impl App {
 
     /// Goes to a session. One in another workspace keeps a way back, because the history of views belongs to
     /// each workspace.
-    fn visit(&mut self, id: &str, go: impl FnOnce(&mut Self)) {
+    pub(super) fn visit(&mut self, id: &str, go: impl FnOnce(&mut Self)) {
         let Some((ws, _)) = self.doc.locate(id) else { return };
         let (from, other) = (self.view_token(), ws != self.doc.active);
         go(self);

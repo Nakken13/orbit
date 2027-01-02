@@ -75,6 +75,7 @@ actions! {
     Minimap Everywhere "Toggle minimap" "Ctrl+Shift+M",
     Settings Everywhere "Settings" "Ctrl+Shift+Comma",
     FocusMode Everywhere "Distraction-free mode" "Ctrl+Shift+X",
+    Timeline Everywhere "History" "Ctrl+Shift+T",
     Undo Everywhere "Undo layout change" "Ctrl+Z",
     Redo Everywhere "Redo layout change" "Ctrl+Y",
     GoLeft Everywhere "Go to left neighbour" "Ctrl+Shift+Home",
@@ -98,10 +99,7 @@ actions! {
 
 /// Defaults kept free for features that do not exist yet. A feature moves its line to the list above.
 #[cfg(test)]
-const RESERVED: &[(&str, Context, &str)] = &[
-    ("Prompt library", Context::Everywhere, "Ctrl+Shift+P"),
-    ("Timeline", Context::Everywhere, "Ctrl+Shift+T"),
-];
+const RESERVED: &[(&str, Context, &str)] = &[("Prompt library", Context::Everywhere, "Ctrl+Shift+P")];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Shortcut {

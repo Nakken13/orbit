@@ -153,6 +153,9 @@ impl App {
                     _ => Conversation::New(crate::platform::uuid_v4()),
                 };
                 let mut settings = None;
+                if let (Some(history), Some(folder)) = (&self.events, &s.cwd) {
+                    history.set_folder(&s.id, folder);
+                }
                 if let Some(hub) = &self.hub {
                     let expected = match &conversation {
                         Conversation::New(id) | Conversation::Resume(id) => Some(id.clone()),

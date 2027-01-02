@@ -152,6 +152,9 @@ impl App {
         }
         self.item(ui, Action::FocusTerminal);
         self.item(ui, Action::Inspector);
+        if self.chosen(ui, Action::Timeline) {
+            self.open_timeline(Some(id));
+        }
         if Entry::new("Rename").show(ui).clicked() {
             self.dialog = Some(Dialog::rename_session(&s));
         }
