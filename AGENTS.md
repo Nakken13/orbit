@@ -17,6 +17,7 @@ src/platform/   Windows: load, processes, notifications, shell
 src/git.rs      repository metadata, trust check, worktrees
 src/launch.rs   queue of sessions to start, limits, checks before a start
 src/letters.rs  letters that a reader cannot see
+src/markdown.rs Markdown as blocks of styled words; HTML stays text
 src/model.rs    workspaces, groups, templates, layout history
 src/objects/    canvas objects beside terminals: saved data
 src/persist.rs  versioned JSON, atomic replacement

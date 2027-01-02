@@ -10,17 +10,16 @@ use std::sync::{Arc, OnceLock};
 
 use eframe::egui::text::{LayoutJob, TextFormat};
 use eframe::egui::{
-    Color32, Context, CursorIcon, FontId, Galley, Id, Painter, Pos2, Rect, Sense, StrokeKind, Ui, Vec2, pos2,
-    vec2,
+    Context, CursorIcon, FontId, Galley, Id, Painter, Pos2, Rect, Sense, Ui, Vec2, pos2, vec2,
 };
 
+use super::checklist::paint_box;
 use super::note::{Draft, Level, level, sheet, title};
 use super::{Editor, Face};
 use crate::app::controls::Entry;
 use crate::app::widgets;
 use crate::app::{App, Msg};
 use crate::geometry::Point;
-use crate::icons::{self, Icon};
 use crate::markdown::{Block, Kind, Mark, Span, parse};
 use crate::objects::{Content, Document, Object, Text, TextSize, read};
 use crate::theme::{self, border, radius, size, space};
@@ -114,12 +113,15 @@ struct Words {
     at: Vec2,
     galley: Arc<Galley>,
     /// Which letters lead where.
-    links: Vec<(Range<usize>, String)>,
+    links: Vec<(Range<usize>, Arc<str>)>,
 }
 
 /// One block, laid out for one width.
 struct Piece {
     height: f32,
+    /// Where its words and its background begin.
+    indent: f32,
+    gap: f32,
     words: Vec<Words>,
     mark: Option<(Vec2, Mark)>,
 }
@@ -198,13 +200,14 @@ fn lay(p: &Painter, b: &Block, width: f32, zoom: f32) -> Piece {
         Kind::Item(mark) if !b.joined => Some((vec2(indent - STEP * zoom, gap), mark)),
         _ => None,
     };
-    Piece { height, words, mark }
+    Piece { height, indent, gap, words, mark }
 }
 
 fn draw(p: &Painter, b: &Block, piece: &Piece, origin: Pos2, width: f32, zoom: f32) {
     let line = |color| widgets::line(p.ctx(), border::NORMAL, color);
-    let indent = (f32::from(b.depth) + f32::from(b.quote)) * STEP * zoom;
-    let gap = if b.joined { 0.0 } else { space::S * zoom };
+    // The words of an item start one step further, after its mark.
+    let item = if matches!(b.kind, Kind::Item(_)) { STEP * zoom } else { 0.0 };
+    let (indent, gap) = ((piece.indent - item).max(0.0), piece.gap);
     for level in 0..b.quote {
         let x = origin.x + f32::from(level) * STEP * zoom + space::XS * zoom;
         p.vline(x, origin.y..=origin.y + piece.height, line(theme::SECONDARY));
@@ -240,11 +243,7 @@ fn draw(p: &Painter, b: &Block, piece: &Piece, origin: Pos2, width: f32, zoom: f
         Mark::Task(done) => {
             let side = Vec2::splat(letters.points() * 0.9);
             let r = Rect::from_min_size(middle - vec2(0.0, side.y / 2.0), side);
-            let edge = line(theme::TEXT);
-            p.rect(r, radius::MARK, Color32::TRANSPARENT, edge, StrokeKind::Inside);
-            if done {
-                icons::draw(p, Icon::Check, r, theme::TEXT);
-            }
+            paint_box(p, r, done, false);
         }
     }
 }
@@ -256,34 +255,41 @@ fn visible(p: &Painter, doc: &Document, all: &[Block], r: Rect, zoom: f32) -> Ve
     let (mut first, mut above) = pages(p.ctx(), |a| a.scrolls.get(&key).copied().unwrap_or_default());
     let height = |i: usize| lay(p, &all[i], r.width(), zoom).height / zoom;
     first = first.min(last);
-    while above < 0.0 && first > 0 {
-        first -= 1;
-        above += height(first);
-    }
-    above = above.max(0.0);
-    while first < last {
-        let h = height(first);
-        if above < h {
-            break;
+    let mut again = true;
+    let shown = loop {
+        while above < 0.0 && first > 0 {
+            first -= 1;
+            above += height(first);
         }
-        above -= h;
-        first += 1;
-    }
-    if first == last {
-        above = 0.0;
-    }
+        above = above.max(0.0);
+        while first < last {
+            let h = height(first);
+            if above < h {
+                break;
+            }
+            above -= h;
+            first += 1;
+        }
+        let mut y = r.top() - above * zoom;
+        let mut shown = Vec::new();
+        for (i, b) in all.iter().enumerate().skip(first) {
+            if y >= r.bottom() {
+                break;
+            }
+            let piece = lay(p, b, r.width(), zoom);
+            let next = y + piece.height;
+            shown.push((i, pos2(r.left(), y), piece));
+            y = next;
+        }
+        // Room left below the end: the page goes back down, as far as its beginning.
+        let room = r.bottom() - y;
+        if std::mem::take(&mut again) && room > 0.5 && (first, above) != (0, 0.0) {
+            above -= room / zoom;
+            continue;
+        }
+        break shown;
+    };
     pages(p.ctx(), |a| a.scrolls.insert(key, (first, above)));
-    let mut y = r.top() - above * zoom;
-    let mut shown = Vec::new();
-    for (i, b) in all.iter().enumerate().skip(first) {
-        if y >= r.bottom() {
-            break;
-        }
-        let piece = lay(p, b, r.width(), zoom);
-        let next = y + piece.height;
-        shown.push((i, pos2(r.left(), y), piece));
-        y = next;
-    }
     shown
 }
 
@@ -291,8 +297,9 @@ fn inside(r: Rect, zoom: f32) -> Rect {
     r.shrink(space::M * zoom)
 }
 
-fn near(r: Rect, zoom: f32) -> bool {
-    level(TextSize::Small, r.width(), zoom) == Level::Full
+/// Whether the letters of a page are large enough to be drawn.
+fn readable(zoom: f32) -> bool {
+    level(TextSize::Small, 0.0, zoom) == Level::Full
 }
 
 impl Face for Document {
@@ -302,7 +309,7 @@ impl Face for Document {
 
     fn paint(&self, p: &Painter, r: Rect, zoom: f32) {
         sheet(p, r, zoom, theme::RAISED);
-        let full = near(r, zoom);
+        let full = readable(zoom);
         let page = full.then(|| blocks(p.ctx(), self));
         let note = match &page {
             Some(Some(Ok(all))) => {
@@ -358,7 +365,7 @@ impl App {
         self.reveal(&id);
     }
 
-    /// A linked file is read once: this reads it again.
+    /// A linked file is read when it comes into view: this reads it again while it stays there.
     pub(in crate::app) fn document_menu(&mut self, ui: &mut Ui, id: &str) {
         let Some(Content::Document(doc @ Document::File { .. })) =
             self.doc.current().object(id).map(|o| &o.content)
@@ -372,18 +379,17 @@ impl App {
         }
     }
 
-    /// Scrolls the selected document under `p`. The wheel moves the canvas over any other.
-    pub(in crate::app) fn scroll_document(&mut self, p: Pos2, notches: f32) -> bool {
-        let chosen = self.selected().to_vec();
-        let camera = self.doc.current().camera;
-        let q = camera.to_world(Point { x: p.x.into(), y: p.y.into() });
-        let under = self.doc.current().objects.iter().find_map(|o| match &o.content {
-            Content::Document(doc) if chosen.contains(&o.id) && o.rect.contains(q) => Some(doc),
-            _ => None,
-        });
-        let Some(doc) = under.filter(|_| camera.zoom as f32 * size::BODY.points() >= 6.5) else {
+    /// Scrolls a selected document. The wheel moves the canvas over any other.
+    pub(in crate::app) fn scroll_document(&mut self, id: &str, notches: f32) -> bool {
+        if notches == 0.0 || !self.selected().iter().any(|s| s == id) {
+            return false;
+        }
+        let Some(Content::Document(doc)) = self.doc.current().object(id).map(|o| &o.content) else {
             return false;
         };
+        if !readable(self.doc.current().camera.zoom as f32) {
+            return false;
+        }
         let key = key(doc);
         pages(&self.ctx, |a| a.scrolls.entry(key).or_default().1 -= notches * TURN);
         self.ctx.request_repaint();
@@ -394,30 +400,31 @@ impl App {
     pub(in crate::app) fn link_pointed(&mut self, ui: &Ui, o: &Object, r: Rect, zoom: f32) {
         let Content::Document(doc) = &o.content else { return };
         let Some(pointer) = ui.input(|i| i.pointer.latest_pos()) else { return };
-        if !near(r, zoom) {
+        // Nothing is laid out again for a pointer that is on no words.
+        let inner = inside(r, zoom);
+        if !readable(zoom) || !inner.contains(pointer) {
             return;
         }
         let Some(Ok(all)) = blocks(ui.ctx(), doc) else { return };
-        let inner = inside(r, zoom);
         let p = ui.painter().with_clip_rect(inner.intersect(ui.clip_rect()));
         let found = visible(&p, doc, &all, inner, zoom)
             .into_iter()
             .find_map(|(_, at, piece)| piece.words.iter().find_map(|w| link_at(w, at + w.at, pointer)));
-        let Some((area, url)) = found.filter(|_| inner.contains(pointer)) else { return };
+        let Some((area, url)) = found else { return };
         // Without Ctrl the press is for the object: selecting and moving it.
         if !ui.input(|i| i.modifiers.command) {
-            ui.interact(area, ui.scope_id().with((&o.id, "link")), Sense::hover()).on_hover_text(&url);
+            ui.interact(area, ui.scope_id().with((&o.id, "link")), Sense::hover()).on_hover_text(&*url);
             return;
         }
         self.canvas.buttons.push(area);
         let press = ui.interact(area, ui.scope_id().with((&o.id, "link")), Sense::CLICK);
         let press = press.on_hover_cursor(CursorIcon::PointingHand);
-        if press.on_hover_text(&url).clicked() {
+        if press.on_hover_text(&*url).clicked() {
             self.open_web(&url);
         }
     }
 
-    fn open_web(&mut self, url: &str) {
+    pub(in crate::app) fn open_web(&mut self, url: &str) {
         let safe = crate::platform::shell::is_safe_url(url);
         if !safe {
             self.error("Only web links can be opened");
@@ -430,7 +437,7 @@ impl App {
 }
 
 /// The part of a link under the pointer, on one row, and where it leads.
-fn link_at(words: &Words, origin: Pos2, pointer: Pos2) -> Option<(Rect, String)> {
+fn link_at(words: &Words, origin: Pos2, pointer: Pos2) -> Option<(Rect, Arc<str>)> {
     let mut before = 0;
     for row in &words.galley.rows {
         let letters = &row.row.glyphs;

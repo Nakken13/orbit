@@ -15,6 +15,7 @@
 | `src/usage/` | Token counts from Claude Code transcripts: one line (`transcript`), all files (`index`), thread (`mod`) |
 | `src/git.rs`, `src/git/` | Repository metadata and worktrees. `trust`: rules judged from files. `checked`: the check before every question to Git. `run`: Git with a limit on time and output. `untracked`: files Git does not know. `query`: changes, diff, log, branches. `watch`: one thread that keeps the answers on screen up to date. `conflicts`: which sessions share a tree, and whether both edit. The same file is never claimed: file names do not cross the hook pipe |
 | `src/launch.rs` | Launch queue: whose turn it is, limits, checks before a start. Knows neither window nor processes |
+| `src/markdown.rs` | Markdown as blocks of styled words, for documents; HTML stays text, nothing is fetched |
 | `src/letters.rs` | Letters that a reader cannot see, for pasted, inserted and imported texts |
 | `src/recovery.rs` | What to reopen: last state and use of each session, the last choice, grouping by folder |
 | `src/geometry/` | World rectangles and camera (`mod`), level of `detail`, arrangements (`arrange`), snapping and equal gaps (`snap`), the next frame in a direction or in reading order (`neighbour`) |

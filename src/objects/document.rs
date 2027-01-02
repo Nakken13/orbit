@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use super::Text;
+use crate::platform::shell::is_network;
 
 /// Largest file that is read.
 pub const MAX_FILE: u64 = 2 * 1024 * 1024;
@@ -41,9 +42,7 @@ impl Document {
 /// The text of a file, or why it is not shown. For a worker thread: a disk can be slow.
 pub fn read(path: &Path) -> Result<String, &'static str> {
     // A path of the network is refused before it is touched: asking the server sends it the name of the user.
-    let start = path.as_os_str().as_encoded_bytes();
-    let network = matches!(start, [b'\\' | b'/', b'\\' | b'/', ..]);
-    if network || !path.is_absolute() {
+    if is_network(path) || !path.is_absolute() {
         return Err(NOT_LOCAL);
     }
     if !path.metadata().is_ok_and(|m| m.is_file()) {

@@ -166,6 +166,11 @@ pub fn open_url(url: &str) -> bool {
     is_safe_url(url) && shell_open(std::ffi::OsStr::new(url))
 }
 
+/// Whether a path names a server. Windows takes both signs, also mixed.
+pub fn is_network(path: &Path) -> bool {
+    matches!(path.as_os_str().as_encoded_bytes(), [b'\\' | b'/', b'\\' | b'/', ..])
+}
+
 pub fn is_safe_url(url: &str) -> bool {
     let lower = url.to_ascii_lowercase();
     (lower.starts_with("https://") || lower.starts_with("http://"))

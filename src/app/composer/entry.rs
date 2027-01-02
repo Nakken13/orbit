@@ -350,8 +350,7 @@ pub fn risks(kind: &Kind, args: &[String]) -> Vec<&'static str> {
     let (args, network) = match kind {
         Kind::Custom { program, args } => {
             let claude = Path::new(program).file_stem().is_some_and(|n| n.eq_ignore_ascii_case("claude"));
-            // Windows takes both signs, also mixed.
-            let network = program.replace('/', r"\").starts_with(r"\\");
+            let network = crate::platform::shell::is_network(Path::new(program));
             (if claude { args.as_slice() } else { &[] }, network)
         }
         _ if kind.is_claude() => (args, false),

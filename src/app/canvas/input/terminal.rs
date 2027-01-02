@@ -167,9 +167,7 @@ impl App {
 
     fn open_link(&mut self, id: &str, col: usize, row: usize) -> bool {
         let Some(url) = self.link_at(id, col, row) else { return false };
-        if !crate::platform::shell::open_url(&url) {
-            self.error("The link could not be opened");
-        }
+        self.open_web(&url);
         true
     }
 }

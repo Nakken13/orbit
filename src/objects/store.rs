@@ -66,6 +66,13 @@ pub enum Content {
     Unknown(Raw),
 }
 
+impl Content {
+    /// It names a file of this computer: it neither travels nor comes from outside.
+    pub fn is_linked_file(&self) -> bool {
+        matches!(self, Self::Document(Document::File { .. }))
+    }
+}
+
 impl Serialize for Content {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         match self {

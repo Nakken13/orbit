@@ -103,7 +103,7 @@ fn dragged_to(heights: &[f32], mut line: usize, y: f32) -> usize {
     line
 }
 
-fn paint_box(p: &Painter, r: Rect, done: bool, pointed: bool) {
+pub(super) fn paint_box(p: &Painter, r: Rect, done: bool, pointed: bool) {
     let fill = theme::alpha(theme::TEXT, if pointed { 0.2 } else { 0.0 });
     let edge = widgets::line(p.ctx(), border::NORMAL, theme::TEXT);
     p.rect(r, radius::MARK, fill, edge, StrokeKind::Inside);

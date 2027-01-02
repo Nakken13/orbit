@@ -188,7 +188,7 @@ impl Template {
             clear: g.clear,
         });
         // Nobody can tell what an unknown kind holds, and the path of a linked file says who saved it.
-        let local = |c: &Content| matches!(c, Content::Unknown(_) | Content::Document(Document::File { .. }));
+        let local = |c: &Content| matches!(c, Content::Unknown(_)) || c.is_linked_file();
         let known = self.objects.iter().filter(|o| !local(&o.content));
         let objects = known.map(|o| Thing {
             rect: o.rect,
@@ -268,8 +268,8 @@ impl Template {
         let mut left_out = 0;
         for o in file.objects {
             let group = group(o.group)?;
+            // A template from elsewhere must not choose which files of this computer are read.
             let content = match o.content {
-                // A template from elsewhere must not choose which files of this computer are read.
                 Content::Unknown(_) | Content::Document(Document::File { .. }) => {
                     left_out += 1;
                     continue;

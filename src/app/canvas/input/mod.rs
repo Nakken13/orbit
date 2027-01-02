@@ -439,7 +439,9 @@ impl App {
         if self.canvas.editor.is_some_and(|r| r.contains(p)) {
             return;
         }
-        if self.scroll_document(p, notches.y) {
+        if let Hit::Object(id) | Hit::Edge(id, _) = self.hit(p)
+            && self.scroll_document(&id, notches.y)
+        {
             return;
         }
         self.stop_flight();

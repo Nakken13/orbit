@@ -6,6 +6,7 @@ use super::App;
 use super::dialogs::Dialog;
 use crate::geometry::bounds;
 use crate::model::Item;
+use crate::objects::Content;
 use crate::objects::clip::{self, Refusal};
 
 impl App {
@@ -95,6 +96,14 @@ impl App {
                 return;
             }
         };
+        // Any program can write a copy: only a file that a canvas already shows is linked again.
+        let known: Vec<&Content> =
+            self.doc.workspaces.iter().flat_map(|w| &w.objects).map(|o| &o.content).collect();
+        let all = objects.len();
+        objects.retain(|o| !o.content.is_linked_file() || known.contains(&&o.content));
+        if objects.len() < all {
+            self.info("Linked files cannot be pasted: add them with Markdown file…");
+        }
         let Some(area) = bounds(objects.iter().map(|o| o.rect)) else { return };
         let to = self.doc.current().free_slot((area.w, area.h), middle);
         for o in &mut objects {

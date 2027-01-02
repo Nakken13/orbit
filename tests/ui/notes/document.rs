@@ -150,3 +150,47 @@ fn a_large_file_is_read_aside_and_only_what_is_in_view_is_laid_out() {
     }
     assert!(shows(&ui, "Start"), "not above the beginning");
 }
+
+#[test]
+fn a_paste_never_chooses_which_file_is_read() {
+    let mut ui = Ui::new();
+    let path = file(&ui, "# Mine");
+    let paste = |ui: &mut Ui, file: &PathBuf| {
+        let doc = Content::Document(Document::File { file: file.clone() });
+        let o = Object::new(doc, Rect::new(0.0, 0.0, 300.0, 200.0));
+        ui.app.test_clipboard = orbit::objects::clip::encode([&o].into_iter());
+        ui.key(Key::V, CTRL);
+    };
+    // Any program can write such a text there.
+    let secret = ui.dir.join("secret.env");
+    paste(&mut ui, &secret);
+    assert!(ui.app.doc.current().objects.is_empty());
+    ui.wait_text("Linked files cannot be pasted");
+    // One that is already on a canvas can be copied.
+    place(&mut ui, Document::File { file: path.clone() });
+    paste(&mut ui, &path);
+    assert_eq!(ui.app.doc.current().objects.len(), 2);
+}
+
+#[test]
+fn the_wheel_stops_where_the_page_ends() {
+    let mut ui = Ui::new();
+    let short = place(&mut ui, own("# Top\n\nlast"));
+    let p = ui.at(&short, 0.5, 0.5);
+    ui.click(p);
+    let before = ui.texts("Top");
+    ui.wheel(p, -5.0, Modifiers::NONE);
+    assert_eq!(ui.texts("Top"), before, "all of it shows already");
+
+    let mut ui = Ui::new();
+    let lines: String = (0..100).map(|n| format!("row {n}.\n\n")).collect();
+    let long = place(&mut ui, own(&lines));
+    let p = ui.at(&long, 0.5, 0.5);
+    ui.click(p);
+    for _ in 0..80 {
+        ui.wheel(p, -3.0, Modifiers::NONE);
+    }
+    let bottom = ui.at(&long, 0.5, 1.0).y;
+    let last = ui.texts("row 99.")[0].y;
+    assert!(bottom - last < 60.0, "the last line stays at the bottom: {}", bottom - last);
+}

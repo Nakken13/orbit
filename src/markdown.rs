@@ -1,6 +1,8 @@
 //! Markdown as blocks of styled words, for documents and later for prompts, previews and handoffs.
 //! Nothing is interpreted beyond this: HTML stays text, and an image is a link that is never fetched.
 
+use std::sync::Arc;
+
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 
 /// Longest words of one block, in bytes, and most lines of it: a longer one is cut into several, so that
@@ -10,6 +12,8 @@ pub const PIECE_LINES: usize = 40;
 /// Deepest quote or list that is still indented.
 pub const DEEPEST: u8 = 6;
 
+/// Longest address that is kept: a longer one is never opened.
+const ADDRESS: usize = 2048;
 /// Between the cells of a row.
 const CELL: char = '\t';
 
@@ -20,7 +24,21 @@ pub struct Span {
     pub italic: bool,
     pub struck: bool,
     pub code: bool,
-    pub link: Option<String>,
+    /// Shared by the spans of one link, which can be thousands.
+    pub link: Option<Arc<str>>,
+}
+
+impl Span {
+    /// Other words that look the same.
+    fn styled(&self, text: &str) -> Self {
+        let Self { bold, italic, struck, code, ref link, .. } = *self;
+        Self { text: text.to_owned(), bold, italic, struck, code, link: link.clone() }
+    }
+
+    fn looks_like(&self, o: &Self) -> bool {
+        (self.bold, self.italic, self.struck, self.code) == (o.bold, o.italic, o.struck, o.code)
+            && self.link == o.link
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,7 +83,7 @@ impl Block {
                 }
                 if !part.is_empty() {
                     let last = cells.len() - 1;
-                    cells[last].push(Span { text: part.to_owned(), ..span.clone() });
+                    cells[last].push(span.styled(part));
                 }
             }
         }
@@ -83,7 +101,7 @@ struct Reader {
     bold: usize,
     italic: usize,
     struck: usize,
-    links: Vec<String>,
+    links: Vec<Option<Arc<str>>>,
     head: bool,
     cell: usize,
     /// The block of a footnote is open and waits for its words.
@@ -129,10 +147,10 @@ impl Reader {
             while !rest.is_empty() {
                 let (take, full) = fitting(rest, PIECE - bytes, PIECE_LINES - lines);
                 if take > 0 {
-                    let text = rest[..take].to_owned();
+                    let text = &rest[..take];
                     bytes += take;
                     lines += text.matches('\n').count();
-                    piece.spans.push(Span { text, ..span.clone() });
+                    piece.spans.push(span.styled(text));
                     rest = &rest[take..];
                 }
                 if full || (take == 0 && bytes > 0) {
@@ -159,10 +177,10 @@ impl Reader {
             italic: self.italic > 0,
             struck: self.struck > 0,
             code,
-            link: self.links.last().cloned(),
+            link: self.links.last().cloned().flatten(),
         };
         if let Some(last) = b.spans.last_mut()
-            && (Span { text: String::new(), ..last.clone() }) == span
+            && last.looks_like(&span)
         {
             last.text.push_str(text);
             return;
@@ -224,13 +242,17 @@ impl Reader {
             Tag::Emphasis => self.italic += 1,
             Tag::Strong => self.bold += 1,
             Tag::Strikethrough => self.struck += 1,
-            Tag::Link { dest_url, .. } => self.links.push(dest_url.into_string()),
+            Tag::Link { dest_url, .. } => self.link(&dest_url),
             Tag::Image { dest_url, .. } => {
-                self.links.push(dest_url.into_string());
+                self.link(&dest_url);
                 self.write("Image: ", false);
             }
             _ => {}
         }
+    }
+
+    fn link(&mut self, address: &str) {
+        self.links.push((address.len() < ADDRESS).then(|| address.into()));
     }
 
     fn row(&mut self) {
@@ -290,6 +312,7 @@ pub fn parse(text: &str) -> Vec<Block> {
     let options = Options::ENABLE_TABLES
         | Options::ENABLE_TASKLISTS
         | Options::ENABLE_STRIKETHROUGH
+        // Without it a footnote would be taken for the address of a link, and not be shown.
         | Options::ENABLE_FOOTNOTES;
     let mut r = Reader::default();
     for event in Parser::new_ext(text, options) {
@@ -299,16 +322,12 @@ pub fn parse(text: &str) -> Vec<Block> {
             Event::Text(t) => r.write(&t, false),
             Event::Html(t) | Event::InlineHtml(t) => r.write(&t, false),
             Event::Code(t) => r.write(&t, true),
-            // Without this option a note would be taken for the address of a link, and not be shown.
             Event::FootnoteReference(name) => r.write(&format!("[^{name}]"), false),
             Event::SoftBreak => r.write(" ", false),
             Event::HardBreak => r.write("\n", false),
             Event::Rule => {
                 r.begin(Kind::Rule);
-                if let Some(mut b) = r.open.take() {
-                    b.spans.clear();
-                    r.blocks.push(b);
-                }
+                r.blocks.extend(r.open.take());
             }
             Event::TaskListMarker(done) => {
                 if let Some(b) = &mut r.open {
@@ -417,6 +436,17 @@ mod tests {
             let all: String = blocks.iter().map(words).collect();
             assert!(all.len() >= text.trim_matches(['`', '\n', ' ']).len() * 9 / 10);
         }
+    }
+
+    #[test]
+    fn a_link_is_kept_once_however_many_spans_it_has() {
+        let blocks = parse(&format!("[{}](https://example.com/a)", "a*b*".repeat(50)));
+        let links: Vec<_> = blocks[0].spans.iter().map(|s| s.link.clone().unwrap()).collect();
+        assert!(links.len() > 40);
+        assert!(links.iter().all(|l| std::sync::Arc::ptr_eq(l, &links[0])));
+        // One that could never be opened is not kept at all.
+        let long = parse(&format!("[a](https://example.com/{})", "x".repeat(3000)));
+        assert_eq!(long[0].spans[0].link, None);
     }
 
     #[test]
