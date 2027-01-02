@@ -48,6 +48,28 @@ Terminals run a small fixture, not Claude Code, whose own memory comes on top.
 - **Not measured**: long runs (hours), Claude Code's own memory, the real `orbit.exe` on a quiet machine.
   On 2026-12-23, on a busy one, it used 114 MB empty in one launch and 59 MB in another.
 
+## Rendering hotspots, checked on 2027-01-01 (no code changed)
+
+Commit `a7ab237`, other programs at 2-10% of the processor. Two valid runs per scenario, not the usual three.
+
+| Scenario | Figure | 2 runs | Budget | Brief's target |
+|---|---|---|---|---|
+| 10 flooding | frame processor time p99 | 5.10, 5.34 ms | 5.01 ms: over | < 8 ms: met |
+| 10 opening and closing | frame processor time p99 | 2.61, 2.35 ms | none | < 10 ms: met |
+| Camera over 10 | frame processor time p99 | 2.07, 2.27 ms | 1.99 ms: over | |
+| Typing | frame processor time p99 | 1.01, 1.14 ms | none | |
+| Empty | processor | 0.23, 0.27% | 0.16%: over | < 1%: met |
+| Empty | private memory | 87.6, 87.5 MB | 80 MB: over, as before | < 80 MB: not reached |
+
+- The 10.9 and 13.9 ms that opened this work were measured with the processor at 100% and with a bench fault
+  corrected since. Both targets being met, no cause was profiled and no code was changed.
+- **Not known:** whether the three excesses over budget (flooding, camera, empty processor) come from code added
+  after `fe27c05` or from background load. The old and new builds were never compared: no valid pair was
+  collected.
+- Read in the code, not measured: the near view mesh path of `src/terminal/render.rs` is only refactored since
+  `fe27c05`; terminals are created on a background thread; `src/platform/load.rs` asks for a repaint when the
+  machine's load changes, which could raise the processor time of an empty window in both versions.
+
 ## Moving objects, no valid run yet
 
 `bench drag 4 6 --runs 3` moves 200 selected objects out of 1000, beside 4 terminals. Measured on 2026-12-31,
