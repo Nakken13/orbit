@@ -102,6 +102,8 @@ enum Msg {
     WorktreeCreated(Result<PathBuf, String>),
     TemplateRead(PathBuf, Result<crate::model::Imported, String>),
     TemplateWritten(PathBuf, Result<(), String>),
+    /// A file chosen for a document, and where it goes.
+    Document(PathBuf, crate::geometry::Point),
     /// The file, the copy to keep when that is what failed, and why.
     SaveFailed(&'static str, Option<PathBuf>, String),
 }
@@ -241,6 +243,9 @@ pub struct App {
     /// Stands in for the system clipboard in tests, which must not touch the user's own.
     #[doc(hidden)]
     pub test_clipboard: Option<String>,
+    /// Records the links that would open in the browser, in tests.
+    #[doc(hidden)]
+    pub test_links: Option<Vec<String>>,
     /// Asks Windows whether it allows animations. Tests answer in its place.
     #[doc(hidden)]
     pub animations: fn() -> bool,
@@ -375,6 +380,7 @@ impl App {
             allow_close: false,
             clipboard: None,
             test_clipboard: None,
+            test_links: None,
             animations: crate::platform::animations_enabled,
             animated: true,
             focused: false,

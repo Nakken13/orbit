@@ -2,7 +2,7 @@
 
 use orbit::geometry::{Camera, Rect, point};
 use orbit::model::Group;
-use orbit::objects::{Checklist, Content, Note, Object, Text, TextSize};
+use orbit::objects::{Checklist, Content, Document, Note, Object, Text, TextSize};
 use orbit::settings::Action;
 
 use super::{SCENE, Scene, four, on_screen};
@@ -121,6 +121,30 @@ const NOTE_AT: Spot = Spot::World(120.0, 300.0);
 
 const PLAN_AT: Spot = Spot::World(X + 190.0, 180.0);
 
+const PAGE: &str = include_str!("../../../tests/fixtures/sample.md");
+
+/// Every element of a page, one that is written, and a file that is gone.
+fn documents(s: &mut Stage) {
+    let w = s.app.doc.current_mut();
+    let mut add = |doc: Document, rect: Rect| {
+        w.add_object(Object::new(Content::Document(doc), rect));
+    };
+    let own = |text: &str| Document::Own { text: Text::new(text).expect("short") };
+    add(own(PAGE), Rect::new(0.0, 0.0, 420.0, 640.0));
+    add(own("## Handoff\n\nWhat is done, and what is **left**."), Rect::new(460.0, 0.0, 320.0, 200.0));
+    // Not a path of anybody.
+    let gone = Document::File { file: r"C:\orbit-gallery\gone.md".into() };
+    add(gone, Rect::new(460.0, 240.0, 320.0, 140.0));
+}
+
+const LINK_AT: Spot = Spot::World(117.0, 118.0);
+const HANDOFF_AT: Spot = Spot::World(620.0, 120.0);
+const GONE_AT: Spot = Spot::World(620.0, 340.0);
+
+fn documents_and(steps: Vec<Step>) -> Vec<Step> {
+    notes_from(1.0).into_iter().chain([Step::Still, Step::Rest(300)]).chain(steps).collect()
+}
+
 pub const SCENES: &[Scene] = &[
     Scene { name: "objects", build: board, shows: "Decisions", ..SCENE },
     Scene {
@@ -230,6 +254,36 @@ pub const SCENES: &[Scene] = &[
         build: checklists,
         show: |_| checklists_and(vec![Step::Menu(LIST_AT)]),
         shows: "Turn into a note",
+        ..SCENE
+    },
+    Scene {
+        name: "documents",
+        build: documents,
+        show: |_| documents_and(vec![]),
+        shows: "Release plan",
+        ..SCENE
+    },
+    Scene { name: "documents-far", build: documents, show: |_| notes_from(0.3), shows: "Release", ..SCENE },
+    Scene {
+        name: "document-edit",
+        build: documents,
+        show: |_| documents_and(vec![Step::Twice(HANDOFF_AT), Step::Rest(300)]),
+        shows: "Release plan",
+        focused: true,
+        ..SCENE
+    },
+    Scene {
+        name: "document-menu",
+        build: documents,
+        show: |_| documents_and(vec![Step::Menu(GONE_AT)]),
+        shows: "Reload the file",
+        ..SCENE
+    },
+    Scene {
+        name: "document-link",
+        build: documents,
+        show: |_| documents_and(vec![Step::Point(LINK_AT), Step::Rest(300)]),
+        shows: "Release plan",
         ..SCENE
     },
     Scene {

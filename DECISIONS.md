@@ -27,3 +27,9 @@
    single key that has a shortcut (F2, or one that the user assigned). A preview needs cells of 6 points, 35%
    zoom with the default font as before: by the size of the card alone, previews would replace the overviews
    that name the state and its duration. Points, because the text of both has a fixed size in points.
+15. **`pulldown-cmark` reads Markdown** (MIT, default features off; with it `unicase`, MIT or Apache-2.0;
+   `bitflags` and `memchr` were there). A parser of our own for lists, tables, quotes and emphasis would be
+   hundreds of lines with cases of its own, and `comrak` renders HTML, which Orbit does not want. The release
+   `orbit.exe` grew by 227 KB, documents included (9,474,048 to 9,700,864 bytes). In a release build the crate
+   took 4 s to compile and its build script 33 s to compile and run, once, on a busy machine. It gives events,
+   not HTML: `src/markdown.rs` turns them into blocks, and HTML stays text.

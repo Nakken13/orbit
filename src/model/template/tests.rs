@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 use super::*;
 use crate::geometry::Rect;
 use crate::model::Kind;
-use crate::objects::{Checklist, Content, Text, TextSize};
+use crate::objects::{Checklist, Content, Document, Text, TextSize};
 
 const CONVERSATION: &str = "c3a1f0de-1111-4222-8333-444455556666";
 const SECRET: &str = "sk-very-secret";
@@ -323,6 +323,28 @@ mod files {
         let mut v = exported();
         v["sessions"][0]["prompt"] = json!("two\r\nlines and a heart \u{2764}\u{fe0f}");
         assert!(!import(&v).unwrap().cleaned, "nothing hidden was in it");
+    }
+
+    #[test]
+    fn a_document_travels_with_its_text_and_never_with_the_path_of_a_file() {
+        let mut w = project();
+        let own = Content::Document(Document::Own { text: Text::new("# Read me").unwrap() });
+        w.objects[0].content = own.clone();
+        let mut linked = w.objects[0].duplicate();
+        linked.content = Content::Document(Document::File { file: r"C:\Users\someone\plan.md".into() });
+        w.objects.push(linked);
+        let text = Template::capture("Shop", &w).export().unwrap();
+        assert!(!text.contains("someone"));
+
+        let mut v: Value = serde_json::from_str(&text).unwrap();
+        v["objects"][0]["content"]["text"] = json!("# Read\u{202e} me");
+        let mut foreign = v["objects"][0].clone();
+        foreign["content"] = json!({"kind": "document", "file": r"C:\secret.md"});
+        v["objects"].as_array_mut().unwrap().push(foreign);
+        let read = import(&v).unwrap();
+        assert_eq!((read.left_out, read.cleaned), (1, true));
+        assert_eq!(read.template.objects.last().unwrap().content, own);
+        assert!(read.template.objects.iter().all(|o| o.content != w.objects[w.objects.len() - 1].content));
     }
 
     #[test]

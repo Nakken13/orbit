@@ -189,6 +189,11 @@ pub const SEMIBOLD: &str = "semibold";
 pub fn ui_font(size: size::Size) -> FontId {
     FontId::proportional(size.points())
 }
+/// For code, in `points`: it follows the size of the letters around it.
+pub fn mono(points: f32) -> FontId {
+    FontId::new(points, FontFamily::Monospace)
+}
+
 pub fn semibold(size: size::Size) -> FontId {
     FontId::new(size.points(), FontFamily::Name(SEMIBOLD.into()))
 }

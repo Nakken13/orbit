@@ -1,6 +1,7 @@
 //! Plain text and sticky notes.
 
 mod checklist;
+mod document;
 
 use std::sync::Arc;
 use std::time::Duration;

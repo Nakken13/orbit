@@ -54,6 +54,11 @@ without `orbit-hook.exe`, Claude sessions run but report no state.
   write in it, Escape leaves. Its menu has six colors and three text sizes; a text without color lies on
   the canvas itself. Notes are selected, moved, copied and deleted like terminals. Copies leave terminals
   out; undo never brings one back. Notes are saved in clear text on this computer, at most 64 KB each.
+- **Documents**: double-click an empty place and choose Document to write Markdown, or Markdown file… to
+  show a file, which is read and never written. Headings, lists, task lists, emphasis, code, quotes, tables
+  and links are shown; anything else, HTML included, stays text, and no picture is fetched. Ctrl+click opens
+  a web link. The wheel scrolls the selected document. A file holds at most 2 MB, from a disk of this
+  computer; Reload the file, in its menu, reads it again. Templates keep written documents, not files.
 - **Checklists**: double-click an empty place and choose Checklist. The first line is the title; Enter adds an
   item, Backspace removes an empty one, and pasted lines become items, with their state when they are written
   `- [x]`. Click a box to check it, also without editing; while editing, `Ctrl+Enter` checks and `Alt+Up` or

@@ -195,6 +195,7 @@ impl App {
             self.begin_edit(id);
         }
         self.note_menu(ui, id);
+        self.document_menu(ui, id);
         self.item(ui, Action::Copy);
         self.item(ui, Action::Duplicate);
         self.item(ui, Action::Group);

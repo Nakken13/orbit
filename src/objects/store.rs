@@ -6,7 +6,7 @@ use std::time::SystemTime;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 use serde_json::value::RawValue;
 
-use super::{Checklist, Note};
+use super::{Checklist, Document, Note};
 use crate::geometry::Rect;
 use crate::platform::uuid_v4;
 
@@ -60,6 +60,7 @@ fn now() -> u64 {
 pub enum Content {
     Text(Note),
     Checklist(Checklist),
+    Document(Document),
     /// A kind of a later Orbit, or a form of a known kind that this one cannot read.
     #[serde(skip)]
     Unknown(Raw),

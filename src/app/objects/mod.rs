@@ -1,6 +1,7 @@
 //! Canvas objects on the screen. One file per kind of content.
 
 mod checklist;
+mod document;
 mod editing;
 mod note;
 mod unknown;
@@ -58,6 +59,8 @@ pub(super) const OFFERS: &[Offer] = &[
     Offer { label: "Note", bar: Some((Icon::Note, Action::NewNote)), make: App::create_note },
     Offer { label: "Text", bar: None, make: App::create_text },
     Offer { label: "Checklist", bar: None, make: App::create_checklist },
+    Offer { label: "Document", bar: None, make: App::create_document },
+    Offer { label: "Markdown file…", bar: None, make: App::pick_document },
     Offer { label: "Empty group", bar: None, make: App::create_group },
 ];
 
@@ -65,6 +68,7 @@ pub(super) fn face(content: &Content) -> &dyn Face {
     match content {
         Content::Text(note) => note,
         Content::Checklist(list) => list,
+        Content::Document(doc) => doc,
         Content::Unknown(raw) => raw,
     }
 }

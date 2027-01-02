@@ -149,6 +149,7 @@ impl App {
     pub(super) fn dialog_message(&mut self, m: Msg) {
         match (m, &mut self.dialog) {
             (Msg::Folders(key, dirs), _) => self.compose_folders(key, dirs),
+            (Msg::Document(path, at), _) => self.link_document(path, at),
             (Msg::Folder(Some(p)), Some(Dialog::New(n))) => n.folder = p.display().to_string(),
             (Msg::Folder(Some(p)), Some(Dialog::Templates(t))) => t.set_base(p.display().to_string()),
             (Msg::TemplateRead(path, r), _) => self.template_read(path, r),

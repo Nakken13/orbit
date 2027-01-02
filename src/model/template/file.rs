@@ -11,7 +11,7 @@ use crate::claude::hooks::check_extra;
 use crate::geometry::Rect;
 use crate::letters::hidden;
 use crate::model::{Group, Kind, Session};
-use crate::objects::{Checklist, Content, MAX_TEXT, Note, Object, Text};
+use crate::objects::{Checklist, Content, Document, MAX_TEXT, Note, Object, Text};
 
 /// Largest file that is read, in bytes.
 pub const MAX_FILE: usize = 4 << 20;
@@ -187,8 +187,9 @@ impl Template {
             sized: g.sized,
             clear: g.clear,
         });
-        // Nobody can tell what an unknown kind holds.
-        let known = self.objects.iter().filter(|o| !matches!(o.content, Content::Unknown(_)));
+        // Nobody can tell what an unknown kind holds, and the path of a linked file says who saved it.
+        let local = |c: &Content| matches!(c, Content::Unknown(_) | Content::Document(Document::File { .. }));
+        let known = self.objects.iter().filter(|o| !local(&o.content));
         let objects = known.map(|o| Thing {
             rect: o.rect,
             group: at(&o.group),
@@ -268,9 +269,14 @@ impl Template {
         for o in file.objects {
             let group = group(o.group)?;
             let content = match o.content {
-                Content::Unknown(_) => {
+                // A template from elsewhere must not choose which files of this computer are read.
+                Content::Unknown(_) | Content::Document(Document::File { .. }) => {
                     left_out += 1;
                     continue;
+                }
+                Content::Document(Document::Own { text }) => {
+                    let text = Text::new(&seen(text.as_str(), &mut cleaned)).ok_or(LONG)?;
+                    Content::Document(Document::Own { text })
                 }
                 Content::Text(note) => {
                     let text = Text::new(&seen(note.text.as_str(), &mut cleaned)).ok_or(LONG)?;

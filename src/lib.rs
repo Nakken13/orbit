@@ -10,6 +10,7 @@ pub mod git;
 pub mod icons;
 pub mod launch;
 pub mod letters;
+pub mod markdown;
 pub mod model;
 pub mod objects;
 pub mod persist;

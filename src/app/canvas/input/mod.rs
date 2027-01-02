@@ -439,6 +439,9 @@ impl App {
         if self.canvas.editor.is_some_and(|r| r.contains(p)) {
             return;
         }
+        if self.scroll_document(p, notches.y) {
+            return;
+        }
         self.stop_flight();
         if let Hit::Body(id) = self.hit(p)
             && self.active.as_ref() == Some(&id)

@@ -100,16 +100,36 @@ impl Face for Note {
     }
 
     fn editor(&self) -> Option<Box<dyn Editor>> {
-        Some(Box::new(Draft { text: self.text.as_str().to_owned(), kept: self.clone(), refused: false }))
+        let note = self.clone();
+        let make = move |text| Content::Text(Note { text, ..note.clone() });
+        let paper = tint(self.accent, theme::CANVAS, true);
+        Some(Draft::of(&self.text, paper, points(self.size), Box::new(make)))
     }
 }
 
-struct Draft {
+/// A text that is written in as it is.
+pub(super) struct Draft {
     text: String,
     /// The last one that was not too long.
-    kept: Note,
+    kept: Text,
+    paper: Color32,
+    letters: size::Size,
+    /// The content that holds this text.
+    make: Box<dyn Fn(Text) -> Content>,
     /// A paste was refused, and nobody has been told yet.
     refused: bool,
+}
+
+impl Draft {
+    pub(super) fn of(
+        text: &Text,
+        paper: Color32,
+        letters: size::Size,
+        make: Box<dyn Fn(Text) -> Content>,
+    ) -> Box<dyn Editor> {
+        let (kept, text) = (text.clone(), text.as_str().to_owned());
+        Box::new(Self { text, kept, paper, letters, make, refused: false })
+    }
 }
 
 /// Windows ends a line with two characters, and the first would stay as a letter that cannot be seen.
@@ -119,7 +139,7 @@ pub(super) fn plain_breaks(text: &str) -> String {
 
 impl Editor for Draft {
     fn show(&mut self, ui: &mut Ui, id: Id, r: Rect, zoom: f32) -> Result<Option<Content>, &'static str> {
-        sheet(ui.painter(), r, zoom, tint(self.kept.accent, theme::CANVAS, true));
+        sheet(ui.painter(), r, zoom, self.paper);
         ui.input_mut(|i| {
             i.events.retain_mut(|e| {
                 let Event::Paste(t) = e else { return true };
@@ -130,18 +150,18 @@ impl Editor for Draft {
             });
         });
         let before = TextEditState::load(ui.ctx(), id);
-        let letters = size::zoomed(points(self.kept.size), zoom);
+        let letters = size::zoomed(self.letters, zoom);
         let margin = Margin::same((space::S * zoom).round() as i8);
         if text_area(ui, id, r, &mut self.text, letters, margin, false, plain).response.changed() {
             let Some(text) = Text::new(&self.text) else {
-                self.text = self.kept.text.as_str().to_owned();
+                self.text = self.kept.as_str().to_owned();
                 if let Some(caret) = before {
                     caret.store(ui.ctx(), id);
                 }
                 return Err(TOO_LONG);
             };
-            self.kept.text = text;
-            return Ok(Some(Content::Text(self.kept.clone())));
+            self.kept = text.clone();
+            return Ok(Some((self.make)(text)));
         }
         if std::mem::take(&mut self.refused) { Err(TOO_LONG) } else { Ok(None) }
     }
@@ -152,7 +172,7 @@ fn look(content: &mut Content) -> Option<(&mut Option<u8>, &mut TextSize)> {
     match content {
         Content::Text(note) => Some((&mut note.accent, &mut note.size)),
         Content::Checklist(list) => Some((&mut list.accent, &mut list.size)),
-        Content::Unknown(_) => None,
+        Content::Document(_) | Content::Unknown(_) => None,
     }
 }
 
