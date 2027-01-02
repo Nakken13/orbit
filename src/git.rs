@@ -172,8 +172,10 @@ pub fn create_worktree(dir: &Path, branch: &str, trusted: bool) -> Result<PathBu
         Error::Untrusted => "Git does not recognise this folder as the repository Orbit checked".into(),
         e => e.to_string(),
     })?;
+    let filters = checked::checkout_filters(here).map_err(|e| e.to_string())?;
     // Without a time limit: a large checkout is slow, and ending it would leave half a worktree.
     let out = git
+        .args(filters)
         .args(["worktree", "add", "-b", branch, "--", &path.to_string_lossy()])
         .output()
         .map_err(|e| format!("Git could not start: {e}"))?;

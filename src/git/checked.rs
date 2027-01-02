@@ -240,23 +240,7 @@ impl Checked {
     /// `.gitattributes` chooses files for the filters that the user installed, such as `git-lfs`. Reading
     /// must not start them: files kept by such a filter then differ as soon as they are touched.
     fn disable_filters(&mut self) -> Result<(), Error> {
-        let out = self.run(MAX_NAMES, &["config", "--name-only", "-z", "--get-regexp", r"^filter\."])?;
-        let names = String::from_utf8_lossy(&out.bytes);
-        let mut drivers: Vec<&str> = names
-            .split_terminator('\0')
-            .filter_map(|key| Some(key.strip_prefix("filter.")?.rsplit_once('.')?.0))
-            .collect();
-        drivers.sort_unstable();
-        drivers.dedup();
-        // A name with `=` cannot be written on the command line. Code 1 means that there is no filter.
-        if out.truncated || out.code.is_none_or(|c| c > 1) || drivers.iter().any(|d| d.contains('=')) {
-            return Err(Error::Untrusted);
-        }
-        for driver in drivers {
-            for setting in ["clean=", "smudge=", "process=", "required=false"] {
-                self.filters.extend(["-c".to_owned(), format!("filter.{driver}.{setting}")]);
-            }
-        }
+        self.filters = filters_off(self.run(MAX_NAMES, FILTER_NAMES)?)?;
         Ok(())
     }
 
@@ -277,6 +261,43 @@ impl Checked {
     pub fn ask(&self, max: usize, args: &[&str]) -> Result<Output, Error> {
         self.run(max, args)?.success()
     }
+}
+
+/// Lists the settings that name content filters.
+const FILTER_NAMES: &[&str] = &["config", "--name-only", "-z", "--get-regexp", r"^filter\."];
+
+/// Settings that turn off every filter named in the answer to [`FILTER_NAMES`].
+fn filters_off(out: Output) -> Result<Vec<String>, Error> {
+    let names = String::from_utf8_lossy(&out.bytes);
+    let mut drivers: Vec<&str> = names
+        .split_terminator('\0')
+        .filter_map(|key| Some(key.strip_prefix("filter.")?.rsplit_once('.')?.0))
+        .collect();
+    drivers.sort_unstable();
+    drivers.dedup();
+    // A name with `=` cannot be written on the command line. Code 1 means that there is no filter.
+    if out.truncated || out.code.is_none_or(|c| c > 1) || drivers.iter().any(|d| d.contains('=')) {
+        return Err(Error::Untrusted);
+    }
+    let mut filters = Vec::new();
+    for driver in drivers {
+        for setting in ["clean=", "smudge=", "process=", "required=false"] {
+            filters.extend(["-c".to_owned(), format!("filter.{driver}.{setting}")]);
+        }
+    }
+    Ok(filters)
+}
+
+/// Settings for the checkout of a new worktree from `HEAD`. Git LFS asks the server that a committed
+/// `.lfsconfig` names, so with one no filter runs.
+pub(super) fn checkout_filters(root: &Path) -> Result<Vec<String>, Error> {
+    let deadline = Instant::now() + TIME_LIMIT;
+    let ask = |args: &[&str]| limited(pinned(root)?.args(args), Vec::new(), MAX_NAMES, deadline);
+    let tree = ask(&["ls-tree", "--name-only", "-z", "HEAD"])?;
+    let is_setting = |name: &[u8]| name.eq_ignore_ascii_case(b".lfsconfig");
+    // A list that could not be read in full counts as one that has the file.
+    let plain = tree.code == Some(0) && !tree.bytes.split(|&b| b == 0).any(is_setting);
+    if plain { Ok(Vec::new()) } else { filters_off(ask(FILTER_NAMES)?) }
 }
 
 /// Whether Git, looking for a repository in `folder`, could reach another computer. `modules` is where it

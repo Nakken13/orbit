@@ -627,6 +627,37 @@ fn a_repository_cannot_start_the_programs_of_the_user() {
     assert!(child.status.success(), "{}", String::from_utf8_lossy(&child.stdout));
 }
 
+/// Git LFS asks the server that a committed `.lfsconfig` names.
+#[test]
+fn a_committed_lfs_setting_keeps_filters_out_of_a_new_worktree() {
+    const CHILD: &str = "ORBIT_TEST_LFS";
+    if let Some(root) = std::env::var_os(CHILD) {
+        create_worktree(Path::new(&root), "new", false).unwrap();
+        return;
+    }
+    for (committed, runs) in [(None, true), (Some(".lfsconfig"), false), (Some(".LFSConfig"), false)] {
+        let repo = Repo::with(&[("a.txt", "one\n"), (".gitattributes", "*.txt filter=probe\n")]);
+        if let Some(name) = committed {
+            repo.commit("settings", &[(name, "[lfs]\n\turl = https://example.invalid/x\n")]);
+        }
+        let slashes = |p: &Path| p.display().to_string().replace('\\', "/");
+        let (marker, tool, settings) =
+            (repo.base.join("started"), repo.base.join("tool"), repo.base.join("settings"));
+        std::fs::write(&tool, format!("#!/bin/sh\necho smudge >> '{}'\ncat\n", slashes(&marker))).unwrap();
+        let text = format!("[filter \"probe\"]\n\tsmudge = sh {}\n\trequired = true\n", slashes(&tool));
+        std::fs::write(&settings, text).unwrap();
+        let child = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "a_committed_lfs_setting_keeps_filters_out_of_a_new_worktree"])
+            .env(CHILD, &repo.root)
+            .env("GIT_CONFIG_GLOBAL", &settings)
+            .output()
+            .unwrap();
+        assert!(child.status.success(), "{}", String::from_utf8_lossy(&child.stdout));
+        assert_eq!(marker.exists(), runs, "{committed:?}");
+        assert_eq!(std::fs::read_to_string(repo.base.join("demo-new/a.txt")).unwrap().trim(), "one");
+    }
+}
+
 /// Stands for a file on a network share: tells whether anyone opened it.
 struct Trap {
     name: String,
