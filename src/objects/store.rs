@@ -6,7 +6,7 @@ use std::time::SystemTime;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 use serde_json::value::RawValue;
 
-use super::{Checklist, Document, Note};
+use super::{Checklist, Document, Link, Note, Snippet};
 use crate::geometry::Rect;
 use crate::platform::uuid_v4;
 
@@ -61,6 +61,8 @@ pub enum Content {
     Text(Note),
     Checklist(Checklist),
     Document(Document),
+    Snippet(Snippet),
+    Link(Link),
     /// A kind of a later Orbit, or a form of a known kind that this one cannot read.
     #[serde(skip)]
     Unknown(Raw),
@@ -69,7 +71,7 @@ pub enum Content {
 impl Content {
     /// It names a file of this computer: it neither travels nor comes from outside.
     pub fn is_linked_file(&self) -> bool {
-        matches!(self, Self::Document(Document::File { .. }))
+        matches!(self, Self::Document(Document::File { .. }) | Self::Link(Link::File { .. }))
     }
 }
 

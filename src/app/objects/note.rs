@@ -1,5 +1,6 @@
 //! Plain text and sticky notes.
 
+use eframe::egui::text::LayoutJob;
 use eframe::egui::text_edit::TextEditState;
 use eframe::egui::{Color32, Event, Id, Margin, Painter, Rect, Ui, pos2};
 
@@ -114,6 +115,9 @@ pub(super) struct Draft {
     kept: Text,
     paper: Color32,
     letters: size::Size,
+    layout: fn(&str, size::Size, f32) -> LayoutJob,
+    /// Shown while nothing is written.
+    hint: &'static str,
     /// The content that holds this text.
     make: Box<dyn Fn(Text) -> Content>,
     /// A paste was refused, and nobody has been told yet.
@@ -126,9 +130,19 @@ impl Draft {
         paper: Color32,
         letters: size::Size,
         make: Box<dyn Fn(Text) -> Content>,
-    ) -> Box<dyn Editor> {
+    ) -> Box<Self> {
         let (kept, text) = (text.clone(), text.as_str().to_owned());
-        Box::new(Self { text, kept, paper, letters, make, refused: false })
+        Box::new(Self { text, kept, paper, letters, layout: plain, hint: "", make, refused: false })
+    }
+
+    /// With other letters than those of a note, and words to show while it is empty.
+    pub(super) fn with(
+        mut self: Box<Self>,
+        layout: fn(&str, size::Size, f32) -> LayoutJob,
+        hint: &'static str,
+    ) -> Box<Self> {
+        (self.layout, self.hint) = (layout, hint);
+        self
     }
 }
 
@@ -152,7 +166,14 @@ impl Editor for Draft {
         let before = TextEditState::load(ui.ctx(), id);
         let letters = size::zoomed(self.letters, zoom);
         let margin = Margin::same((space::S * zoom).round() as i8);
-        if text_area(ui, id, r, &mut self.text, letters, margin, false, plain).response.changed() {
+        let area = text_area(ui, id, r, &mut self.text, letters, margin, false, self.layout);
+        if self.text.is_empty() && !self.hint.is_empty() {
+            let (left, top) = (f32::from(margin.left), f32::from(margin.top));
+            let at = pos2(r.left() + left, r.top() + top + letters.points() * 0.7);
+            let font = theme::ui_font(letters);
+            line(ui.painter(), at, self.hint, font, theme::SECONDARY, r.width() - 2.0 * left);
+        }
+        if area.response.changed() {
             let Some(text) = Text::new(&self.text) else {
                 self.text = self.kept.as_str().to_owned();
                 if let Some(caret) = before {
@@ -172,7 +193,7 @@ fn look(content: &mut Content) -> Option<(&mut Option<u8>, &mut TextSize)> {
     match content {
         Content::Text(note) => Some((&mut note.accent, &mut note.size)),
         Content::Checklist(list) => Some((&mut list.accent, &mut list.size)),
-        Content::Document(_) | Content::Unknown(_) => None,
+        Content::Document(_) | Content::Snippet(_) | Content::Link(_) | Content::Unknown(_) => None,
     }
 }
 

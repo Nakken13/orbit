@@ -213,6 +213,8 @@ impl App {
         }
         self.note_menu(ui, id);
         self.document_menu(ui, id);
+        self.snippet_menu(ui, id);
+        self.link_menu(ui, id);
         self.item(ui, Action::Copy);
         self.item(ui, Action::Duplicate);
         self.item(ui, Action::Group);

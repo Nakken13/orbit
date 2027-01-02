@@ -2,7 +2,7 @@
 
 use orbit::geometry::{Camera, Rect, point};
 use orbit::model::Group;
-use orbit::objects::{Checklist, Content, Document, Note, Object, Text, TextSize};
+use orbit::objects::{Checklist, Content, Document, Link, Note, Object, Snippet, Text, TextSize};
 use orbit::settings::Action;
 
 use super::{SCENE, Scene, four, on_screen};
@@ -145,7 +145,88 @@ fn documents_and(steps: Vec<Step>) -> Vec<Step> {
     notes_from(1.0).into_iter().chain([Step::Still, Step::Rest(300)]).chain(steps).collect()
 }
 
+/// A snippet, a link, an empty one, and references to a file that is there, one that is gone and one of a
+/// server.
+fn references(s: &mut Stage) {
+    // On every Windows, and about nobody.
+    let file = std::path::PathBuf::from(r"C:\Windows\win.ini");
+    let w = s.app.doc.current_mut();
+    let mut add = |content: Content, rect: Rect| {
+        w.add_object(Object::new(content, rect));
+    };
+    let text = |t: &str| Text::new(t).expect("short");
+    let code = text("fn main() {\n    let total = items.iter().map(|i| i.price).sum::<u32>();\n}");
+    add(Content::Snippet(Snippet { code, language: "Rust".into() }), Rect::new(0.0, 0.0, 420.0, 200.0));
+    let web = |title: &str, url: &str| Content::Link(Link::Web { title: text(title), url: text(url) });
+    add(web("Dev server", "localhost:3000/admin"), Rect::new(460.0, 0.0, 280.0, 96.0));
+    add(web("", ""), Rect::new(460.0, 120.0, 280.0, 96.0));
+    let path = |p: std::path::PathBuf| Content::Link(Link::File { path: p });
+    add(path(file), Rect::new(0.0, 240.0, 300.0, 96.0));
+    // Not paths of anybody.
+    add(path(r"C:\orbit-gallery\gone.txt".into()), Rect::new(320.0, 240.0, 300.0, 96.0));
+    add(path(r"\\orbit-gallery\share\plan.txt".into()), Rect::new(0.0, 360.0, 300.0, 96.0));
+}
+
+const SNIPPET_AT: Spot = Spot::World(200.0, 120.0);
+const GONE_FILE_AT: Spot = Spot::World(420.0, 300.0);
+
+fn references_and(steps: Vec<Step>) -> Vec<Step> {
+    notes_from(1.0).into_iter().chain([Step::Still, Step::Rest(300)]).chain(steps).collect()
+}
+
 pub const SCENES: &[Scene] = &[
+    Scene {
+        name: "references",
+        build: references,
+        show: |_| references_and(vec![]),
+        shows: "Dev server",
+        ..SCENE
+    },
+    Scene { name: "references-far", build: references, show: |_| notes_from(0.3), shows: "Dev", ..SCENE },
+    Scene {
+        name: "reference-pointed",
+        build: references,
+        show: |_| references_and(vec![Step::Point(GONE_FILE_AT), Step::Rest(300)]),
+        shows: "Not found",
+        ..SCENE
+    },
+    Scene {
+        name: "reference-menu",
+        build: references,
+        show: |_| references_and(vec![Step::Menu(GONE_FILE_AT)]),
+        shows: "Copy path",
+        ..SCENE
+    },
+    Scene {
+        name: "snippet-edit",
+        build: references,
+        show: |_| references_and(vec![Step::Twice(SNIPPET_AT), Step::Rest(300)]),
+        shows: "fn main",
+        focused: true,
+        ..SCENE
+    },
+    Scene {
+        name: "link-edit",
+        build: references,
+        show: |_| references_and(vec![Step::Twice(Spot::World(600.0, 180.0)), Step::Rest(300)]),
+        shows: "Title, then the address",
+        focused: true,
+        ..SCENE
+    },
+    Scene {
+        name: "reference-offers",
+        build: references,
+        show: |_| references_and(vec![Step::Twice(Spot::World(600.0, 500.0)), Step::Rest(300)]),
+        shows: "Web link",
+        ..SCENE
+    },
+    Scene {
+        name: "snippet-menu",
+        build: references,
+        show: |_| references_and(vec![Step::Menu(SNIPPET_AT)]),
+        shows: "Copy code",
+        ..SCENE
+    },
     Scene { name: "objects", build: board, shows: "Decisions", ..SCENE },
     Scene {
         name: "objects-near",

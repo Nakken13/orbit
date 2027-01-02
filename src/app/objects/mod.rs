@@ -3,17 +3,21 @@
 mod checklist;
 mod document;
 mod editing;
+mod link;
 mod note;
+mod snippet;
 mod unknown;
 mod zoomed;
 
-use eframe::egui::{Id, Painter, Rect, Ui};
+use eframe::egui::{Id, Painter, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 
 use super::App;
+use super::controls::Button;
 use crate::geometry::Point;
 use crate::icons::Icon;
-use crate::objects::Content;
+use crate::objects::{Content, Object, TextSize};
 use crate::settings::Action;
+use crate::theme::space;
 pub(super) use editing::Editing;
 
 /// What a kind of object does on the canvas. The frame, the selection, moves and undo are the same
@@ -61,14 +65,48 @@ pub(super) const OFFERS: &[Offer] = &[
     Offer { label: "Checklist", bar: None, make: App::create_checklist },
     Offer { label: "Document", bar: None, make: App::create_document },
     Offer { label: "Markdown file…", bar: None, make: App::pick_document },
+    Offer { label: "Code snippet", bar: None, make: App::create_snippet },
+    Offer { label: "Web link", bar: None, make: App::create_link },
+    Offer { label: "File reference…", bar: None, make: App::pick_file_reference },
+    Offer { label: "Folder reference…", bar: None, make: App::pick_folder_reference },
     Offer { label: "Empty group", bar: None, make: App::create_group },
 ];
+
+/// Whether a card of small letters can be read, and has its controls.
+fn full(r: Rect, zoom: f32) -> bool {
+    note::level(TextSize::Small, r.width(), zoom) == note::Level::Full
+}
+
+/// A small button over the top right corner of an object, `place` from the right.
+fn corner(ui: &mut Ui, app: &mut App, r: Rect, place: usize, button: Button<'_>) -> bool {
+    const SIDE: f32 = 28.0;
+    let at = pos2(r.right() - space::XS - (place + 1) as f32 * SIDE, r.top() + space::XS);
+    let area = Rect::from_min_size(at, vec2(SIDE, SIDE));
+    if !r.contains_rect(area) {
+        return false;
+    }
+    app.canvas.buttons.push(area);
+    let mut over = ui.new_child(UiBuilder::new().max_rect(area).sense(Sense::hover()));
+    button.show(&mut over).clicked()
+}
 
 pub(super) fn face(content: &Content) -> &dyn Face {
     match content {
         Content::Text(note) => note,
         Content::Checklist(list) => list,
         Content::Document(doc) => doc,
+        Content::Snippet(snippet) => snippet,
+        Content::Link(link) => link,
         Content::Unknown(raw) => raw,
+    }
+}
+
+impl App {
+    /// The controls that only the object under the pointer shows.
+    pub(in crate::app) fn object_pointed(&mut self, ui: &mut Ui, o: &Object, r: Rect, zoom: f32) {
+        self.check_pointed(ui, o, r, zoom);
+        self.link_pointed(ui, o, r, zoom);
+        self.snippet_pointed(ui, o, r, zoom);
+        self.link_card_pointed(ui, o, r, zoom);
     }
 }

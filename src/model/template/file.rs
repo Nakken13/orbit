@@ -11,7 +11,7 @@ use crate::claude::hooks::check_extra;
 use crate::geometry::Rect;
 use crate::letters::hidden;
 use crate::model::{Group, Kind, Session};
-use crate::objects::{Checklist, Content, Document, MAX_TEXT, Note, Object, Text};
+use crate::objects::{Checklist, Content, Document, Link, MAX_TEXT, Note, Object, Snippet, Text};
 
 /// Largest file that is read, in bytes.
 pub const MAX_FILE: usize = 4 << 20;
@@ -270,7 +270,9 @@ impl Template {
             let group = group(o.group)?;
             // A template from elsewhere must not choose which files of this computer are read.
             let content = match o.content {
-                Content::Unknown(_) | Content::Document(Document::File { .. }) => {
+                Content::Unknown(_)
+                | Content::Document(Document::File { .. })
+                | Content::Link(Link::File { .. }) => {
                     left_out += 1;
                     continue;
                 }
@@ -281,6 +283,16 @@ impl Template {
                 Content::Text(note) => {
                     let text = Text::new(&seen(note.text.as_str(), &mut cleaned)).ok_or(LONG)?;
                     Content::Text(Note { text, ..note })
+                }
+                Content::Snippet(snippet) => {
+                    let code = Text::new(&seen(snippet.code.as_str(), &mut cleaned)).ok_or(LONG)?;
+                    let language = seen(&snippet.language, &mut cleaned);
+                    Content::Snippet(Snippet { code, language })
+                }
+                Content::Link(Link::Web { title, url }) => {
+                    let title = Text::new(&seen(title.as_str(), &mut cleaned)).ok_or(LONG)?;
+                    let url = Text::new(&seen(url.as_str(), &mut cleaned)).ok_or(LONG)?;
+                    Content::Link(Link::Web { title, url })
                 }
                 Content::Checklist(list) => {
                     let done: Vec<bool> = list.items().map(|(_, done)| done).collect();

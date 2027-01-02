@@ -59,6 +59,12 @@ without `orbit-hook.exe`, Claude sessions run but report no state.
   and links are shown; anything else, HTML included, stays text, and no picture is fetched. Ctrl+click opens
   a web link. The wheel scrolls the selected document. A file holds at most 2 MB, and network
   addresses are refused; Reload the file, in its menu, reads it again. Templates keep written documents, not files.
+- **Snippets, links and references**: double-click an empty place and choose Code snippet, Web link, File
+  reference… or Folder reference…. A snippet keeps code in fixed letters with a language label and a copy
+  button. A link is a title, then an address on the next line; only `http` and `https` open, and `localhost`
+  may be written alone. A reference opens a document, and only shows anything else, such as a program or a
+  script, in its folder. A file that is gone says so and can be given another place. Paths are saved in clear
+  text; a template file leaves them out.
 - **Checklists**: double-click an empty place and choose Checklist. The first line is the title; Enter adds an
   item, Backspace removes an empty one, and pasted lines become items, with their state when they are written
   `- [x]`. Click a box to check it, also without editing; while editing, `Ctrl+Enter` checks and `Alt+Up` or

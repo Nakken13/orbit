@@ -106,6 +106,10 @@ enum Msg {
     TemplateWritten(PathBuf, Result<(), String>),
     /// A file chosen for a document, and where it goes.
     Document(PathBuf, crate::geometry::Point),
+    /// A file or folder chosen for a reference: of this object, or of a new one there.
+    Reference(Option<String>, PathBuf, crate::geometry::Point),
+    /// What a thread found at a path to open, and whether only to show it.
+    Found(PathBuf, crate::objects::link::Found, bool),
     /// The file, the copy to keep when that is what failed, and why.
     SaveFailed(&'static str, Option<PathBuf>, String),
 }

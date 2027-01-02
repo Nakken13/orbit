@@ -431,6 +431,8 @@ pub fn says(ui: &Ui, id: &str) -> String {
         Content::Checklist(list) => list.to_note().text.as_str().to_owned(),
         Content::Document(orbit::objects::Document::Own { text }) => text.as_str().to_owned(),
         Content::Document(doc) => doc.title().to_owned(),
+        Content::Snippet(snippet) => snippet.code.as_str().to_owned(),
+        Content::Link(link) => link.title().to_owned(),
         Content::Unknown(raw) => raw.json().to_owned(),
     }
 }

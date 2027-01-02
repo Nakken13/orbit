@@ -2,6 +2,7 @@
 
 mod checklist;
 mod document;
+mod links;
 
 use std::sync::Arc;
 use std::time::Duration;

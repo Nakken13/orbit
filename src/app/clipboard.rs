@@ -102,7 +102,7 @@ impl App {
         let all = objects.len();
         objects.retain(|o| !o.content.is_linked_file() || known.contains(&&o.content));
         if objects.len() < all {
-            self.info("Linked files cannot be pasted: add them with Markdown file…");
+            self.info("Linked files cannot be pasted: add them from the canvas");
         }
         let Some(area) = bounds(objects.iter().map(|o| o.rect)) else { return };
         let to = self.doc.current().free_slot((area.w, area.h), middle);

@@ -44,8 +44,7 @@ impl App {
         } else {
             face(&o.content).paint(p, r, z);
             if pointed {
-                self.check_pointed(ui, o, r, z);
-                self.link_pointed(ui, o, r, z);
+                self.object_pointed(ui, o, r, z);
             }
         }
         let color = if pointed { theme::BORDER_HOVER } else { theme::BORDER };
