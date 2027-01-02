@@ -1101,6 +1101,19 @@ fn a_record_of_a_worktree_cannot_lead_outside_the_computer() {
 }
 
 #[test]
+fn a_link_where_the_new_worktree_goes_is_not_followed() {
+    let repo = Repo::with(&[("a.txt", "one\n")]);
+    // To a missing folder: whoever follows the link sees nothing there. No trap can stand here, because a
+    // look at a link that names a pipe in full does not open the pipe.
+    let folder = repo.base.join("demo-new");
+    junction(&folder, &repo.base.join("missing").display().to_string());
+    let refusal = create_worktree(&repo.root, "new", false).unwrap_err();
+    // Orbit's own refusal: Git was not started to find the folder taken.
+    assert!(refusal.ends_with("already exists") && !refusal.contains("fatal"), "{refusal}");
+    std::fs::remove_dir(&folder).unwrap();
+}
+
+#[test]
 fn ordinary_records_of_worktrees_are_listed_and_do_not_prevent_a_new_one() {
     let repo = Repo::with(&[("a.txt", "one\n")]);
     let list = || {

@@ -147,7 +147,8 @@ pub fn create_worktree(dir: &Path, branch: &str, trusted: bool) -> Result<PathBu
     }
     let root = &worktrees(dir)?.first().ok_or("No Git repository here")?.path.clone();
     let path = worktree_path(root, branch).ok_or("Unsupported repository location")?;
-    if path.exists() {
+    // Without following a link planted there, which could lead to another computer.
+    if std::fs::symlink_metadata(&path).is_ok() {
         return Err(format!("{} already exists", path.display()));
     }
     let here = root_of(dir).ok_or("No Git repository here")?;
