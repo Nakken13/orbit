@@ -24,7 +24,6 @@ use new_terminal::New;
 use palette::Palette;
 use worktree::Trees;
 
-pub use diagnostics::Diagnostics;
 pub use find::Find;
 pub use name::Naming;
 pub(super) use name::clean;
@@ -55,6 +54,7 @@ pub enum Dialog {
     Worktrees(Box<Trees>),
     GroupFolder(String),
     Restore,
+    Resources,
     /// Its entries are in `App::launch`, where they stay when it closes.
     Compose,
     Templates(Box<Templates>),
@@ -97,7 +97,6 @@ impl App {
         self.find_bar(ctx);
         let Some(mut d) = self.dialog.take() else {
             self.drawn_dialog = None;
-            self.diagnostics = None;
             return;
         };
         let kind = Some(std::mem::discriminant(&d));
@@ -125,6 +124,7 @@ impl App {
             Dialog::Settings(tab) => self.settings_dialog(ctx, tab),
             Dialog::Worktrees(t) => self.worktree_dialog(ctx, t),
             Dialog::Restore => self.restore_dialog(ctx),
+            Dialog::Resources => self.resources_dialog(ctx),
             Dialog::Compose => self.composer_dialog(ctx),
             Dialog::Templates(t) => self.templates_dialog(ctx, t),
             Dialog::GroupFolder(_) => {

@@ -12,6 +12,7 @@ mod look;
 mod mission;
 mod notes;
 mod prompts;
+mod resources;
 mod restore;
 mod session;
 mod shell;
@@ -85,7 +86,7 @@ impl Ui {
         // Reduced motion makes camera changes immediate and the tests deterministic.
         let settings = serde_json::json!({ "version": 1, "data": {
             "claude_path": fixture(), "reduced_motion": true, "snapping": false,
-            "notify_actions": false, "notify_finished": false
+            "notify_actions": false, "notify_finished": false, "warn_memory": false
         }});
         std::fs::write(dir.join("settings.json"), settings.to_string()).unwrap();
         dir

@@ -74,9 +74,12 @@ without `orbit-hook.exe`, Claude sessions run but report no state.
   list: what is new is announced above it.
 - **Inspector**: `Ctrl+Shift+O`, the header or the menu of a terminal shows its state and who reported it, last
   events, folder, branch, conversation, model and processes. Click a value to copy it.
-- **Corner panel**: minimap, zoom, and CPU, memory and GPU use of the computer, at the bottom right. Hide the
-  minimap or the load in Settings. In a small window, or over the terminal in use, it becomes one row, and Map opens
-  the minimap above it.
+- **Corner panel**: minimap, zoom, and load, at the bottom right: by default CPU and memory of the computer and
+  the private memory of all sessions. Choose the figures or hide them in Settings. In a small window, or over the
+  terminal in use, it becomes one row, and Map opens the minimap above it.
+- **Resources**: a click on the load shows the computer, Orbit, the sessions and the other programs apart, and
+  each session with its processes, to go to it or close it. A notice names the heaviest sessions when the
+  computer's memory passes a level, 90% by default. Orbit ends nothing by itself.
 - **Closing** a running terminal asks first and says what is lost, then lets the program exit before ending
   it. Reopen brings the terminal back until you quit Orbit, with a new process.
 - **Restarting**, from the menu of a terminal, waits for the old process to end. Claude resumes its

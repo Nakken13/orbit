@@ -161,7 +161,7 @@ fn the_load_can_be_hidden_in_settings() {
     ui.settle();
     assert_eq!(ui.texts("CPU").len(), 1);
     ui.app.trigger(Action::Settings);
-    ui.click_text("Show CPU, memory and GPU load");
+    ui.click_text("Show the load bar");
     ui.key(Key::Escape, Modifiers::NONE);
     ui.settle();
     assert!(!ui.app.dialog_open() && ui.texts("CPU").is_empty());
@@ -193,7 +193,7 @@ fn each_bar_has_its_place() {
     let corner = ui.bar("minimap");
     assert_eq!(corner.max, window.max - vec2(12.0, 12.0));
     assert_eq!(corner.width(), 200.0);
-    for part in ["100%", "CPU", "RAM", "GPU"] {
+    for part in ["100%", "CPU", "RAM", "Sess."] {
         assert!(corner.contains(ui.texts(part)[0]), "{part}");
     }
     assert!(ui.bar("toolbar").contains(ui.texts("Terminal")[0]));

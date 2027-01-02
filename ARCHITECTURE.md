@@ -42,6 +42,11 @@ only the load line and the open inspector, every 2 s, and the durations in view 
 every second for a minute, then every minute. It also draws the end of a snooze. Without them it draws
 nothing.
 
+Load and resources (`src/app/resources.rs`) are sampled on threads: the computer in `src/platform/load.rs`,
+Orbit and each session through its job object in `src/platform/process.rs`. Every 2 s while a figure is on
+screen, every 10 s when only the memory warning needs it or the window is minimized, never when both the bar and
+the warning are off.
+
 The level of a card (interactive, preview, overview) comes from the height of its text cells in physical
 pixels and from its size on screen (`src/geometry/detail.rs`), with a margin to leave a level. It is held
 while the camera or a gesture moves, then changes once.

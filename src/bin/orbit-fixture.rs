@@ -50,6 +50,8 @@ use orbit::platform::{filetime_now, is_uuid};
 use serde_json::{Map, Value, json};
 use windows_sys::Win32::System::Console::*;
 
+// The processes of `family` are meant to outlive what starts them.
+#[allow(clippy::zombie_processes)]
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let arg = |i: usize| args.get(i).map(String::as_str).unwrap_or_default();
@@ -164,6 +166,30 @@ fn main() {
                 i += 1;
                 std::thread::sleep(Duration::from_millis(number(1, 250)));
             }
+        }
+        // Three processes below this one: two children, and one whose parent ends.
+        "family" => {
+            let sleeper = || {
+                let mut c = std::process::Command::new(std::env::current_exe().unwrap());
+                c.args(["sleep", "600"]);
+                c
+            };
+            for _ in 0..2 {
+                writeln!(out, "child {}", sleeper().spawn().unwrap().id()).unwrap();
+            }
+            out.flush().unwrap();
+            let mut parent = std::process::Command::new(std::env::current_exe().unwrap());
+            parent.arg("orphan").status().unwrap();
+            writeln!(out, "family ready").unwrap();
+            out.flush().unwrap();
+            std::thread::sleep(Duration::from_secs(600));
+        }
+        // Starts a process and ends, which leaves it without a parent.
+        "orphan" => {
+            let mut c = std::process::Command::new(std::env::current_exe().unwrap());
+            let child = c.args(["sleep", "600"]).spawn().unwrap();
+            writeln!(out, "child {}", child.id()).unwrap();
+            out.flush().unwrap();
         }
         "exit" => std::process::exit(number(1, 0) as i32),
         "sleep" => std::thread::sleep(Duration::from_secs(number(1, 3600))),

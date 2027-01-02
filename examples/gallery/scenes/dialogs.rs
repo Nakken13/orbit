@@ -17,6 +17,9 @@ const ENDED: [Demo; 4] = [
     ("Build", "storefront", "main", Does::End),
 ];
 
+/// Long enough for the second sample, which gives the processor load.
+const SAMPLED: u64 = 2600;
+
 pub const SCENES: &[Scene] = &[
     Scene {
         name: "new",
@@ -34,6 +37,37 @@ pub const SCENES: &[Scene] = &[
         build: ten,
         show: |_| fit_then(Action::Settings),
         shows: "Zoom speed",
+        ..SCENE
+    },
+    Scene {
+        name: "resources",
+        build: ten,
+        show: |_| {
+            let mut steps = vec![Step::run(|s| s.app.fit_all()), Step::Still, Step::Rest(SAMPLED)];
+            steps.extend([Step::Click(Spot::Text("CPU")), Step::Still, Step::Rest(SAMPLED)]);
+            steps
+        },
+        shows: "Resources",
+        ..SCENE
+    },
+    Scene {
+        name: "memory-warning",
+        build: ten,
+        show: |_| {
+            let full = |s: &mut Stage| {
+                let load = &mut s.app.settings.blocks.load;
+                (load.warn_memory, load.warn_at) = (true, 1);
+                s.app.fit_all();
+            };
+            vec![Step::run(full), Step::Still, Step::Rest(SAMPLED)]
+        },
+        undo: || {
+            vec![Step::run(|s| {
+                s.app.settings.blocks.load.warn_memory = false;
+                s.app.dismiss_all();
+            })]
+        },
+        shows: "Computer memory is at",
         ..SCENE
     },
     Scene {

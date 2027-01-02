@@ -327,6 +327,10 @@ impl eframe::App for Window {
         self.stage.app.raw_input_hook(ctx, input);
     }
 
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        self.stage.app.logic(ctx, frame);
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.stage.app.ui(ui, frame);
@@ -348,12 +352,14 @@ pub fn run(scene: &'static Scene, base: PathBuf, views: Vec<View>) -> ! {
     // A copy, because the settings show its path, and that of the build is personal.
     let claude = base.join("claude.exe");
     std::fs::copy(crate::fixture(), &claude).unwrap();
-    let settings = Settings {
+    let mut settings = Settings {
         claude_path: Some(claude.display().to_string()),
         notify_actions: false,
         notify_finished: false,
         ..Settings::default()
     };
+    // The memory of the computer that captures must not add a notice to its images.
+    settings.blocks.load.warn_memory = false;
     std::fs::write(base.join("settings.json"), persist::encode(&settings).unwrap()).unwrap();
     let _held = (scene.files)(&base);
     let first = &views[0];

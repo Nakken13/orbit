@@ -22,7 +22,7 @@ use crate::claude::state::{AgentState, Confidence};
 use crate::geometry::{self as geo, Camera, Detail};
 use crate::icons::Icon;
 use crate::model::Session;
-use crate::platform::process::{load_percent, pid_usage};
+use crate::platform::process::Measure;
 use crate::settings::Action;
 use crate::theme::{self, bar, border, icon, size, space};
 
@@ -70,51 +70,16 @@ type Run = (String, u64);
 struct Sample {
     of: Run,
     at: Instant,
-    processes: usize,
-    /// Processor time of each process that could be read.
-    times: Vec<(u32, u64)>,
-    private_bytes: u64,
-    /// Percentage of the whole computer since the sample before, if there was one.
-    cpu: Option<f32>,
+    tree: Measure,
 }
 
 impl Sample {
-    fn take(of: Run, pids: &[u32]) -> Self {
-        let read = |pid: &u32| Some((*pid, pid_usage(*pid).filter(|u| u.private_bytes > 0)?));
-        let all: Vec<_> = pids.iter().filter_map(read).collect();
-        Self {
-            of,
-            at: Instant::now(),
-            processes: pids.len(),
-            times: all.iter().map(|(pid, u)| (*pid, u.cpu_time)).collect(),
-            private_bytes: all.iter().map(|(_, u)| u.private_bytes).sum(),
-            cpu: None,
-        }
-    }
-
     fn since(mut self, before: Option<&Self>) -> Self {
-        self.cpu = before
-            .filter(|b| b.of == self.of && !self.times.is_empty())
-            .map(|b| load_percent(busy(&b.times, &self.times), self.at.duration_since(b.at)));
+        if let Some(b) = before.filter(|b| b.of == self.of) {
+            self.tree = self.tree.since(Some(&b.tree), self.at.duration_since(b.at));
+        }
         self
     }
-
-    /// Says so when some processes could not be read: a sum with holes is not a total.
-    fn memory(&self) -> Option<String> {
-        let mb = self.private_bytes as f64 / 1_048_576.0;
-        let words = if mb < 1.0 { "Under 1 MB".to_owned() } else { format!("{mb:.0} MB") };
-        match self.times.len() {
-            0 => None,
-            read if read < self.processes => (mb >= 1.0).then(|| format!("At least {:.0} MB", mb.floor())),
-            _ => Some(words),
-        }
-    }
-}
-
-/// Processor time used between two readings. All the time of a new process is new.
-fn busy(before: &[(u32, u64)], now: &[(u32, u64)]) -> u64 {
-    let old = |pid| before.iter().find(|(p, _)| *p == pid).map_or(0, |(_, time)| *time);
-    now.iter().map(|(pid, time)| time.saturating_sub(old(*pid))).sum()
 }
 
 /// The end of a path, which tells folders apart, when the whole does not fit.
@@ -526,7 +491,7 @@ impl App {
             let (slot, ctx, of) = (self.inspector.sample.clone(), ctx.clone(), of.clone());
             self.inspector.asked = Some((of.clone(), Instant::now()));
             std::thread::spawn(move || {
-                let new = Sample::take(of, &pids);
+                let new = Sample { of, at: Instant::now(), tree: Measure::take(&pids) };
                 let mut slot = slot.lock();
                 *slot = Some(new.since(slot.as_ref()));
                 drop(slot);
@@ -565,14 +530,14 @@ fn process_facts(pid: Option<u32>, sample: Option<&Sample>) -> Vec<Fact> {
         _ => "Windows did not let Orbit read it",
     };
     // A load needs a second sample of what could be read.
-    let no_load = if sample.is_some_and(|s| !s.times.is_empty()) { soon } else { none };
+    let no_load = if sample.is_some_and(|s| s.tree.read() > 0) { soon } else { none };
     // A running session has a process: none means that the list could not be read.
-    let count = sample.map(|s| s.processes).filter(|n| *n > 0);
-    let load = sample.and_then(|s| Some(format!("{:.1}%", s.cpu?)));
+    let count = sample.map(|s| s.tree.processes).filter(|n| *n > 0);
+    let load = sample.and_then(|s| Some(format!("{:.1}%", s.tree.cpu?)));
     vec![
         Fact::new("Process ID", pid.map(|p| p.to_string()).ok_or(none)),
         Fact::new("Processes", count.map(|n| n.to_string()).ok_or(none)),
-        Fact::new("Memory", sample.and_then(Sample::memory).ok_or(none)),
+        Fact::new("Memory", sample.and_then(|s| s.tree.memory()).ok_or(none)),
         Fact::new("Processor", load.ok_or(no_load)),
     ]
 }
@@ -581,28 +546,11 @@ fn process_facts(pid: Option<u32>, sample: Option<&Sample>) -> Vec<Fact> {
 mod tests {
     use super::*;
 
-    fn sample(processes: usize, times: &[(u32, u64)], private_bytes: u64) -> Sample {
-        let of = ("a".into(), 1);
-        Sample { of, at: Instant::now(), processes, times: times.to_vec(), private_bytes, cpu: None }
-    }
-
-    #[test]
-    fn processor_time_counts_new_processes_and_never_goes_back() {
-        let before = [(1, 100), (2, 900)];
-        assert_eq!(busy(&before, &[(1, 130), (2, 900)]), 30);
-        assert_eq!(busy(&before, &[(1, 130)]), 30, "a process that ended does not hide the others");
-        assert_eq!(busy(&before, &[(1, 100), (3, 40)]), 40, "a process that started since");
-        assert_eq!(busy(&before, &[(1, 20)]), 0, "a number that Windows gave to another process");
-    }
-
-    #[test]
-    fn memory_is_a_total_only_when_every_process_was_read() {
-        let mb = 1 << 20;
-        assert_eq!(sample(1, &[(1, 0)], 84 * mb).memory().as_deref(), Some("84 MB"));
-        assert_eq!(sample(2, &[(1, 0)], 84 * mb).memory().as_deref(), Some("At least 84 MB"));
-        assert_eq!(sample(1, &[(1, 0)], 1000).memory().as_deref(), Some("Under 1 MB"));
-        assert_eq!(sample(2, &[], 0).memory(), None);
-        assert_eq!(sample(2, &[(1, 0)], 1000).memory(), None, "at least nothing is no figure");
+    /// `read` of the processes answer: this test process stands for them.
+    fn sample(processes: usize, read: usize) -> Sample {
+        let mut tree = Measure::take(&vec![std::process::id(); read]);
+        tree.processes = processes;
+        Sample { of: ("a".into(), 1), at: Instant::now(), tree }
     }
 
     #[test]
@@ -614,26 +562,22 @@ mod tests {
         let refused = Some("Windows did not let Orbit read it");
         assert_eq!(why(None, None), [stopped; 4]);
         assert_eq!(why(Some(1), None), [None, soon, soon, soon]);
-        assert_eq!(why(Some(1), Some(&sample(1, &[(1, 5)], 0))), [None, None, None, soon]);
-        assert_eq!(why(Some(1), Some(&sample(1, &[], 0))), [None, None, refused, refused]);
+        assert_eq!(why(Some(1), Some(&sample(1, 1))), [None, None, None, soon]);
+        assert_eq!(why(Some(1), Some(&sample(1, 0))), [None, None, refused, refused]);
         // A running session has one process at least: the list could not be read.
-        assert_eq!(why(Some(1), Some(&sample(0, &[], 0))), [None, refused, refused, refused]);
+        assert_eq!(why(Some(1), Some(&sample(0, 0))), [None, refused, refused, refused]);
     }
 
     #[test]
     fn a_load_needs_two_samples_of_the_same_run() {
-        let at = Instant::now();
-        let sample = |run, seconds, time| Sample {
-            of: ("a".into(), run),
-            at: at + Duration::from_secs(seconds),
-            ..sample(1, &[(1, time)], 1)
+        let first = sample(1, 1);
+        let later = |run| {
+            let s = sample(1, 1);
+            Sample { of: ("a".into(), run), at: first.at + Duration::from_secs(2), ..s }
         };
-        let cores = std::thread::available_parallelism().map_or(1, usize::from) as f32;
-        let first = sample(1, 0, 0);
-        assert_eq!(first.clone().since(None).cpu, None);
-        assert_eq!(sample(2, 2, 0).since(Some(&first)).cpu, None, "started again");
-        let load = sample(1, 2, 20_000_000).since(Some(&first)).cpu.unwrap();
-        assert!((load - 100.0 / cores).abs() < 0.1, "one core for two seconds: {load}");
+        assert_eq!(first.clone().since(None).tree.cpu, None);
+        assert_eq!(later(2).since(Some(&first)).tree.cpu, None, "started again");
+        assert!(later(1).since(Some(&first)).tree.cpu.is_some());
     }
 
     #[test]

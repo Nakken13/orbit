@@ -1,21 +1,11 @@
 //! Diagnostics tab of the settings.
 
-use std::time::{Duration, Instant};
-
 use eframe::egui::{Color32, Sense, Ui, pos2, vec2};
 
 use crate::app::App;
 use crate::app::widgets::{hint, text};
-use crate::platform::process::{Usage, load_percent, own_usage, pid_usage};
+use crate::platform::process::Measure;
 use crate::theme::{self, icon, size, space};
-
-/// Sampled only while the view is open.
-pub struct Diagnostics {
-    at: Instant,
-    own: Usage,
-    cpu: f32,
-    children: Vec<(String, usize, Usage, f32)>,
-}
 
 /// Line of the table. The columns have fixed widths, so each line can be a row of the list.
 fn table_line(ui: &mut Ui, name: &str, ink: Color32, cells: [String; 4]) {
@@ -31,21 +21,18 @@ fn table_line(ui: &mut Ui, name: &str, ink: Color32, cells: [String; 4]) {
 
 impl App {
     pub(super) fn diagnostics_tab(&mut self, ui: &mut Ui) {
-        let due = self.diagnostics.as_ref().is_none_or(|d| d.at.elapsed() >= Duration::from_secs(2));
-        if due {
-            self.sample();
-        }
-        ui.ctx().request_repaint_after(Duration::from_secs(2));
-        let Some(d) = &self.diagnostics else { return };
         let mb = |b: u64| format!("{:.0} MB", b as f64 / 1_048_576.0);
         table_line(ui, "", theme::MUTED, ["Processes", "Private", "Working set", "CPU"].map(Into::into));
-        let mut usage = |name: &str, processes: usize, u: &Usage, cpu: f32| {
-            let cells = [processes.to_string(), mb(u.private_bytes), mb(u.working_set), format!("{cpu:.1}%")];
+        let mut line = |name: &str, m: &Measure| {
+            let cpu = m.cpu.map_or("–".to_owned(), |c| format!("{c:.1}%"));
+            let cells = [m.processes.to_string(), mb(m.private_bytes), mb(m.working_set), cpu];
             table_line(ui, name, theme::SECONDARY, cells);
         };
-        usage("Orbit", 1, &d.own, d.cpu);
-        for (name, n, u, cpu) in &d.children {
-            usage(name, *n, u, *cpu);
+        if let Some(r) = self.reading() {
+            line("Orbit", &r.orbit);
+        }
+        for (name, m) in self.session_measures() {
+            line(&name, &m);
         }
         ui.separator();
         let mut times = self.frame_times.clone();
@@ -62,27 +49,5 @@ impl App {
         }
         hint(ui, format!("Data folder: {}", self.dir.display()));
         hint(ui, format!("Orbit {}", env!("CARGO_PKG_VERSION")));
-    }
-
-    fn sample(&mut self) {
-        let now = Instant::now();
-        let old = self.diagnostics.take();
-        let span = old.as_ref().map(|o| now.duration_since(o.at));
-        let percent = |new: u64, old: u64| span.map_or(0.0, |s| load_percent(new.saturating_sub(old), s));
-        let own = own_usage();
-        let mut children = Vec::new();
-        for s in self.doc.workspaces.iter().flat_map(|w| &w.sessions) {
-            let Some(t) = self.terminal(&s.id).filter(|t| t.pty().is_running()) else { continue };
-            let pids = t.pty().process_ids();
-            let mut u = Usage::default();
-            pids.iter().filter_map(|p| pid_usage(*p)).for_each(|x| u += x);
-            let before = old
-                .as_ref()
-                .and_then(|o| o.children.iter().find(|c| c.0 == s.name))
-                .map_or(u.cpu_time, |c| c.2.cpu_time);
-            children.push((s.name.clone(), pids.len(), u, percent(u.cpu_time, before)));
-        }
-        let cpu = percent(own.cpu_time, old.as_ref().map_or(own.cpu_time, |o| o.own.cpu_time));
-        self.diagnostics = Some(Diagnostics { at: now, own, cpu, children });
     }
 }

@@ -15,8 +15,6 @@ use windows_sys::Win32::System::Threading::GetSystemTimes;
 
 use super::wide;
 
-const INTERVAL: Duration = Duration::from_secs(2);
-
 /// Percentages from 0 to 100. `None` when Windows gives no value.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Load {
@@ -65,17 +63,16 @@ impl Monitor {
         Self { ask, latest, asked: None }
     }
 
-    /// Latest load and the time until it should be read again.
-    pub fn read(&mut self) -> (Load, Duration) {
-        let age = self.asked.map_or(INTERVAL, |t| t.elapsed());
-        let next = if age >= INTERVAL {
+    /// Asks for a new reading when the last one asked for is this old.
+    pub fn ask(&mut self, every: Duration) {
+        if self.asked.is_none_or(|t| t.elapsed() >= every) {
             self.asked = Some(Instant::now());
             let _ = self.ask.send(());
-            INTERVAL
-        } else {
-            INTERVAL - age
-        };
-        (*self.latest.lock(), next)
+        }
+    }
+
+    pub fn latest(&self) -> Load {
+        *self.latest.lock()
     }
 }
 
@@ -217,9 +214,10 @@ mod tests {
         let mut m = Monitor::start(move || {
             let _ = tx.send(());
         });
-        assert_eq!(m.read().0, Load::default());
+        assert_eq!(m.latest(), Load::default());
+        m.ask(Duration::from_secs(2));
         rx.recv_timeout(Duration::from_secs(20)).unwrap();
-        let load = m.read().0;
+        let load = m.latest();
         assert!(load.cpu.is_some() && load.memory.is_some_and(|p| p > 0), "{load:?}");
         assert!(load.memory_used < load.memory_total);
     }

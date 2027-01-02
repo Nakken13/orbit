@@ -298,9 +298,12 @@ impl App {
 
     /// Deletes sessions and objects, and offers to reopen the sessions.
     pub(super) fn close_items(&mut self, ids: &[String]) {
-        let w = self.doc.current();
-        let closed: Vec<_> =
-            ids.iter().filter_map(|id| Some((w.id.clone(), w.session(id)?.clone()))).collect();
+        // The list of resources closes sessions of any workspace.
+        let find = |id| {
+            let (ws, s) = self.doc.locate(id)?;
+            Some((self.doc.workspaces[ws].id.clone(), s.clone()))
+        };
+        let closed: Vec<_> = ids.iter().filter_map(|id| find(id)).collect();
         self.delete(ids);
         let words = match closed.as_slice() {
             [] => return,

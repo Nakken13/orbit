@@ -80,9 +80,6 @@ impl App {
             actions(ui, |ui| done = answer(ui, "Done", None));
             done
         });
-        if *tab != Tab::Diagnostics {
-            self.diagnostics = None;
-        }
         if *tab != Tab::Shortcuts {
             self.choice = None;
         }
@@ -101,7 +98,6 @@ impl App {
             if self.settings.claude_path != self.searched {
                 self.find_cli();
             }
-            self.diagnostics = None;
             return Outcome::Close;
         }
         Outcome::Keep

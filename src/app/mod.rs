@@ -15,6 +15,7 @@ pub(crate) mod inspector;
 mod keyboard;
 mod mission;
 mod objects;
+mod resources;
 mod restore;
 mod sessions;
 pub mod status;
@@ -234,7 +235,7 @@ pub struct App {
     /// Stands in for every attention count in tests, which cannot run that many sessions.
     #[doc(hidden)]
     pub test_counts: Option<usize>,
-    diagnostics: Option<dialogs::Diagnostics>,
+    resources: resources::Resources,
     inspector: inspector::Inspector,
     choice: Option<dialogs::Choice>,
     notices: Notices,
@@ -374,7 +375,7 @@ impl App {
             queue_open: false,
             filter: None,
             test_counts: None,
-            diagnostics: None,
+            resources: Default::default(),
             inspector: inspector::Inspector::default(),
             choice: None,
             notices: Notices::default(),
@@ -736,6 +737,7 @@ impl eframe::App for App {
         if self.frames == 0 {
             return;
         }
+        self.watch_resources(ctx);
         let hidden = ctx.input(|i| i.viewport().visible()) == Some(false);
         if hidden {
             self.advance(false);
@@ -801,7 +803,7 @@ impl eframe::App for App {
             }
         }
         self.frames += 1;
-        if self.diagnostics.is_some() {
+        if matches!(self.dialog, Some(Dialog::Settings(dialogs::Tab::Diagnostics))) {
             if self.frame_times.len() >= 240 {
                 self.frame_times.remove(0);
             }

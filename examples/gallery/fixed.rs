@@ -19,6 +19,9 @@ pub const AGES: std::ops::Range<u64> = 20..58;
 
 const SECONDS: &str = "42";
 const LOAD: [&str; 3] = ["23%", "58%", "11%"];
+/// Memory of all sessions.
+const AMOUNT: &str = "420 MB";
+const SHORT: &str = "420M";
 
 /// A text on screen, in points.
 pub struct Label {
@@ -34,18 +37,23 @@ pub fn apply(ctx: &Context) -> (Vec<Label>, bool) {
     layers.dedup();
     let corner = LayerId::new(Order::Middle, Id::unique("minimap"));
     let inspector = LayerId::new(Order::Middle, Id::unique("inspector"));
+    let dialog = LayerId::new(Order::Foreground, Id::unique("dialog"));
     let mut labels = Vec::new();
     let mut moved = false;
     for layer in layers {
         let shapes: Vec<_> =
             ctx.graphics(|g| g.get(layer).map(|l| l.all_entries().cloned().collect()).unwrap_or_default());
         let mut loads = LOAD.iter();
+        let resources =
+            shapes.iter().any(|s| matches!(&s.shape, Shape::Text(t) if t.galley.text() == "Resources"));
         for (i, mut clipped) in shapes.into_iter().enumerate() {
             let mut changed = false;
             texts(&mut clipped.shape, &mut |t| {
                 let text = t.galley.text();
                 let fact = fixed_fact(text).filter(|_| layer == inspector).map(str::to_owned);
-                if let Some(new) = fact.or_else(|| fixed_estimate(text)) {
+                // The figures of the list of resources are left-aligned, like these.
+                let fact = fact.or_else(|| fixed_resource(text).filter(|_| layer == dialog && resources));
+                if let Some(new) = fact.or_else(|| fixed_estimate(text)).or_else(|| fixed_warning(text)) {
                     let left = t.pos.x;
                     replace(ctx, t, new);
                     t.pos.x = left;
@@ -54,7 +62,9 @@ pub fn apply(ctx: &Context) -> (Vec<Label>, bool) {
                 let text = t.galley.text();
                 // The zoom value above has another size.
                 let small = t.galley.job.sections.first().is_some_and(|s| s.format.font_id.size < 12.0);
-                let new = if layer == corner {
+                let new = if layer == corner && small && is_short(text) {
+                    Some(SHORT.to_owned())
+                } else if layer == corner {
                     (small && is_load(text)).then(|| loads.next().map(|l| (*l).to_owned())).flatten()
                 } else {
                     fixed_age(text)
@@ -121,6 +131,32 @@ fn fixed_fact(text: &str) -> Option<&'static str> {
         t if t.len() > 2 && t.parse::<u32>().is_ok() => Some("12840"),
         _ => None,
     }
+}
+
+fn is_short(text: &str) -> bool {
+    text.strip_suffix(['M', 'G']).is_some_and(|n| n.parse::<f32>().is_ok())
+}
+
+/// The memory of the computer in its warning.
+fn fixed_warning(text: &str) -> Option<String> {
+    let (_, rest) = text.strip_prefix("Computer memory is at ")?.split_once('%')?;
+    Some(format!("Computer memory is at 92%{rest}"))
+}
+
+fn is_amount(text: &str) -> bool {
+    let number = |t: &str| t.parse::<f32>().is_ok();
+    text.strip_suffix(" MB").or_else(|| text.strip_suffix(" GB")).is_some_and(number)
+}
+
+/// A figure of the list of resources.
+fn fixed_resource(text: &str) -> Option<String> {
+    let new = match text {
+        t if t.contains(" of ") && t.ends_with('B') => "9.4 GB of 16.0 GB",
+        t if is_amount(t) => AMOUNT,
+        t if t.strip_suffix('%').is_some_and(|n| n.parse::<f32>().is_ok()) => "1.2%",
+        _ => return None,
+    };
+    Some(new.to_owned())
 }
 
 fn is_load(text: &str) -> bool {

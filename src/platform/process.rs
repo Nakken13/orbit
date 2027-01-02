@@ -150,3 +150,121 @@ pub fn pid_usage(pid: u32) -> Option<Usage> {
     let h = Handle::new(unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) })?;
     Some(usage_of(h.raw()))
 }
+
+/// Bytes in MB, or in GB from one of them on.
+pub fn amount(bytes: u64) -> String {
+    let mb = bytes as f64 / 1_048_576.0;
+    if mb < 1024.0 { format!("{mb:.0} MB") } else { format!("{:.1} GB", mb / 1024.0) }
+}
+
+/// Processes read together: a session with its children, or Orbit itself.
+#[derive(Clone, Debug, Default)]
+pub struct Measure {
+    /// How many there are, whether or not Windows let them be read.
+    pub processes: usize,
+    /// Processor time of each process that could be read.
+    times: Vec<(u32, u64)>,
+    pub private_bytes: u64,
+    pub working_set: u64,
+    /// Percentage of the whole computer since the measure before, if there was one.
+    pub cpu: Option<f32>,
+}
+
+impl Measure {
+    pub fn take(pids: &[u32]) -> Self {
+        let mut all = Self { processes: pids.len(), ..Self::default() };
+        for &pid in pids {
+            let Some(u) = pid_usage(pid).filter(|u| u.private_bytes > 0) else { continue };
+            all.times.push((pid, u.cpu_time));
+            all.private_bytes += u.private_bytes;
+            all.working_set += u.working_set;
+        }
+        all
+    }
+
+    /// How many processes could be read.
+    pub fn read(&self) -> usize {
+        self.times.len()
+    }
+
+    pub fn since(mut self, before: Option<&Self>, span: Duration) -> Self {
+        self.cpu = before
+            .filter(|_| !self.times.is_empty())
+            .map(|b| load_percent(busy(&b.times, &self.times), span));
+        self
+    }
+
+    /// Says so when some processes could not be read: a sum with holes is not a total.
+    pub fn memory(&self) -> Option<String> {
+        let mb = self.private_bytes as f64 / 1_048_576.0;
+        let words = if mb < 1.0 { "Under 1 MB".to_owned() } else { amount(self.private_bytes) };
+        match self.read() {
+            0 => None,
+            read if read < self.processes => (mb >= 1.0).then(|| format!("At least {:.0} MB", mb.floor())),
+            _ => Some(words),
+        }
+    }
+}
+
+/// Processor time used between two readings. All the time of a new process is new.
+fn busy(before: &[(u32, u64)], now: &[(u32, u64)]) -> u64 {
+    let old = |pid| before.iter().find(|(p, _)| *p == pid).map_or(0, |(_, time)| *time);
+    now.iter().map(|(pid, time)| time.saturating_sub(old(*pid))).sum()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn measure(processes: usize, times: &[(u32, u64)], private_bytes: u64) -> Measure {
+        Measure { processes, times: times.to_vec(), private_bytes, ..Measure::default() }
+    }
+
+    #[test]
+    fn processor_time_counts_new_processes_and_never_goes_back() {
+        let before = [(1, 100), (2, 900)];
+        assert_eq!(busy(&before, &[(1, 130), (2, 900)]), 30);
+        assert_eq!(busy(&before, &[(1, 130)]), 30, "a process that ended does not hide the others");
+        assert_eq!(busy(&before, &[(1, 100), (3, 40)]), 40, "a process that started since");
+        assert_eq!(busy(&before, &[(1, 20)]), 0, "a number that Windows gave to another process");
+    }
+
+    #[test]
+    fn memory_is_a_total_only_when_every_process_was_read() {
+        let mb = 1 << 20;
+        assert_eq!(measure(1, &[(1, 0)], 84 * mb).memory().as_deref(), Some("84 MB"));
+        assert_eq!(measure(2, &[(1, 0)], 84 * mb).memory().as_deref(), Some("At least 84 MB"));
+        assert_eq!(measure(1, &[(1, 0)], 1000).memory().as_deref(), Some("Under 1 MB"));
+        assert_eq!(measure(2, &[], 0).memory(), None);
+        assert_eq!(measure(2, &[(1, 0)], 1000).memory(), None, "at least nothing is no figure");
+    }
+
+    #[test]
+    fn amounts_change_unit_at_a_gigabyte() {
+        assert_eq!(amount(84 << 20), "84 MB");
+        assert_eq!(amount(3 << 29), "1.5 GB");
+    }
+
+    #[test]
+    fn a_load_needs_a_measure_before() {
+        let span = Duration::from_secs(2);
+        let first = measure(1, &[(1, 0)], 1);
+        assert_eq!(first.clone().since(None, span).cpu, None);
+        let cores = std::thread::available_parallelism().map_or(1, usize::from) as f32;
+        let load = measure(1, &[(1, 20_000_000)], 1).since(Some(&first), span).cpu.unwrap();
+        assert!((load - 100.0 / cores).abs() < 0.1, "one core for two seconds: {load}");
+        assert_eq!(measure(1, &[], 0).since(Some(&first), span).cpu, None, "nothing was read");
+    }
+
+    /// Run with `--release --ignored --nocapture`.
+    #[test]
+    #[ignore = "a timing, not a check"]
+    fn fifteen_sessions_of_ten_processes() {
+        let sessions = vec![vec![std::process::id(); 10]; 15];
+        let start = std::time::Instant::now();
+        for pids in &sessions {
+            assert_eq!(Measure::take(pids).read(), 10);
+        }
+        println!("150 processes in {:?}", start.elapsed());
+    }
+}
