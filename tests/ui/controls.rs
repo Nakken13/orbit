@@ -893,7 +893,8 @@ fn the_table_of_the_diagnostics_scrolls_line_by_line() {
     ui.click_text("Diagnostics");
     let header = ui.texts("Private")[0].y;
     let mut seen = std::collections::HashSet::new();
-    for step in 0..14 {
+    // More steps than a short path needs: a long data folder wraps and makes the page longer.
+    for step in 0..30 {
         assert_eq!(ui.cut_texts(), Vec::<String>::new(), "step {step}");
         let lines = |n: &&String| ui.texts(n).iter().any(|p| p.y >= header - 1.0 && p.x < 480.0);
         let shown: Vec<String> = names.iter().filter(lines).cloned().collect();
