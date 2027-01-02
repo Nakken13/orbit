@@ -1,6 +1,14 @@
+<p align="center">
+  <img src="assets/orbit-sessions.gif" alt="Fifteen sessions on the canvas say that nothing needs your attention, then turn into the ring of the Orbit logo" width="800">
+</p>
+
 # Orbit
 
-![Fifteen sessions on the canvas say that nothing needs your attention, then turn into the ring of the Orbit logo](assets/orbit-sessions.gif)
+[![Version](https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2FNakken13%2Forbit%2Fmain%2FCargo.toml&query=%24.package.version&label=version&color=blue)](./CHANGELOG.md)
+[![Checks](https://github.com/Nakken13/orbit/actions/workflows/checks.yml/badge.svg?branch=main)](https://github.com/Nakken13/orbit/actions/workflows/checks.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-yellow.svg)](./LICENSE)
+[![Platform: Windows](https://img.shields.io/badge/platform-Windows%2010%201809%2B-0078D4)](#build-and-run)
+[![Rust 1.95+](https://img.shields.io/badge/rust-1.95%2B-orange?logo=rust&logoColor=white)](#build-and-run)
 
 A native Windows workspace for running many terminals, in particular Claude Code sessions, on one
 zoomable canvas. Orbit shows which session needs you and why.
