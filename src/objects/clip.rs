@@ -33,7 +33,7 @@ impl Clip {
         let fits = |o: &Copied| match &o.content {
             Content::Unknown(raw) => raw.json().len() <= MAX_TEXT,
             Content::Text(_) | Content::Checklist(_) | Content::Document(_) => true,
-            Content::Snippet(_) | Content::Link(_) => true,
+            Content::Snippet(_) | Content::Link(_) | Content::Board(_) => true,
         };
         self.objects.len() <= MAX_COPIED && self.objects.iter().all(fits)
     }

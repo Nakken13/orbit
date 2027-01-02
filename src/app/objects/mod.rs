@@ -1,5 +1,6 @@
 //! Canvas objects on the screen. One file per kind of content.
 
+mod board;
 mod checklist;
 mod document;
 mod editing;
@@ -45,10 +46,22 @@ pub(super) trait Face {
 /// An edit in place. It lives as long as its object has the keyboard, and all it returns between its
 /// first and its last frame is one step to undo.
 pub(super) trait Editor {
+    /// The edit is over. Returns the content when it has to change once more.
+    fn finish(&mut self) -> Option<Content> {
+        None
+    }
+
+    /// What the last frame asks of the window, beyond its own object: run with the id of that object.
+    fn act(&mut self) -> Option<Act> {
+        None
+    }
+
     /// Draws in `r`, on the screen, the control that has the keyboard, under the name `id`. Returns
     /// the content when it has changed, or why a change was refused.
     fn show(&mut self, ui: &mut Ui, id: Id, r: Rect, zoom: f32) -> Result<Option<Content>, &'static str>;
 }
+
+pub(super) type Act = Box<dyn FnOnce(&mut App, &str)>;
 
 /// Something that the user can make on the canvas beside terminals. A kind adds its line to `OFFERS`, and
 /// the toolbar and the menu of a double click show it.
@@ -63,6 +76,7 @@ pub(super) const OFFERS: &[Offer] = &[
     Offer { label: "Note", bar: Some((Icon::Note, Action::NewNote)), make: App::create_note },
     Offer { label: "Text", bar: None, make: App::create_text },
     Offer { label: "Checklist", bar: None, make: App::create_checklist },
+    Offer { label: "Kanban board", bar: None, make: App::create_board },
     Offer { label: "Document", bar: None, make: App::create_document },
     Offer { label: "Markdown file…", bar: None, make: App::pick_document },
     Offer { label: "Code snippet", bar: None, make: App::create_snippet },
@@ -97,6 +111,7 @@ pub(super) fn face(content: &Content) -> &dyn Face {
         Content::Document(doc) => doc,
         Content::Snippet(snippet) => snippet,
         Content::Link(link) => link,
+        Content::Board(board) => board,
         Content::Unknown(raw) => raw,
     }
 }
@@ -108,5 +123,6 @@ impl App {
         self.link_pointed(ui, o, r, zoom);
         self.snippet_pointed(ui, o, r, zoom);
         self.link_card_pointed(ui, o, r, zoom);
+        self.board_pointed(ui, o, r, zoom);
     }
 }

@@ -433,6 +433,15 @@ pub fn says(ui: &Ui, id: &str) -> String {
         Content::Document(doc) => doc.title().to_owned(),
         Content::Snippet(snippet) => snippet.code.as_str().to_owned(),
         Content::Link(link) => link.title().to_owned(),
+        Content::Board(board) => board
+            .columns()
+            .iter()
+            .map(|c| {
+                let titles: Vec<_> = c.cards.iter().map(|c| c.title()).collect();
+                format!("{}:{}", c.name.as_str(), titles.join(","))
+            })
+            .collect::<Vec<_>>()
+            .join("|"),
         Content::Unknown(raw) => raw.json().to_owned(),
     }
 }
@@ -598,7 +607,8 @@ mod create {
 
     use super::*;
 
-    const FREE: Pos2 = pos2(1100.0, 650.0);
+    // High enough for the menu to open below the click.
+    const FREE: Pos2 = pos2(1100.0, 560.0);
 
     /// A terminal that no longer says "Opening", which would pass for the button "Open".
     fn ready(ui: &mut Ui) {

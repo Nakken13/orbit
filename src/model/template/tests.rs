@@ -3,7 +3,8 @@ use serde_json::{Value, json};
 use super::*;
 use crate::geometry::Rect;
 use crate::model::Kind;
-use crate::objects::{Checklist, Content, Document, Text, TextSize};
+use crate::objects::board::Card;
+use crate::objects::{Board, Checklist, Content, Document, Text, TextSize};
 
 const CONVERSATION: &str = "c3a1f0de-1111-4222-8333-444455556666";
 const SECRET: &str = "sk-very-secret";
@@ -364,6 +365,25 @@ mod files {
         let read = import(&v).unwrap();
         assert!(read.cleaned);
         assert_eq!(read.template.objects[0].content, Content::Checklist(list));
+    }
+
+    #[test]
+    fn a_board_comes_back_without_what_nobody_sees() {
+        let mut w = project();
+        let mut board = Board::default();
+        board.insert(0, 0, Card { text: Text::new("Ship").unwrap() });
+        w.objects[0].content = Content::Board(board.clone());
+        let text = Template::capture("Shop", &w).export().unwrap();
+        let read = Template::import(&text).unwrap();
+        assert_eq!((read.left_out, read.cleaned), (0, false));
+        assert_eq!(read.template.objects[0].content, Content::Board(board.clone()));
+
+        let mut v: Value = serde_json::from_str(&text).unwrap();
+        v["objects"][0]["content"]["columns"][0]["name"] = json!("To\u{200b} do");
+        v["objects"][0]["content"]["columns"][0]["cards"][0]["text"] = json!("Sh\u{202e}ip");
+        let read = import(&v).unwrap();
+        assert!(read.cleaned);
+        assert_eq!(read.template.objects[0].content, Content::Board(board));
     }
 
     #[test]

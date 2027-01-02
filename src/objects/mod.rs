@@ -1,5 +1,6 @@
 //! Canvas objects beside terminals. One file per kind of content.
 
+pub mod board;
 mod checklist;
 pub mod clip;
 mod document;
@@ -8,6 +9,7 @@ mod note;
 mod snippet;
 mod store;
 
+pub use board::Board;
 pub use checklist::{Checklist, item};
 pub use document::{Document, MAX_FILE, read};
 pub use link::Link;

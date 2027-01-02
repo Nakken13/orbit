@@ -193,7 +193,8 @@ fn look(content: &mut Content) -> Option<(&mut Option<u8>, &mut TextSize)> {
     match content {
         Content::Text(note) => Some((&mut note.accent, &mut note.size)),
         Content::Checklist(list) => Some((&mut list.accent, &mut list.size)),
-        Content::Document(_) | Content::Snippet(_) | Content::Link(_) | Content::Unknown(_) => None,
+        Content::Document(_) | Content::Snippet(_) | Content::Link(_) => None,
+        Content::Board(_) | Content::Unknown(_) => None,
     }
 }
 

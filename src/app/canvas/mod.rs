@@ -161,6 +161,7 @@ impl App {
             }
         }
         self.paint_groups(&p, area, self.enlarged());
+        self.carry_card(ui);
         self.end_hidden_rename();
         self.go_where_pressed(ui, &shown);
         if self.canvas.editor.is_none() {

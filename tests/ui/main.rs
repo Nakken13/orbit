@@ -1,6 +1,7 @@
 //! Drives the real application with synthetic window input and real pseudoconsoles, without a
 //! window. Uses its own data directory and clipboard, and never starts Claude Code.
 
+mod board;
 mod canvas;
 mod card;
 mod composer;

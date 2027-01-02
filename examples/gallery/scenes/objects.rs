@@ -1,8 +1,10 @@
 //! Objects beside terminals: in groups, selected, edited, and what makes or deletes them.
 
+use eframe::egui::Key;
 use orbit::geometry::{Camera, Rect, point};
 use orbit::model::Group;
-use orbit::objects::{Checklist, Content, Document, Link, Note, Object, Snippet, Text, TextSize};
+use orbit::objects::board::Card;
+use orbit::objects::{Board, Checklist, Content, Document, Link, Note, Object, Snippet, Text, TextSize};
 use orbit::settings::Action;
 
 use super::{SCENE, Scene, four, on_screen};
@@ -174,7 +176,74 @@ fn references_and(steps: Vec<Step>) -> Vec<Step> {
     notes_from(1.0).into_iter().chain([Step::Still, Step::Rest(300)]).chain(steps).collect()
 }
 
+/// A board in use, and one with a column that holds more than shows.
+fn kanban(s: &mut Stage) {
+    let w = s.app.doc.current_mut();
+    let filled = |columns: [&[&str]; 3]| {
+        let mut board = Board::default();
+        for (column, cards) in columns.into_iter().enumerate() {
+            for card in cards {
+                let text = Text::new(card).expect("short");
+                board.insert(column, usize::MAX, Card { text });
+            }
+        }
+        Content::Board(board)
+    };
+    let work = filled([
+        &[
+            "Freeze the search index\nBefore the sale begins.",
+            "Überprüfen: 日本語, emoji 🚀",
+            "A title that is much too long for the width of one column of this board",
+        ],
+        &["Merge the checkout flow\n- [x] Tests pass\n- [x] Review\n- [ ] Merge"],
+        &["Tell support\nThe new address form ships Friday.\n- [x] Write the note"],
+    ]);
+    w.add_object(Object::new(work, Rect::new(0.0, 0.0, 600.0, 360.0)));
+    let many: Vec<String> = (1..=40).map(|i| format!("Step {i}")).collect();
+    let many: Vec<&str> = many.iter().map(String::as_str).collect();
+    let long = filled([&many, &[], &[""]]);
+    w.add_object(Object::new(long, Rect::new(640.0, 0.0, 480.0, 300.0)));
+}
+
+/// On the empty part of the middle column of the first board.
+const BOARD_AT: Spot = Spot::World(300.0, 250.0);
+
+fn kanban_and(steps: Vec<Step>) -> Vec<Step> {
+    notes_from(1.0).into_iter().chain([Step::Still, Step::Rest(300)]).chain(steps).collect()
+}
+
+fn kanban_open(steps: Vec<Step>) -> Vec<Step> {
+    let open = [Step::Twice(BOARD_AT), Step::Rest(300)];
+    kanban_and(open.into_iter().chain(steps).collect())
+}
+
 pub const SCENES: &[Scene] = &[
+    Scene { name: "board", build: kanban, show: |_| kanban_and(vec![]), shows: "To do", ..SCENE },
+    Scene { name: "board-far", build: kanban, show: |_| notes_from(0.3), shows: "40", ..SCENE },
+    Scene {
+        name: "board-open",
+        build: kanban,
+        show: |_| kanban_open(vec![Step::Press(Key::ArrowDown), Step::Rest(300)]),
+        shows: "Enter opens",
+        focused: true,
+        ..SCENE
+    },
+    Scene {
+        name: "board-card",
+        build: kanban,
+        show: |_| kanban_open(vec![Step::Press(Key::ArrowDown), Step::Press(Key::Enter), Step::Rest(300)]),
+        shows: "Card title",
+        focused: true,
+        ..SCENE
+    },
+    Scene {
+        name: "board-remove",
+        build: kanban,
+        show: |_| kanban_open(vec![Step::Press(Key::Delete), Step::Rest(300)]),
+        shows: "Move 3 cards",
+        focused: true,
+        ..SCENE
+    },
     Scene {
         name: "references",
         build: references,

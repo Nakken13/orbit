@@ -11,7 +11,8 @@ use crate::claude::hooks::check_extra;
 use crate::geometry::Rect;
 use crate::letters::hidden;
 use crate::model::{Group, Kind, Session};
-use crate::objects::{Checklist, Content, Document, Link, MAX_TEXT, Note, Object, Snippet, Text};
+use crate::objects::board::{Card, Column};
+use crate::objects::{Board, Checklist, Content, Document, Link, MAX_TEXT, Note, Object, Snippet, Text};
 
 /// Largest file that is read, in bytes.
 pub const MAX_FILE: usize = 4 << 20;
@@ -293,6 +294,16 @@ impl Template {
                     let title = Text::new(&seen(title.as_str(), &mut cleaned)).ok_or(LONG)?;
                     let url = Text::new(&seen(url.as_str(), &mut cleaned)).ok_or(LONG)?;
                     Content::Link(Link::Web { title, url })
+                }
+                Content::Board(board) => {
+                    let mut text = |t: &Text| Text::new(&seen(t.as_str(), &mut cleaned)).ok_or(LONG);
+                    let mut columns = Vec::new();
+                    for c in board.columns() {
+                        let cards: Result<Vec<_>, _> =
+                            c.cards.iter().map(|c| text(&c.text).map(|text| Card { text })).collect();
+                        columns.push(Column { name: text(&c.name)?, cards: cards? });
+                    }
+                    Content::Board(Board::from_columns(columns).ok_or(DAMAGED)?)
                 }
                 Content::Checklist(list) => {
                     let done: Vec<bool> = list.items().map(|(_, done)| done).collect();

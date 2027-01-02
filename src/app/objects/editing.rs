@@ -62,10 +62,16 @@ impl App {
 
     /// Takes the keyboard back from the edited object, and records what was typed as one step.
     pub(in crate::app) fn end_edit(&mut self) {
-        let Some(e) = self.editing.take() else { return };
+        let Some(mut e) = self.editing.take() else { return };
         self.ctx.memory_mut(|m| m.surrender_focus(field()));
         // The next object must not undo into the text of this one.
         self.ctx.data_mut(|d| d.remove::<TextEditState>(field()));
+        if let Some(content) = e.editor.finish()
+            && let Some(o) = self.doc.current_mut().object_mut(&e.id)
+        {
+            o.set_content(content);
+            self.touch();
+        }
         let w = self.doc.current_mut();
         let Some(o) = w.object_mut(&e.id).filter(|o| o.content != e.before.content) else { return };
         // Only the content: its frame may have changed meanwhile, in a step of its own.
@@ -84,7 +90,9 @@ impl App {
         let starting = e.starting;
         let pointer = |i: &InputState| i.pointer.any_down() || i.pointer.any_released();
         e.starting &= ui.input(pointer);
-        match e.editor.show(ui, field(), r, zoom) {
+        let shown = e.editor.show(ui, field(), r, zoom);
+        let act = e.editor.act().map(|act| (act, e.id.clone()));
+        match shown {
             Ok(None) => {}
             Ok(Some(content)) => {
                 if let Some(o) = self.doc.current_mut().object_mut(&e.id) {
@@ -93,6 +101,11 @@ impl App {
                 self.touch();
             }
             Err(why) => self.error(why),
+        }
+        if let Some((act, id)) = act {
+            // It may end the edit, or begin another one.
+            act(self, &id);
+            return;
         }
         if starting {
             ui.memory_mut(|m| m.request_focus(field()));
