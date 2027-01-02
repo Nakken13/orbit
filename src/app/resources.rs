@@ -164,7 +164,7 @@ impl App {
             .iter()
             .filter(|((id, run), _)| self.live.get(id).is_some_and(|l| l.run == *run))
             .filter_map(|((id, _), measure)| {
-                let name = self.doc.locate(&id)?.1.name.clone();
+                let name = self.doc.locate(id)?.1.name.clone();
                 Some(Row { id: id.clone(), name, measure: measure.clone() })
             })
             .collect();
