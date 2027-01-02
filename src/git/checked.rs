@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+use super::folder::real_folder;
 use super::run::{Error, Output, command, limited, pinned};
 use super::trust::{
     git_dirs, has_linked_object, is_exact, is_harmless, is_inert, is_link, is_same, is_symbolic, links,
@@ -147,7 +148,8 @@ impl Checked {
     }
 
     fn begin(dir: &Path) -> Result<Self, Error> {
-        let root = root_of(dir).ok_or(Error::NoRepository)?;
+        let dir = real_folder(dir).ok_or(Error::NoRepository)?;
+        let root = root_of(&dir).ok_or(Error::NoRepository)?;
         if !is_inert(root) || git_dirs(root).is_none_or(|(_, common)| has_linked_object(&common)) {
             return Err(Error::Untrusted);
         }
@@ -303,7 +305,7 @@ fn leads_away(folder: &Path, modules: &Path) -> bool {
         return false;
     }
     // Git may turn to `modules` when it cannot use what it finds in the folder. Real paths are compared,
-    // because Windows has several spellings for one folder. This follows no link inside the repository:
+    // because Windows has several spellings for one folder. This follows no link that leads elsewhere:
     // `check_index` and `links` refused those on the way to `dir`, and `is_inert` one in place of `modules`.
     let real = |path: &Path| path.canonicalize().ok();
     let is_kept_there = || real(modules).is_some_and(|m| real(dir).is_some_and(|d| d.starts_with(m)));

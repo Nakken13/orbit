@@ -9,22 +9,24 @@ use std::path::{Component, Path, PathBuf, Prefix};
 use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
 use windows_sys::Win32::Storage::FileSystem::{FindClose, FindFirstFileW, WIN32_FIND_DATAW};
 
+use super::folder::plain;
 use crate::platform::wide;
 
-/// Working tree that contains `dir`, whatever its `.git` is worth.
+/// Working tree that contains `dir`, a folder from [`real_folder`], whatever its `.git` is worth.
 pub(super) fn root_of(dir: &Path) -> Option<&Path> {
     // Without following a link, which could already lead to another computer.
     dir.ancestors().find(|a| std::fs::symlink_metadata(a.join(".git")).is_ok())
 }
 
+pub(super) fn prefix(path: &Path) -> Option<Prefix<'_>> {
+    match path.components().next() {
+        Some(Component::Prefix(prefix)) => Some(prefix.kind()),
+        _ => None,
+    }
+}
+
 /// Whether `target` lives on a local drive, or on the same share as the worktree itself.
 fn same_volume(target: &Path, root: &Path) -> bool {
-    fn prefix(p: &Path) -> Option<Prefix<'_>> {
-        match p.components().next() {
-            Some(Component::Prefix(p)) => Some(p.kind()),
-            _ => None,
-        }
-    }
     match prefix(target) {
         Some(Prefix::Disk(_) | Prefix::VerbatimDisk(_)) => true,
         Some(kind) => prefix(root) == Some(kind),
@@ -173,15 +175,25 @@ pub(super) fn is_harmless((dir, common): &(PathBuf, PathBuf)) -> bool {
     !elsewhere.iter().any(|p| p.exists())
 }
 
-/// Whether a link stands on the way to `path`, past the folders that lead to `root` as well.
+/// Whether a link stands on the way to `path`, past the folders that lead to `root` as well. One that
+/// [`leads_toward`] `root` does not count.
 fn crosses_link(root: &Path, path: &Path) -> bool {
     let (Ok(root), Ok(path)) = (std::path::absolute(root), std::path::absolute(path)) else { return true };
     let shared = path.components().zip(root.components()).take_while(|(a, b)| a == b).count();
     let mut at = PathBuf::new();
     path.components().enumerate().any(|(i, part)| {
         at.push(part);
-        i >= shared && is_link(&at)
+        i >= shared && is_link(&at) && !leads_toward(&at, &root)
     })
+}
+
+/// Whether the link at `link` leads to a folder on the way to `root`, as the junction left where a folder was
+/// moved from does. `root` is a real folder, so no other link follows. The target is read, not followed.
+fn leads_toward(link: &Path, root: &Path) -> bool {
+    let folded = |path: &Path| PathBuf::from(plain(path).to_string_lossy().to_ascii_lowercase());
+    // An empty or relative target would say nothing about where the link leads.
+    std::fs::read_link(link)
+        .is_ok_and(|target| target.is_absolute() && folded(root).starts_with(folded(&target)))
 }
 
 /// What Git keeps in `.git/worktrees` about one linked worktree.
@@ -240,7 +252,8 @@ pub(super) fn is_same(a: &Path, b: &Path) -> bool {
     matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
 }
 
-/// Whether `target` is on this computer, or on the share of `root`, without a link on the way.
+/// Whether `target` is on this computer, or on the share of `root`, without a link on the way, except
+/// one that [`leads_toward`] `root`.
 fn is_near(target: &Path, root: &Path) -> bool {
     same_volume(target, root) && !crosses_link(root, target)
 }

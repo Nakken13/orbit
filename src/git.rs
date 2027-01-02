@@ -18,6 +18,7 @@ use crate::terminal::Waker;
 mod checked;
 mod checkout;
 pub mod conflicts;
+mod folder;
 pub mod query;
 mod run;
 mod trust;
@@ -26,11 +27,13 @@ pub mod watch;
 
 use checked::Checked;
 use conflicts::Place;
+use folder::real_folder;
 pub use run::Error;
 pub use trust::is_inert;
 use trust::{git_dirs, has_linked_object, links, records, root_of};
 
 const TTL: Duration = Duration::from_secs(20);
+const NONE: &str = "No Git repository here";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RepoInfo {
@@ -44,7 +47,8 @@ pub struct RepoInfo {
 
 /// Reads repository metadata without spawning a process.
 pub fn inspect(dir: &Path) -> Option<RepoInfo> {
-    let root = root_of(dir)?;
+    let dir = real_folder(dir)?;
+    let root = root_of(&dir)?;
     let (git_dir, _) = links(root)?;
     let linked = root.join(".git").is_file() && git_dir.parent().is_some_and(|p| p.ends_with("worktrees"));
     let head = std::fs::read_to_string(git_dir.join("HEAD")).ok()?;
@@ -81,8 +85,13 @@ pub struct Worktree {
 /// so listing never starts a program in a repository the user has not vouched for. A record that could
 /// lead to another computer is left out.
 pub fn worktrees(dir: &Path) -> Result<Vec<Worktree>, String> {
-    const NONE: &str = "No Git repository here";
-    let root = root_of(dir).ok_or(NONE)?;
+    let dir = real_folder(dir).ok_or(NONE)?;
+    let root = root_of(&dir).ok_or(NONE)?;
+    trees_of(root)
+}
+
+/// Like [`worktrees`], from a `root` that [`root_of`] found in a real folder.
+fn trees_of(root: &Path) -> Result<Vec<Worktree>, String> {
     let (_, common) = git_dirs(root).ok_or(NONE)?;
     let common = std::path::absolute(common).map_err(|e| e.to_string())?;
     let common = normalize(&common);
@@ -146,18 +155,20 @@ pub fn create_worktree(dir: &Path, branch: &str, trusted: bool) -> Result<PathBu
     if !valid_branch(branch) {
         return Err("Branch names may use letters, digits, - _ . and /".into());
     }
-    let root = &worktrees(dir)?.first().ok_or("No Git repository here")?.path.clone();
+    // Once for the whole request: a link on the way could be changed in the meantime.
+    let dir = real_folder(dir).ok_or(NONE)?;
+    let here = root_of(&dir).ok_or(NONE)?;
+    let root = &trees_of(here)?.first().ok_or(NONE)?.path.clone();
     let path = worktree_path(root, branch).ok_or("Unsupported repository location")?;
     // Without following a link planted there, which could lead to another computer.
     if std::fs::symlink_metadata(&path).is_ok() {
         return Err(format!("{} already exists", path.display()));
     }
-    let here = root_of(dir).ok_or("No Git repository here")?;
     // Checked here, immediately before Git runs, not when the dialog opened.
     if !trusted && !is_inert(here) {
         return Err("This repository has its own Git settings. Confirm that you trust it first".into());
     }
-    let (_, common) = git_dirs(here).ok_or("No Git repository here")?;
+    let (_, common) = git_dirs(here).ok_or(NONE)?;
     if !trusted && has_linked_object(&common) {
         return Err(Error::Untrusted.to_string());
     }

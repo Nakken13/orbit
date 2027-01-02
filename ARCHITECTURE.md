@@ -261,9 +261,11 @@ The window does not start it yet: that comes with the panel that explains the fi
   it is refused in paths and left out of lists.
 - When Git creates a worktree, it opens the folder of every one it knows, and the shared directory that each
   record names (`gitdir` and `commondir` in `.git/worktrees/*`). A record that leads to another computer,
-  through any link, or to another shared directory is left out of the list and prevents a new worktree, even
+  through a link, or to another shared directory is left out of the list and prevents a new worktree, even
   in a repository the user trusts. The message names the record. One on the share that holds the repository
-  itself is accepted, and so is a path of WSL or of a container, which leads to a folder of this drive.
+  itself is accepted, and so is a path of WSL or of a container, which leads to a folder of this drive, and one
+  through a link to a folder on the way to the repository, such as the junction left where a folder was moved
+  from. The repository of a folder is searched from where that folder really is, `..` and links resolved.
   A relative `gitdir` must be near from the record and from the repository folder: Git before 2.48 reads it
   from where it runs.
 - Nothing may already be at the place of a new worktree. A link there is not followed.

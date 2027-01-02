@@ -1351,6 +1351,86 @@ fn a_folder_with_a_semicolon_is_supported() {
     ask_everything(&repo.root).unwrap();
     assert_eq!(repo.diff("a.txt").lines.len(), 3);
     let linked = create_worktree(&repo.root, "feat/x", false).unwrap();
-    assert_eq!(linked, repo.base.join("a;b/demo-feat-x"));
+    // Written as the disk has it, which the temporary folder may not be.
+    assert_eq!(linked.canonicalize().unwrap(), repo.base.join("a;b/demo-feat-x").canonicalize().unwrap());
     assert_eq!(query::changes(&linked).unwrap().head, Head::Branch("feat/x".into()));
+}
+
+/// A repository `demo` with a folder `sub`, and beside it `plain`, which is in no repository.
+fn repository_beside_a_plain_folder() -> Repo {
+    let repo = Repo::with(&[("sub/a.txt", "one\n")]);
+    std::fs::create_dir(repo.base.join("plain")).unwrap();
+    repo
+}
+
+/// Orbit must find nothing for `dir`, whose written path climbs into `repo`.
+fn assert_in_no_repository(repo: &Repo, dir: &Path) {
+    assert_eq!(orbit::git::inspect(dir), None, "{dir:?}");
+    assert!(worktrees(dir).is_err(), "{dir:?}");
+    assert!(create_worktree(dir, "new", false).is_err(), "{dir:?}");
+    assert!(!repo.base.join("demo-new").exists(), "{dir:?}");
+    assert_eq!(repo.git(&["branch", "--list", "new"]), "", "{dir:?}");
+    assert_eq!(query::changes(dir), Err(Error::NoRepository), "{dir:?}");
+}
+
+#[test]
+fn a_way_back_out_of_a_repository_is_taken_before_looking_for_it() {
+    let repo = repository_beside_a_plain_folder();
+    assert_in_no_repository(&repo, &repo.root.join("sub").join("..").join("..").join("plain"));
+}
+
+#[test]
+fn a_link_that_leaves_a_repository_is_followed_before_looking_for_it() {
+    let repo = repository_beside_a_plain_folder();
+    let link = repo.root.join("link");
+    junction(&link, &repo.base.join("plain").display().to_string());
+    assert_in_no_repository(&repo, &link);
+    std::fs::remove_dir(&link).unwrap();
+}
+
+#[test]
+fn a_link_from_outside_leads_to_the_repository_of_the_real_folder() {
+    let repo = repository_beside_a_plain_folder();
+    let door = repo.base.join("plain").join("door");
+    junction(&door, &repo.root.join("sub").display().to_string());
+    let real = repo.root.canonicalize().unwrap();
+    let same = |path: &Path| assert_eq!(path.canonicalize().unwrap(), real, "{path:?}");
+
+    let info = orbit::git::inspect(&door).unwrap();
+    assert_eq!((info.name.as_str(), info.branch.as_str()), ("demo", "main"));
+    same(&info.worktree);
+    assert!(!info.worktree.starts_with(repo.base.join("plain")));
+    same(&worktrees(&door).unwrap()[0].path);
+    ask_everything(&door).unwrap();
+    // Another letter case names the same folder.
+    let upper = PathBuf::from(repo.root.display().to_string().to_ascii_uppercase());
+    assert_eq!(orbit::git::inspect(&upper).unwrap().name, "demo");
+    same(&worktrees(&upper).unwrap()[0].path);
+    let made = create_worktree(&door, "new", false).unwrap();
+    assert!(made.join("sub/a.txt").is_file() && made.ends_with("demo-new"), "{made:?}");
+    std::fs::remove_dir(&door).unwrap();
+}
+
+/// A folder that was moved, with a junction left in its place, which the pointers of Git still name.
+#[test]
+fn a_linked_worktree_whose_pointers_go_through_a_junction_still_answers() {
+    let repo = Repo::at("real/demo");
+    repo.commit("first", &[("a.txt", "one\n")]);
+    repo.git(&["worktree", "add", "-q", "-b", "side", "../side"]);
+    // As the disk has them: a junction holds its target as written.
+    let real = repo.base.canonicalize().unwrap().display().to_string();
+    let old = repo.base.join("old");
+    junction(&old, &format!(r"{}\real", real.trim_start_matches(r"\\?\")));
+    let through = old.display().to_string().replace('\\', "/");
+    repo.write(".git/worktrees/side/gitdir", format!("{through}/side/.git\n"));
+    repo.write("../side/.git", format!("gitdir: {through}/demo/.git/worktrees/side\n"));
+
+    for tree in [old.join("side"), repo.base.join("real/side")] {
+        assert_eq!(orbit::git::inspect(&tree).unwrap().branch, "side", "{tree:?}");
+        ask_everything(&tree).unwrap();
+        assert_eq!(worktrees(&tree).unwrap().len(), 2, "{tree:?}");
+    }
+    assert_eq!(worktrees(&old.join("demo")).unwrap().len(), 2);
+    create_worktree(&old.join("demo"), "new", false).unwrap();
+    std::fs::remove_dir(&old).unwrap();
 }

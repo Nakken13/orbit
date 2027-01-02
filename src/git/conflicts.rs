@@ -8,9 +8,9 @@
 //! outside the tree, so even [`Level::PossibleOverlap`] must not be told as a fact.
 
 use std::collections::HashSet;
-use std::path::{Component, Path, PathBuf, Prefix};
+use std::path::{Path, PathBuf};
 
-use super::trust::is_exact;
+use super::folder::real_folder;
 use super::{git_dirs, main_tree, root_of};
 use crate::claude::activity::ActivityKind;
 use crate::claude::feed::{Batch, EventKind};
@@ -54,23 +54,6 @@ impl Pair {
     }
 }
 
-/// A path without the `\\?\` that Windows adds to resolved ones: links inside a repository are compared with it.
-/// It stays where Windows would read another name without it.
-fn plain(path: &Path) -> PathBuf {
-    if !path.iter().all(|part| is_exact(&part.to_string_lossy())) {
-        return path.to_owned();
-    }
-    let mut parts = path.components();
-    let Some(Component::Prefix(prefix)) = parts.next() else { return path.to_owned() };
-    let mut plain = match prefix.kind() {
-        Prefix::VerbatimDisk(drive) => PathBuf::from(format!("{}:", drive as char)),
-        Prefix::VerbatimUNC(server, share) => Path::new(r"\\").join(server).join(share),
-        _ => return path.to_owned(),
-    };
-    plain.push(parts.as_path());
-    plain
-}
-
 /// Where a folder belongs. Links and letter case are resolved, so that one tree has one name.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Place {
@@ -85,10 +68,7 @@ pub struct Place {
 impl Place {
     /// `None` outside any repository. Reads files: never call it during a frame.
     pub fn of(dir: &Path) -> Option<Self> {
-        // Git starts from the real folder too, not from the link that leads to it. A folder that is gone
-        // belongs where the nearest one that is left does.
-        let dir = dir.ancestors().find(|folder| folder.exists())?;
-        let dir = dir.canonicalize().map_or_else(|_| dir.to_owned(), |real| plain(&real));
+        let dir = real_folder(dir)?;
         let root = root_of(&dir)?;
         let dirs = git_dirs(root);
         let linked = dirs.as_ref().is_some_and(|(own, common)| own != common);
@@ -319,21 +299,6 @@ mod tests {
             assert_eq!(found, [expected], "{}", other.display());
         }
         std::fs::remove_dir(link).unwrap();
-    }
-
-    #[test]
-    fn a_resolved_path_is_written_as_usual() {
-        for (resolved, usual) in [
-            (r"\\?\C:\a b\c", r"C:\a b\c"),
-            (r"\\?\C:\", r"C:\"),
-            (r"\\?\UNC\host\share\a", r"\\host\share\a"),
-            (r"D:\a", r"D:\a"),
-            // Without the prefix, Windows would drop the end of these names and find another folder.
-            (r"\\?\C:\a.\b", r"\\?\C:\a.\b"),
-            (r"\\?\UNC\host\share\a ", r"\\?\UNC\host\share\a "),
-        ] {
-            assert_eq!(plain(Path::new(resolved)).to_str(), Some(usual));
-        }
     }
 
     #[test]

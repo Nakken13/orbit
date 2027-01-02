@@ -18,6 +18,7 @@ use windows_sys::Win32::System::Threading::{
     CreateEventW, INFINITE, SetEvent, WaitForMultipleObjects, WaitForSingleObject,
 };
 
+use super::folder::real_folder;
 use super::query::{self, Branch, Change, Changes, Commit, Diff, Listing};
 use super::{Error, git_dirs, root_of};
 use crate::platform::{Handle, wide};
@@ -187,6 +188,7 @@ impl Watch {
 
     /// The shared Git directory. Without a repository, the place where one, or the folder itself, would appear.
     fn target(dir: &Path) -> (PathBuf, bool) {
+        let dir = &real_folder(dir).unwrap_or_else(|| dir.to_owned());
         let root = root_of(dir);
         if let Some((_, common)) = root.and_then(git_dirs) {
             return (common, true);
@@ -477,6 +479,20 @@ mod tests {
             Err(Error::TimedOut)
         });
         (queries.unwrap(), asked, go)
+    }
+
+    #[test]
+    fn the_watched_folder_is_the_real_one_of_a_link() {
+        let repo = Folder::new();
+        let elsewhere =
+            Folder(std::env::temp_dir().join(format!("orbit-watch-{}", crate::platform::uuid_v4())));
+        let plain = &elsewhere.0;
+        std::fs::create_dir_all(plain).unwrap();
+        crate::git::test_junction(&repo.0.join("link"), plain);
+        let (watched, below) = Watch::target(&repo.0.join("link"));
+        let real = |path: &std::path::Path| path.canonicalize().unwrap();
+        assert_eq!((real(&watched), below), (real(plain), false));
+        std::fs::remove_dir(repo.0.join("link")).unwrap();
     }
 
     #[test]
