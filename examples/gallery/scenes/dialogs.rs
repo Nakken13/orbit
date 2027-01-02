@@ -1,13 +1,14 @@
 //! Dialogs, each question before something ends, and the find bar.
 
 use eframe::egui::Key;
-use orbit::model::Template;
+use orbit::geometry::Rect;
+use orbit::model::{Kind, Session, Template};
 use orbit::settings::Action;
 
 use super::{
     Demo, Does, SCENE, Scene, TEN, fit_then, four, grid, grouped, on_screen, one, ten, two_workspaces,
 };
-use crate::stage::{Spot, Step};
+use crate::stage::{Spot, Stage, Step};
 
 const ENDED: [Demo; 4] = [
     ("Checkout flow", "storefront", "feat/checkout", Does::Work),
@@ -55,6 +56,35 @@ pub const SCENES: &[Scene] = &[
     },
     Scene { name: "find", build: four, show: |_| find("tokenizer"), shows: "tokenizer", ..SCENE },
     Scene { name: "find-nothing", build: four, show: |_| find("missing words"), shows: "No match", ..SCENE },
+    Scene {
+        name: "find-case",
+        build: four,
+        show: |_| {
+            let mut steps = find("Tokenizer");
+            steps.push(Step::Click(Spot::Text("Aa")));
+            steps
+        },
+        shows: "No match",
+        ..SCENE
+    },
+    Scene {
+        name: "output-below",
+        build: printing,
+        show: |_| read_back(),
+        shows: "New output below",
+        ..SCENE
+    },
+    Scene {
+        name: "menu-history",
+        build: printing,
+        show: |_| {
+            let mut steps = read_back();
+            steps.push(Step::Menu(Spot::Session(0, 0.3, 0.3)));
+            steps
+        },
+        shows: "Clear history",
+        ..SCENE
+    },
     Scene { name: "confirm-close", build: four, show: |_| close(1), shows: "Close Checkout flow?", ..SCENE },
     Scene {
         name: "confirm-close-several",
@@ -232,6 +262,25 @@ pub fn close(count: usize) -> Vec<Step> {
         s.app.select(s.ids[..count].to_vec());
         s.app.trigger(Action::CloseTerminal);
     }))
+}
+
+/// One terminal whose program never stops printing.
+fn printing(stage: &mut Stage) {
+    let dir = stage.repo("storefront", "main");
+    let args = ["tick", "60", "3600"].map(str::to_owned).to_vec();
+    let program = Kind::Custom { program: crate::fixture(), args };
+    let frame = Rect::new(0.0, 0.0, 816.0, 558.0);
+    stage.add(Session::new("Build log", program, Some(dir), frame), Does::Shell);
+}
+
+/// Goes up in the history once there is one, and waits for what arrives below.
+fn read_back() -> Vec<Step> {
+    vec![
+        Step::run(|s| s.focus(0)),
+        Step::Rest(3000),
+        Step::run(|s| s.app.terminal(&s.ids[0]).expect("it runs").scroll(12)),
+        Step::Rest(500),
+    ]
 }
 
 fn find(text: &'static str) -> Vec<Step> {

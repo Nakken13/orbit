@@ -3,22 +3,24 @@
 pub mod input;
 pub mod palette;
 pub mod render;
+pub mod search;
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 use alacritty_terminal::event::{Event, EventListener, WindowSize};
 use alacritty_terminal::grid::Dimensions;
-use alacritty_terminal::index::{Column, Direction, Line, Point, Side};
+use alacritty_terminal::index::{Column, Line, Point, Side};
 use alacritty_terminal::selection::{Selection, SelectionType};
-use alacritty_terminal::term::search::RegexSearch;
+use alacritty_terminal::term::search::Match;
 use alacritty_terminal::term::{Config, Osc52, Term, TermMode};
 use alacritty_terminal::vte::ansi::Processor;
 use parking_lot::{FairMutex, Mutex};
 
 use crate::pty::{Command, InputRejected, Pty, PtySink, PtyWriter};
 use palette::Palette;
+use search::{Marks, Search};
 
 /// Bytes parsed per lock acquisition, so the UI never waits long for a busy terminal.
 const PARSE_SLICE: usize = 16 * 1024;
@@ -63,6 +65,8 @@ struct Signals {
     bytes: AtomicU64,
     bell: AtomicBool,
     closed: AtomicBool,
+    /// Output came while the view was in the history.
+    below: AtomicBool,
     size: Mutex<GridSize>,
     title: Mutex<Option<String>>,
     clipboard: Mutex<Option<String>>,
@@ -72,6 +76,15 @@ struct Signals {
 }
 
 impl Signals {
+    /// Every move of the view goes through here: from or to the bottom, everything below has been seen.
+    fn moving(&self, term: &mut Emulator, by: impl FnOnce(&mut Emulator)) {
+        let before = term.grid().display_offset();
+        by(term);
+        if before == 0 || term.grid().display_offset() == 0 {
+            self.below.store(false, Ordering::Relaxed);
+        }
+    }
+
     fn touch(&self) {
         self.generation.fetch_add(1, Ordering::Release);
         let cadence = self.cadence_ms.load(Ordering::Relaxed);
@@ -137,6 +150,9 @@ impl PtySink for Sink {
         for slice in bytes.chunks(PARSE_SLICE) {
             let mut term = self.term.lock();
             self.parser.advance(&mut *term, slice);
+            if term.grid().display_offset() != 0 {
+                self.signals.below.store(true, Ordering::Relaxed);
+            }
         }
         let s = &self.signals;
         s.bytes.fetch_add(bytes.len() as u64, Ordering::Relaxed);
@@ -166,12 +182,7 @@ pub struct Terminal {
     term: Arc<FairMutex<Emulator>>,
     signals: Arc<Signals>,
     pty: Pty,
-    search: Option<Search>,
-}
-
-struct Search {
-    regex: RegexSearch,
-    query: String,
+    search: Weak<Marks>,
 }
 
 impl Terminal {
@@ -190,6 +201,7 @@ impl Terminal {
             bytes: AtomicU64::new(0),
             bell: AtomicBool::new(false),
             closed: AtomicBool::new(false),
+            below: AtomicBool::new(false),
             size: Mutex::new(size),
             title: Mutex::new(None),
             clipboard: Mutex::new(None),
@@ -210,7 +222,7 @@ impl Terminal {
         )?;
         *signals.writer.lock() = Some(pty.writer());
         drop(guard);
-        Ok(Self { term, signals, pty, search: None })
+        Ok(Self { term, signals, pty, search: Weak::new() })
     }
 
     pub fn pty(&self) -> &Pty {
@@ -293,7 +305,7 @@ impl Terminal {
         let mut term = self.term.lock();
         let moved = term.grid().display_offset() != 0 || term.selection.take().is_some();
         if moved {
-            term.scroll_display(alacritty_terminal::grid::Scroll::Bottom);
+            self.signals.moving(&mut term, |t| t.scroll_display(alacritty_terminal::grid::Scroll::Bottom));
             drop(term);
             self.signals.touch();
         }
@@ -305,8 +317,30 @@ impl Terminal {
     }
 
     pub fn scroll_by(&self, scroll: alacritty_terminal::grid::Scroll) {
-        self.term.lock().scroll_display(scroll);
+        let mut term = self.term.lock();
+        self.signals.moving(&mut term, |t| t.scroll_display(scroll));
+        drop(term);
         self.signals.touch();
+    }
+
+    /// Output came below the lines in view, which are in the history.
+    pub fn output_below(&self) -> bool {
+        self.signals.below.load(Ordering::Relaxed)
+    }
+
+    /// Forgets the lines above the screen. The program's screen is left as it is. False while a program uses
+    /// the full screen: the history is then out of reach.
+    pub fn clear_history(&self) -> bool {
+        let mut term = self.term.lock();
+        if term.mode().contains(TermMode::ALT_SCREEN) {
+            return false;
+        }
+        term.grid_mut().clear_history();
+        term.selection = None;
+        drop(term);
+        self.signals.below.store(false, Ordering::Relaxed);
+        self.signals.touch();
+        true
     }
 
     pub fn set_scrollback(&self, lines: usize) {
@@ -350,41 +384,21 @@ impl Terminal {
         self.term.lock().selection_to_string().filter(|s| !s.is_empty())
     }
 
-    /// Finds the next occurrence of literal `query`, selects it and scrolls it into view.
-    pub fn find(&mut self, query: &str, forward: bool) -> bool {
-        if query.is_empty() {
-            self.clear_selection();
-            return false;
-        }
-        if self.search.as_ref().is_none_or(|s| s.query != query) {
-            let Ok(regex) = RegexSearch::new(&format!("(?i){}", escape_regex(query))) else {
-                return false;
-            };
-            self.search = Some(Search { regex, query: query.to_owned() });
-        }
-        let regex = &mut self.search.as_mut().unwrap().regex;
-        let mut term = self.term.lock();
-        let current = term.selection.as_ref().and_then(|s| s.to_range(&term));
-        let (origin, direction, side) = if forward {
-            let start =
-                current.map_or(Point::new(term.topmost_line(), Column(0)), |r| next_point(&term, r.end));
-            (start, Direction::Right, Side::Left)
-        } else {
-            let end = current.map_or(Point::new(term.bottommost_line(), term.last_column()), |r| {
-                previous_point(&term, r.start)
-            });
-            (end, Direction::Left, Side::Right)
-        };
-        let Some(found) = term.search_next(regex, origin, direction, side, None) else {
-            return false;
-        };
-        let mut s = Selection::new(SelectionType::Simple, *found.start(), Side::Left);
-        s.update(*found.end(), Side::Right);
-        term.selection = Some(s);
-        term.scroll_to_point(*found.start());
-        drop(term);
-        self.signals.touch();
-        true
+    /// Looks for a literal `query`. `None` when it is empty.
+    pub fn search(&mut self, query: &str, match_case: bool) -> Option<Search> {
+        let search = Search::new(self.term.clone(), self.signals.clone(), query, match_case);
+        self.search = search.as_ref().map_or_else(Weak::new, |s| Arc::downgrade(&s.marks));
+        search
+    }
+
+    /// Whether `search` is the one under way here.
+    pub fn holds(&self, search: &Search) -> bool {
+        self.search.upgrade().is_some_and(|m| Arc::ptr_eq(&m, &search.marks))
+    }
+
+    /// Matches in view of the search under way.
+    pub(crate) fn marked(&self, term: &Emulator) -> Vec<Match> {
+        self.search.upgrade().map_or_else(Vec::new, |m| search::in_view(term, &mut m.regex.lock()))
     }
 
     /// Visible screen as plain text. Used by tests and by copy actions.
@@ -393,34 +407,4 @@ impl Terminal {
         let end = Point::new(Line(term.screen_lines() as i32 - 1), term.last_column());
         term.bounds_to_string(Point::new(Line(0), Column(0)), end)
     }
-}
-
-fn next_point(term: &Emulator, p: Point) -> Point {
-    if p.column < term.last_column() {
-        Point::new(p.line, p.column + 1)
-    } else if p.line < term.bottommost_line() {
-        Point::new(p.line + 1, Column(0))
-    } else {
-        Point::new(term.topmost_line(), Column(0))
-    }
-}
-
-fn previous_point(term: &Emulator, p: Point) -> Point {
-    if p.column > Column(0) {
-        Point::new(p.line, p.column - 1)
-    } else if p.line > term.topmost_line() {
-        Point::new(p.line - 1, term.last_column())
-    } else {
-        Point::new(term.bottommost_line(), term.last_column())
-    }
-}
-
-fn escape_regex(s: &str) -> String {
-    s.chars().fold(String::with_capacity(s.len()), |mut o, c| {
-        if r"\.+*?()|[]{}^$#&-~/".contains(c) {
-            o.push('\\');
-        }
-        o.push(c);
-        o
-    })
 }

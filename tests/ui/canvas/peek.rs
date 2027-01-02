@@ -78,7 +78,7 @@ impl Ui {
         self.settle();
     }
 
-    fn offset(&self, id: &str) -> usize {
+    pub(crate) fn offset(&self, id: &str) -> usize {
         self.app.terminal(id).unwrap().with(|t| t.grid().display_offset())
     }
 }

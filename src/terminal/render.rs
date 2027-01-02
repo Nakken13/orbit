@@ -9,12 +9,12 @@ use std::sync::Arc;
 use alacritty_terminal::grid::{Dimensions, Grid};
 use alacritty_terminal::index::{Column, Line, Point};
 use alacritty_terminal::term::cell::Flags;
-use alacritty_terminal::term::{TermMode, cell::Cell};
+use alacritty_terminal::term::search::Match;
+use alacritty_terminal::term::{Term, TermMode, cell::Cell};
 use alacritty_terminal::vte::ansi::{Color, CursorShape, NamedColor, Rgb};
 use eframe::egui::text::{LayoutJob, TextFormat};
 use eframe::egui::{Color32, Context, FontFamily, FontId, Mesh, Pos2, Rect, Vec2, pos2, vec2};
 
-use super::Emulator;
 use super::palette::Palette;
 use crate::theme;
 
@@ -236,9 +236,21 @@ fn says_something(cells: &[Cell]) -> bool {
 
 /// Builds the mesh of these viewport lines, one under the other, with its origin at the top-left cell
 /// corner. The caller places it on a whole physical pixel.
-pub fn build(
-    term: &Emulator,
+pub fn build<T>(
+    term: &Term<T>,
     lines: impl IntoIterator<Item = usize>,
+    spec: &Spec,
+    glyphs: &mut Glyphs,
+    ctx: &Context,
+) -> Mesh {
+    build_marked(term, lines, &[], spec, glyphs, ctx)
+}
+
+/// [`build`] with the matches of a search, in the order of the grid. `lines` must go down the screen.
+pub fn build_marked<T>(
+    term: &Term<T>,
+    lines: impl IntoIterator<Item = usize>,
+    marks: &[Match],
     spec: &Spec,
     glyphs: &mut Glyphs,
     ctx: &Context,
@@ -264,12 +276,16 @@ pub fn build(
         CursorShape::Hidden
     };
     let cols = spec.cols.min(grid.columns());
+    // The first match that does not end above the cell being drawn.
+    let mut next_mark = 0;
 
     for (row, line) in lines.into_iter().filter(|&l| l < grid.screen_lines()).enumerate() {
         let line = Line(line as i32 - offset);
         let cells = &grid[line];
         let (y0, y1) = (px(row as f32 * ch), px((row + 1) as f32 * ch));
         let mut run: Option<(usize, Color32)> = None;
+        // Tint of the match of the cell on the left, for the second half of a wide character.
+        let mut left = None;
         for col in 0..=cols {
             let mut bg = None;
             if col < cols {
@@ -289,7 +305,20 @@ pub fn build(
                 if filled {
                     bg = Some(color(back_color));
                 }
-                if selected {
+                while marks.get(next_mark).is_some_and(|m| *m.end() < point) {
+                    next_mark += 1;
+                }
+                let mut mark = marks
+                    .get(next_mark)
+                    .filter(|m| m.contains(&point))
+                    .map(|_| if selected { theme::MATCH_CURRENT } else { theme::MATCH });
+                if flags.contains(Flags::WIDE_CHAR_SPACER) {
+                    mark = mark.or(left);
+                }
+                left = mark;
+                if let Some(tint) = mark {
+                    bg = Some(tint);
+                } else if selected {
                     bg = Some(theme::SELECTION);
                 }
                 let wide = flags.contains(Flags::WIDE_CHAR);
@@ -631,7 +660,8 @@ impl MeshCache {
         }
         let key = (generation, glyphs.epoch(), spec);
         if self.key != Some(key) {
-            self.geometry = Geometry::new(term.with(|t| build(t, 0..spec.rows, &spec, glyphs, ctx)));
+            let mesh = term.with(|t| build_marked(t, 0..spec.rows, &term.marked(t), &spec, glyphs, ctx));
+            self.geometry = Geometry::new(mesh);
             self.key = Some(key);
             self.rebuilds += 1;
         }
@@ -648,6 +678,8 @@ impl MeshCache {
 mod tests {
     use alacritty_terminal::event::VoidListener;
     use alacritty_terminal::grid::Scroll;
+    use alacritty_terminal::index::Side;
+    use alacritty_terminal::selection::{Selection, SelectionType};
     use alacritty_terminal::term::{Config, Term};
     use alacritty_terminal::vte::ansi::{Processor, StdSyncHandler};
 
@@ -674,6 +706,33 @@ mod tests {
             };
             assert_eq!(frame(&mut kept), frame(&mut Glyphs::default()), "at {ppp}");
         }
+    }
+
+    #[test]
+    fn matches_are_marked_and_the_selected_one_stands_out() {
+        let ctx = Context::default();
+        ctx.set_fonts(theme::fonts(None));
+        let config = Config { scrolling_history: 10, ..Config::default() };
+        let mut t = Term::new(config, &GridSize { cols: 20, rows: 2 }, VoidListener);
+        Processor::<StdSyncHandler>::new().advance(&mut t, "漢 ab".as_bytes());
+        let at = |col| Point::new(Line(0), Column(col));
+        t.selection = Some(Selection::new(SelectionType::Simple, at(3), Side::Left));
+        t.selection.as_mut().unwrap().update(at(4), Side::Right);
+        let cell = cell_size(14.0, 0.586);
+        let spec = Spec::new(cell, 0.586, 1.0, 2, 20, CursorLook::None);
+        let mut mesh = Mesh::default();
+        let mut output = ctx.run_ui(eframe::egui::RawInput::default(), |ui| {
+            let mut glyphs = Glyphs::default();
+            glyphs.begin_frame(ui.ctx());
+            let marks = [at(0)..=at(0), at(3)..=at(4)];
+            mesh = build_marked(&t, 0..2, &marks, &spec, &mut glyphs, ui.ctx());
+        });
+        output.textures_delta.clear();
+        let reach =
+            |color| mesh.vertices.iter().filter(|v| v.color == color).map(|v| v.pos.x).reduce(f32::max);
+        assert_eq!(reach(theme::MATCH), Some(2.0 * cell.x), "both halves of a wide character");
+        assert_eq!(reach(theme::MATCH_CURRENT), Some(5.0 * cell.x));
+        assert_eq!(reach(theme::SELECTION), None);
     }
 
     #[test]

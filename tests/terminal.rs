@@ -31,7 +31,11 @@ fn command(args: &[&str]) -> Command {
 const SIZE: GridSize = GridSize { cols: 80, rows: 24 };
 
 fn start(args: &[&str]) -> Terminal {
-    Terminal::spawn(&command(args), SIZE, 1000, Arc::new(Wakes::default()), |_| {}).unwrap()
+    start_with(args, 1000)
+}
+
+fn start_with(args: &[&str], history: usize) -> Terminal {
+    Terminal::spawn(&command(args), SIZE, history, Arc::new(Wakes::default()), |_| {}).unwrap()
 }
 
 fn until(what: &str, mut f: impl FnMut() -> bool) {
@@ -217,12 +221,225 @@ fn a_long_paste_arrives_exactly_once_inside_marks() {
 fn selection_and_search() {
     let mut t = start(&["flood", "300", "hold"]);
     wait_text(&t, "flood done");
-    assert!(t.find("00000150 THE", true), "case-insensitive, in scrollback");
+    let mut search = t.search("00000150 THE", false).unwrap();
+    assert!(search.step(true), "case-insensitive, in scrollback");
     assert_eq!(t.selected_text().as_deref(), Some("00000150 the"));
-    assert!(!t.find("absent.*", true));
+    assert!(!t.search("00000150 THE", true).unwrap().step(true));
+    assert!(!t.search("absent.*", false).unwrap().step(true));
     t.select_all();
     let all = t.selected_text().unwrap();
     assert!(all.contains("00000000 the") && all.contains("flood done"));
+}
+
+fn counted(search: &orbit::terminal::search::Search) -> orbit::terminal::search::Matches {
+    until("the count", || search.matches().counted);
+    search.matches()
+}
+
+#[test]
+fn search_numbers_the_selected_match_among_all_of_them() {
+    let mut t = start(&["flood", "300", "hold"]);
+    wait_text(&t, "flood done");
+    let mut search = t.search("quick", false).unwrap();
+    let matches = counted(&search);
+    assert_eq!((matches.total, matches.current, matches.capped), (300, None, false));
+    search.step(true);
+    assert_eq!(search.matches().current, Some(1));
+    search.step(false);
+    assert_eq!(search.matches().current, Some(300), "round to the newest one");
+}
+
+#[test]
+fn search_counts_again_when_the_program_prints() {
+    let mut t = start(&["tick", "50", "60"]);
+    wait_text(&t, "step 2 ");
+    let mut search = t.search("compiling", false).unwrap();
+    let first = counted(&search).total;
+    until("a new count", || {
+        search.refresh();
+        search.matches().total > first
+    });
+}
+
+#[test]
+fn search_of_ten_thousand_lines_leaves_the_terminal_to_the_window() {
+    let mut t = start_with(&["flood", "10000", "hold"], 20_000);
+    wait_text(&t, "flood done");
+    let begun = Instant::now();
+    let search = t.search("absent from every line", false).unwrap();
+    let (mut worst, mut looks) = (Duration::ZERO, 0);
+    loop {
+        // What a frame of the window asks for.
+        let look = Instant::now();
+        t.with(|_| {});
+        looks += 1;
+        if search.matches().counted {
+            break;
+        }
+        worst = worst.max(look.elapsed());
+        std::thread::yield_now();
+    }
+    println!("count: {:?}, worst wait for the terminal: {worst:?} in {looks} looks", begun.elapsed());
+    assert!(begun.elapsed() < Duration::from_secs(20));
+    // The target is 4 ms. The limit here leaves room for a computer that runs other things.
+    assert!(worst < Duration::from_millis(50), "{worst:?}");
+
+    let mut dense = t.search("o", false).unwrap();
+    let mut slowest = Duration::ZERO;
+    for forward in [true, true, false, false, false] {
+        let begun = Instant::now();
+        dense.step(forward);
+        dense.matches();
+        t.with(|_| {});
+        slowest = slowest.max(begun.elapsed());
+    }
+    println!("slowest step with a match in every line: {slowest:?}");
+    assert!(slowest < Duration::from_millis(50), "{slowest:?}");
+}
+
+#[test]
+fn search_for_a_far_match_does_not_read_the_history_during_the_step() {
+    let mut t = start_with(&["flood", "20000", "hold"], 30_000);
+    wait_text(&t, "flood done");
+    // Backwards from the newest line, the only match is the whole history away.
+    let mut search = t.search("00000005 the", false).unwrap();
+    let begun = Instant::now();
+    search.step(false);
+    let took = begun.elapsed();
+    assert!(took < Duration::from_millis(12), "{took:?}");
+    until("the match", || {
+        search.refresh();
+        t.selected_text().as_deref() == Some("00000005 the")
+    });
+    assert!(!t.search("absent", false).unwrap().step(true));
+}
+
+/// Line number that the flood wrote at the start of the selected row.
+fn selected_row(t: &Terminal) -> u32 {
+    t.with(|term| {
+        let line = term.selection.as_ref().unwrap().to_range(term).unwrap().start.line;
+        let cells = &term.grid()[line];
+        (0..8).map(|c| cells[alacritty_terminal::index::Column(c)].c).collect::<String>().parse().unwrap()
+    })
+}
+
+#[test]
+fn search_steps_between_matches_that_are_far_apart() {
+    let mut t = start(&["flood", "700", "hold"]);
+    wait_text(&t, "flood done");
+    // Line 5, the lines 50 to 59, then, far below, the lines 500 to 599.
+    let mut search = t.search("000005", false).unwrap();
+    counted(&search);
+    let mut walk = |forward, steps| {
+        for _ in 0..steps {
+            assert!(search.step(forward));
+        }
+        selected_row(&t)
+    };
+    assert_eq!(walk(true, 11), 59);
+    assert_eq!([walk(true, 1), walk(true, 1)], [500, 501]);
+    assert_eq!([walk(false, 1), walk(false, 1)], [500, 59]);
+    assert_eq!([walk(false, 10), walk(false, 1)], [5, 599]);
+}
+
+#[test]
+fn search_steps_over_adjacent_wide_characters_one_by_one() {
+    let mut t = start(&["echo", "漢漢漢"]);
+    wait_text(&t, "漢");
+    let mut search = t.search("漢", false).unwrap();
+    assert_eq!(counted(&search).total, 3);
+    let order: Vec<_> = [true, true, true, true, false, false]
+        .into_iter()
+        .map(|forward| {
+            search.step(forward);
+            search.matches().current.unwrap()
+        })
+        .collect();
+    assert_eq!(order, [1, 2, 3, 1, 3, 2]);
+}
+
+#[test]
+fn search_counts_again_when_the_history_is_cleared() {
+    let mut t = start(&["flood", "300", "hold"]);
+    wait_text(&t, "flood done");
+    let mut search = t.search("quick", false).unwrap();
+    assert_eq!(counted(&search).total, 300);
+    assert!(t.clear_history());
+    until("a new count", || {
+        search.refresh();
+        search.matches().total < 300
+    });
+}
+
+#[test]
+fn output_that_was_seen_is_not_said_to_be_below() {
+    let mut t = start(&["raw"]);
+    wait_text(&t, "raw ready");
+    // Written without `send`, so that the view is not brought down.
+    t.pty().write(&[b'a'; 1000]).unwrap();
+    until("a history", || t.with(|t| t.grid().history_size()) > 20);
+    t.scroll(10);
+    t.pty().write(b"b").unwrap();
+    until("output below", || t.output_below());
+    // A search brings the view to the bottom.
+    let mut search = t.search("<62>", false).unwrap();
+    until("the match", || {
+        search.refresh();
+        search.step(true) && t.with(|t| t.grid().display_offset()) == 0
+    });
+    t.scroll(10);
+    assert!(!t.output_below());
+}
+
+#[test]
+fn search_goes_round_to_the_newest_match_beyond_those_counted() {
+    let mut t = start_with(&["flood", "1500", "hold"], 5000);
+    wait_text(&t, "flood done");
+    let mut search = t.search("quick", false).unwrap();
+    assert!(counted(&search).capped);
+    search.step(true);
+    assert_eq!(selected_row(&t), 0);
+    search.step(false);
+    assert_eq!(selected_row(&t), 1499);
+}
+
+#[test]
+fn reading_position_stays_while_output_arrives_and_says_so() {
+    let t = start(&["tick", "20", "60"]);
+    wait_text(&t, "step 40 ");
+    assert!(!t.output_below());
+    t.scroll(10);
+    let top = |t: &Terminal| {
+        t.with(|term| {
+            let line = alacritty_terminal::index::Line(-(term.grid().display_offset() as i32));
+            let last = alacritty_terminal::index::Column(term.columns() - 1);
+            let from = alacritty_terminal::index::Point::new(line, alacritty_terminal::index::Column(0));
+            term.bounds_to_string(from, alacritty_terminal::index::Point::new(line, last))
+        })
+    };
+    let read = top(&t);
+    until("output below", || t.output_below());
+    let seen = t.bytes_received();
+    until("more output", || t.bytes_received() > seen + 200);
+    assert_eq!(top(&t), read);
+    t.scroll_by(alacritty_terminal::grid::Scroll::Bottom);
+    assert!(!t.output_below());
+}
+
+#[test]
+fn clearing_the_history_keeps_the_screen() {
+    let t = start(&["flood", "300", "hold"]);
+    wait_text(&t, "flood done");
+    t.scroll(50);
+    let history = |t: &Terminal| t.with(|t| t.grid().history_size());
+    assert!(history(&t) > 200);
+    assert!(t.clear_history());
+    assert_eq!((history(&t), t.with(|t| t.grid().display_offset())), (0, 0));
+    assert!(t.screen_text().contains("flood done"));
+
+    let alternate = start(&["alt"]);
+    wait_text(&alternate, "alternate");
+    assert!(!alternate.clear_history());
 }
 
 #[test]

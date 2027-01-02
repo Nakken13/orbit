@@ -2,6 +2,7 @@
 
 use std::time::Instant;
 
+use alacritty_terminal::grid::Scroll;
 use eframe::egui::{Align, Area, Id, Order, Pos2, Rect, Response, Sense, Ui, Vec2, pos2, vec2};
 
 use super::{DOUBLE_CLICK, SAME_PLACE};
@@ -121,6 +122,11 @@ impl App {
             }
             "Resume conversation" | "Resume" => self.start(&s.id, Start::Resume),
             "Settings" => self.actions.push(Action::Settings),
+            super::content::BELOW => {
+                if let Some(t) = self.terminal(&s.id) {
+                    t.scroll_by(Scroll::Bottom);
+                }
+            }
             "Try again" => {
                 if s.kind.is_claude() {
                     self.find_cli();

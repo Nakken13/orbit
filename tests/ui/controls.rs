@@ -804,6 +804,7 @@ fn escape_closes_a_menu_before_the_find_bar_under_it() {
     ui.app.trigger(Action::FindInTerminal);
     ui.settle();
     ui.text("nothing");
+    ui.wait_text("No match");
     ui.menu_at(ui.at(&id, 0.5, 0.6));
     ui.key(Key::Escape, Modifiers::NONE);
     assert!(ui.texts("Duplicate").is_empty());

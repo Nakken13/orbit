@@ -49,6 +49,9 @@ pub const ERROR: Color32 = c(0xff5f5f);
 pub const DANGER: Color32 = c(0xf87171);
 /// Behind selected text.
 pub const SELECTION: Color32 = c(0x2f3b54);
+/// Behind the matches of a search in a terminal, and behind the one that is selected.
+pub const MATCH: Color32 = c(0x4d4326);
+pub const MATCH_CURRENT: Color32 = c(0x7c5a16);
 
 /// Muted group accents.
 pub const ACCENTS: [Color32; 6] =
@@ -385,6 +388,8 @@ mod tests {
         }
         readable(CANVAS, TEXT);
         readable(TEXT, SELECTION);
+        readable(TEXT, MATCH);
+        readable(TEXT, MATCH_CURRENT);
     }
 
     #[test]

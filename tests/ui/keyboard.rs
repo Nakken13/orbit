@@ -511,9 +511,9 @@ fn a_button_with_the_ring_keeps_enter_from_the_active_terminal() {
     ui.app.trigger(Action::FindInTerminal);
     ui.settle();
     ui.text("nothing like it");
-    ui.settle();
-    assert_eq!(ui.texts("No match").len(), 1);
-    for _ in 0..2 {
+    ui.wait_text("No match");
+    // Match case, the next match, then the button that closes.
+    for _ in 0..3 {
         ui.key(Key::Tab, Modifiers::NONE);
         assert_eq!(ui.rings().len(), 1);
         ui.key(Key::Enter, Modifiers::NONE);
@@ -521,7 +521,7 @@ fn a_button_with_the_ring_keeps_enter_from_the_active_terminal() {
     std::thread::sleep(Duration::from_millis(200));
     ui.settle();
     assert!(!ui.screen(&id).contains("<0d>"), "{}", ui.screen(&id));
-    assert!(ui.texts("No match").is_empty() && ui.rings().is_empty(), "the second button closes the bar");
+    assert!(ui.texts("No match").is_empty() && ui.rings().is_empty(), "the last button closes the bar");
     ui.key(Key::Enter, Modifiers::NONE);
     ui.wait(&id, "<0d>");
 }
@@ -534,7 +534,7 @@ fn the_first_key_after_a_bar_or_dialog_is_gone_is_for_the_terminal() {
     ui.click(ui.at(&id, 0.5, 0.6));
     // The last control of each closes it.
     let cases = [
-        (Action::FindInTerminal, 2, Key::Enter, "g"),
+        (Action::FindInTerminal, 3, Key::Enter, "g"),
         (Action::FindInTerminal, 0, Key::Escape, "h"),
         (Action::Rename, 1, Key::Enter, "i"),
         (Action::Rename, 0, Key::Escape, "j"),

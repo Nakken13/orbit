@@ -2,6 +2,7 @@
 
 use std::time::{Duration, Instant};
 
+use alacritty_terminal::grid::Scroll;
 use eframe::egui::{self, Event, ImeEvent, Key, Modifiers};
 
 use super::App;
@@ -384,6 +385,18 @@ impl App {
             Event::Key { key, physical_key, pressed: true, modifiers, .. } => {
                 *swallow_text = false;
                 let place = place(key, physical_key);
+                // Down to the program again without a key for it, only while the history is in view.
+                if key == Key::End
+                    && modifiers.ctrl
+                    && !modifiers.shift
+                    && !modifiers.alt
+                    && let Some(t) = self.terminal(id)
+                    && t.with(|t| t.grid().display_offset()) > 0
+                {
+                    t.scroll_by(Scroll::Bottom);
+                    self.keys_down.insert(place, Taker::Shortcut);
+                    return None;
+                }
                 if modifiers == Modifiers::NONE && key == Key::Escape {
                     // Escape first dismisses Orbit's own transient surfaces.
                     if self.dismiss() {

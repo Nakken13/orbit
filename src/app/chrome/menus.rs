@@ -1,5 +1,7 @@
 //! Context menus of the canvas, terminals, objects and groups.
 
+use alacritty_terminal::grid::Dimensions;
+use alacritty_terminal::term::TermMode;
 use eframe::egui::Ui;
 
 use crate::app::canvas::Menu;
@@ -134,6 +136,18 @@ impl App {
                 t.select_all();
             }
             self.item(ui, Action::FindInTerminal);
+        }
+        if let Some(t) = self.terminal(id) {
+            let full = t.mode().contains(TermMode::ALT_SCREEN);
+            let blocked = if full {
+                Some("The program is using the full screen")
+            } else {
+                let empty = t.with(|t| t.grid().history_size()) == 0;
+                empty.then_some("There is no history yet")
+            };
+            if Entry::new("Clear history").blocked(blocked).show(ui).clicked() {
+                t.clear_history();
+            }
             ui.separator();
         }
         self.item(ui, Action::FocusTerminal);

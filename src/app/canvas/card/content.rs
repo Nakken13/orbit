@@ -17,6 +17,8 @@ use crate::theme::{self, border, radius, space};
 /// Under these heights of its body, a preview without a terminal has no title, then nothing but its button.
 const TWO_LINES: f32 = 92.0;
 const ONLY_BUTTON: f32 = 62.0;
+/// Shown while output arrives below the lines in view.
+pub(super) const BELOW: &str = "New output below";
 
 impl App {
     #[allow(clippy::too_many_arguments)]
@@ -53,6 +55,15 @@ impl App {
         };
         if scroll.offset > 0 {
             scroll_mark(&clip, body, scroll);
+        }
+        let below = level == Detail::Interactive
+            && scroll.offset > 0
+            && self.terminal(&s.id).is_some_and(|t| t.output_below());
+        if below {
+            // Above the bar of an ended program.
+            let up = if ended { 66.0 } else { 22.0 };
+            let at = pos2(body.center().x, body.bottom() - up);
+            self.button_row(ui, s, at, Align::Center, false, &[BELOW]);
         }
         if keyboard {
             self.place_ime(ui, s, body);

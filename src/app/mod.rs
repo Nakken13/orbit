@@ -597,7 +597,7 @@ impl App {
             Action::Intervene => self.intervene(),
             Action::FindInTerminal => {
                 if let Some(id) = self.chosen_terminal() {
-                    self.find = Some(dialogs::Find::new(id));
+                    dialogs::Find::open(&mut self.find, id);
                 }
             }
             Action::Back => self.travel(Way::Back),

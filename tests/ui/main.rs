@@ -6,6 +6,7 @@ mod card;
 mod composer;
 mod controls;
 mod feedback;
+mod find;
 mod keyboard;
 mod look;
 mod mission;
