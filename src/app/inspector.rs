@@ -314,7 +314,9 @@ impl App {
                 scroll(ui, "inspector", Rangef::new(0.0, height.max(ROW)), |ui| self.details(ui, s));
             });
         });
-        self.follow_panel(ctx, &shown.response);
+        let mut keys = std::mem::take(&mut self.inspector.keys);
+        self.follow_panel(ctx, &shown.response, &mut keys);
+        self.inspector.keys = keys;
     }
 
     /// Shows this terminal, or closes the panel when it shows it already.

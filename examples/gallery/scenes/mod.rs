@@ -4,6 +4,7 @@ mod canvas;
 mod composer;
 mod controls;
 mod dialogs;
+mod files;
 mod inspector;
 mod launch;
 mod menus;
@@ -68,6 +69,7 @@ pub fn all() -> impl Iterator<Item = &'static Scene> {
         shell::SCENES,
         objects::SCENES,
         inspector::SCENES,
+        files::SCENES,
         launch::SCENES,
         composer::SCENES,
         templates::SCENES,

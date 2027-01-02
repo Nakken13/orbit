@@ -239,7 +239,7 @@ impl App {
         let busy = !focused
             || self.dialog.is_some()
             || self.editing.is_some()
-            || self.inspector.keys.holds
+            || self.panel_keys()
             || egui::Popup::is_any_open(&self.ctx)
             || self.ctx.memory(|mem| mem.focused()).is_some()
             // A session that is gone has left the keyboard to no one.

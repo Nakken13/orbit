@@ -69,7 +69,7 @@ impl App {
         !self.expects_text()
             && self.editing.is_none()
             && self.dialog.is_none()
-            && !self.inspector.keys.holds
+            && !self.panel_keys()
             && !self.ctx.text_edit_focused()
     }
 
@@ -109,11 +109,28 @@ impl App {
         self.end_edit();
         self.active = None;
         self.inspector.keys = PanelKeys::default();
+        if let Some(files) = &mut self.files {
+            files.keys = PanelKeys::default();
+        }
         self.leave_controls();
     }
 
+    /// Whether the inspector or the file tree has the keyboard.
+    pub(super) fn panel_keys(&self) -> bool {
+        self.inspector.keys.holds || self.files.as_ref().is_some_and(|f| f.keys.holds)
+    }
+
+    /// The terminal that had the keyboard before a panel that closes gets it again.
+    pub(super) fn give_back(&mut self, keys: PanelKeys) {
+        if let Some(id) = keys.took.filter(|_| keys.holds)
+            && self.doc.current().session(&id).is_some()
+        {
+            self.give_keyboard(&id);
+        }
+    }
+
     /// A press in the panel takes the keyboard from the terminal, one elsewhere takes it from the panel.
-    pub(super) fn follow_panel(&mut self, ctx: &egui::Context, panel: &egui::Response) {
+    pub(super) fn follow_panel(&mut self, ctx: &egui::Context, panel: &egui::Response, keys: &mut PanelKeys) {
         if self.dialog.is_some() {
             return;
         }
@@ -121,23 +138,31 @@ impl App {
         let ring = ctx.memory(|m| m.focused());
         let has =
             |id| ctx.viewport(|v| v.this_pass.widgets.get(id).map(|w| w.layer_id)) == Some(panel.layer_id);
+        // A menu of the panel lies beside it: what is chosen there is still chosen in the panel.
+        let menu = |at| {
+            egui::Popup::is_any_open(ctx)
+                && ctx.layer_id_at(at).is_some_and(|l| l.order == egui::Order::Foreground)
+        };
         if let Some(at) = pressed {
+            if keys.holds && menu(at) {
+                return;
+            }
             let inside = panel.rect.contains(at) && ctx.layer_id_at(at) == Some(panel.layer_id);
-            self.inspector.keys.holds = inside;
+            keys.holds = inside;
             // egui leaves the ring where it was until the button is released.
             if let Some(id) = ring.filter(|id| has(*id) != inside) {
                 ctx.memory_mut(|m| m.surrender_focus(id));
             }
             if !inside {
-                self.inspector.keys.took = None;
+                keys.took = None;
             } else if let Some(id) = self.active.take() {
                 self.select_only(&id);
-                self.inspector.keys.took = Some(id);
+                keys.took = Some(id);
             }
         } else if let Some(id) = ring {
-            self.inspector.keys.holds = has(id);
+            keys.holds = has(id);
         } else if self.active.is_some() {
-            self.inspector.keys.holds = false;
+            keys.holds = false;
         }
     }
 
@@ -225,9 +250,8 @@ impl App {
         let taker = self.taker(ctx);
         let target = if let Taker::Terminal(id) = &taker { Some(id.clone()) } else { None };
         let edited = matches!(taker, Taker::Object(_));
-        let control = ctx.memory(|m| m.focused()).is_some()
-            || egui::Popup::is_any_open(ctx)
-            || self.inspector.keys.holds;
+        let control =
+            ctx.memory(|m| m.focused()).is_some() || egui::Popup::is_any_open(ctx) || self.panel_keys();
         let field = edited || self.dialog.is_some() || ctx.text_edit_focused();
         // Meant for the active terminal, which cannot take it now.
         let lost = target.is_none() && !field && !control && self.expects_text();
@@ -293,8 +317,7 @@ impl App {
                     continue;
                 }
                 // What is typed in, a menu and a panel that has the keyboard are above the others.
-                let above =
-                    target.is_some() || field || egui::Popup::is_any_open(ctx) || self.inspector.keys.holds;
+                let above = target.is_some() || field || egui::Popup::is_any_open(ctx) || self.panel_keys();
                 let escape = *key == Key::Escape && *modifiers == Modifiers::NONE && first.is_none();
                 if escape && !above && (self.dismiss() || self.escape_intervention()) {
                     self.keys_down.insert(place, Taker::Shortcut);

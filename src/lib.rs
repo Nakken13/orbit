@@ -5,6 +5,7 @@ compile_error!("Orbit currently targets Windows only.");
 
 pub mod app;
 pub mod claude;
+pub mod files;
 pub mod geometry;
 pub mod git;
 pub mod icons;

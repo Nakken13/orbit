@@ -99,6 +99,7 @@ impl App {
         }
         if !focused {
             self.inspector_panel(ctx);
+            self.files_panel(ctx);
         }
         if self.queue_open {
             self.queue_panel(ctx, &queue);
@@ -120,7 +121,8 @@ impl App {
         let launch = if self.launch.shown { bar::HEIGHT + space::M } else { 0.0 };
         let corner = self.corner_edge(&self.ctx).map_or(window.right() - bar::EDGE, |x| x - space::S);
         let mode = if self.intervention.is_some() { bar::HEIGHT + space::S } else { 0.0 };
-        let (left, top) = (f64::from(bar::EDGE), f64::from(bars + launch + mode));
+        let tree = if self.files.is_some() { super::files::WIDTH + bar::EDGE } else { 0.0 };
+        let (left, top) = (f64::from(bar::EDGE + tree), f64::from(bars + launch + mode));
         let right = f64::from(corner).min(self.view.w - f64::from(bar::EDGE));
         let bottom = self.view.h - f64::from(bars);
         geo::Rect::new(left, top, (right - left).max(100.0), (bottom - top).max(100.0))

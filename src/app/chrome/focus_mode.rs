@@ -65,6 +65,9 @@ impl App {
         let window = self.ctx.content_rect();
         self.view = geo::Rect::new(0.0, 0.0, window.width().into(), window.height().into());
         self.inspector.keys = Default::default();
+        if let Some(files) = &mut self.files {
+            files.keys = Default::default();
+        }
         self.keep_view();
         self.focus_session(&id);
     }

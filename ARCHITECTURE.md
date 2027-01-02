@@ -17,6 +17,7 @@
 | `src/launch.rs` | Launch queue: whose turn it is, limits, checks before a start. Knows neither window nor processes |
 | `src/markdown.rs` | Markdown as blocks of styled words, for documents; HTML stays text, nothing is fetched |
 | `src/letters.rs` | Letters that a reader cannot see, for pasted, inserted and imported texts |
+| `src/files.rs` | Folders of a project, one level at a time, ignore files respected; one thread reads the open ones and follows changes under the root |
 | `src/recovery.rs` | What to reopen: last state and use of each session, the last choice, grouping by folder |
 | `src/geometry/` | World rectangles and camera (`mod`), level of `detail`, arrangements (`arrange`), snapping and equal gaps (`snap`), the next frame in a direction or in reading order (`neighbour`) |
 | `src/settings.rs` | Preferences |
@@ -26,6 +27,7 @@
 | `src/app/insert.rs` | The one way for a feature to put text into a terminal: preview, checks, paste without Enter |
 | `src/app/{keyboard,status,widgets}.rs` | Keyboard owner; session states shown to the user; painting helpers |
 | `src/app/inspector.rs` | Panel about the selected session. `SLOTS` takes the sections of other features |
+| `src/app/files/` | Panel with the file tree of a session's folder (`mod`), a file name as text for a terminal (`typed`) |
 | `src/app/composer/` | Starting several sessions: follows the queue (`mod`), its line and list (`panel`). Preparing them: entries and their problems (`entry`), places (`place`), folders, programs and memory looked up on threads (`facts`), the draft (`draft`), the dialog (`dialog`, `board`, `form`), what stays for the inspector (`texts`). Templates (`templates/`): the list (`browse`), the chosen one (`details`), saving (`save`), a file before it is added (`review`) |
 | `src/app/timeline.rs` | The history as a view: pages asked of the store, grouped rows, filters, clearing |
 | `src/app/mission/` | Mission Control: keys and actions (`mod`), filters and a stable order (`list`), drawing (`panel`) |

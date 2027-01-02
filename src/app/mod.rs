@@ -10,6 +10,7 @@ pub mod controls;
 mod crash;
 mod dialogs;
 mod edit;
+mod files;
 mod insert;
 pub(crate) mod inspector;
 mod keyboard;
@@ -245,6 +246,7 @@ pub struct App {
     pub test_counts: Option<usize>,
     resources: resources::Resources,
     inspector: inspector::Inspector,
+    files: Option<Box<files::Tree>>,
     choice: Option<dialogs::Choice>,
     notices: Notices,
     gestures: Gestures,
@@ -387,6 +389,7 @@ impl App {
             test_counts: None,
             resources: Default::default(),
             inspector: inspector::Inspector::default(),
+            files: None,
             choice: None,
             notices: Notices::default(),
             gestures: if first { Gestures::First } else { Gestures::Hidden },

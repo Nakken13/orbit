@@ -163,6 +163,9 @@ impl App {
             self.open_new_like(&s);
         }
         if let Some(d) = s.cwd.clone() {
+            if Entry::new("Files").show(ui).clicked() {
+                self.open_files(id);
+            }
             if Entry::new("New terminal in this folder").show(ui).clicked() {
                 self.open_new_in(d.clone(), Kind::PowerShell, None);
             }

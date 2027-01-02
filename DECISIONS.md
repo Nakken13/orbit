@@ -33,3 +33,10 @@
    `orbit.exe` grew by 227 KB, documents included (9,474,048 to 9,700,864 bytes). In a release build the crate
    took 4 s to compile and its build script 33 s to compile and run, once, on a busy machine. It gives events,
    not HTML: `src/markdown.rs` turns them into blocks, and HTML stays text.
+16. **`ignore` reads ignore files for the file tree** (MIT or Unlicense, default features off; with it
+    `globset`, `bstr`, `walkdir`, `same-file`, `winapi-util` and two `crossbeam` crates). `git check-ignore`
+    would start a program for each folder and would need a repository that Orbit trusts. Rules of our own would
+    differ from Git's in the corners.
+    Only its pattern matching is used, not its walk of a tree. The release
+    `orbit.exe` went from 9,869,312 to 10,880,512 bytes, the file tree included; the two builds are not of
+    the same commit of `main`.
