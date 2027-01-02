@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use super::checked::{FILTER_NAMES, MAX_NAMES, TIME_LIMIT, filters_off};
 use super::run::{Error, Output, limited, pinned};
-use super::trust::{git_dirs, has_lfs_link, is_link};
+use super::trust::{has_lfs_link, is_link};
 
 /// Every setting of the repository's own files.
 const OWN: &[&str] = &["config", "--local", "--includes", "-z", "--list"];
@@ -17,14 +17,13 @@ const SERVERS: &[&str] =
     &["config", "-z", "--get-regexp", r"^(remote\..*\..*|lfs\.url|branch\..*\.(remote|pushremote))$"];
 
 /// Settings for the checkout of a new worktree from `HEAD`.
-pub(super) fn checkout_filters(root: &Path) -> Result<Vec<String>, Error> {
+pub(super) fn checkout_filters(root: &Path, common: &Path) -> Result<Vec<String>, Error> {
     let deadline = Instant::now() + TIME_LIMIT;
     let ask = |args: &[&str]| limited(pinned(root)?.args(args), Vec::new(), MAX_NAMES, deadline);
     // A list that could not be read in full counts against the repository.
     let tree = ask(&["ls-tree", "--name-only", "-z", "HEAD"])?;
     let is_setting = |name: &[u8]| name.eq_ignore_ascii_case(b".lfsconfig");
     let committed = tree.code != Some(0) || tree.truncated || tree.bytes.split(|&b| b == 0).any(is_setting);
-    let (_, common) = git_dirs(root).ok_or(Error::Untrusted)?;
     // Git also reads remotes from files of these two folders. A link there is not opened.
     let holds = |name: &str| {
         let folder = common.join(name);
@@ -33,9 +32,10 @@ pub(super) fn checkout_filters(root: &Path) -> Result<Vec<String>, Error> {
     let refused = committed
         || holds("remotes")
         || holds("branches")
-        || has_lfs_link(&common)
-        || has_split_value(ask(OWN)?)
-        || !has_network_remotes(ask(SERVERS)?);
+        || has_redirect(ask(OWN)?)
+        || !has_network_remotes(ask(SERVERS)?)
+        // Last: a large store of Git LFS takes long to search.
+        || has_lfs_link(common);
     if refused { filters_off(ask(FILTER_NAMES)?) } else { Ok(Vec::new()) }
 }
 
@@ -44,11 +44,18 @@ fn settings(text: &str) -> impl Iterator<Item = (&str, &str)> {
     text.split_terminator('\0').map(|entry| entry.split_once('\n').unwrap_or((entry, "")))
 }
 
-/// Whether a value holds a line break. A program that reads the settings line by line, as older versions
-/// of Git LFS may, takes what follows for another setting.
-fn has_split_value(out: Output) -> bool {
+/// Whether a setting of the repository itself could send Git LFS elsewhere: a rewrite of addresses, another
+/// default remote or place for its files, or a line break or `=` that a program reading the settings line
+/// by line, as older versions of Git LFS may, takes for the start of another setting or of a value.
+fn has_redirect(out: Output) -> bool {
     let text = String::from_utf8_lossy(&out.bytes);
-    out.truncated || out.code != Some(0) || settings(&text).any(|(_, value)| value.contains(['\n', '\r']))
+    let redirects = |(key, value): (&str, &str)| {
+        key.starts_with("url.")
+            || matches!(key, "lfs.storage" | "remote.lfsdefault" | "remote.lfspushdefault")
+            || key.contains(['=', '\r', '\n'])
+            || value.contains(['\r', '\n'])
+    };
+    out.truncated || out.code != Some(0) || settings(&text).any(redirects)
 }
 
 /// Whether every server in the answer to [`SERVERS`] is reached over HTTP, SSH or Git's own protocol. A

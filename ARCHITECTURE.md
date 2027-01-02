@@ -263,7 +263,8 @@ The window does not start it yet: that comes with the panel that explains the fi
   runs, and LFS files stay pointers until `git lfs pull`, when the repository could send Git LFS elsewhere:
   `HEAD` has a `.lfsconfig`; `.git/lfs` is a link or holds one; a remote is a share or any path, which a
   link could lead to one; a remote has no URL, since Git LFS then takes its name for one; remotes are kept
-  in `.git/remotes` or `.git/branches`; or a setting of the repository holds a line break. A remote over
+  in `.git/remotes` or `.git/branches`; or the repository's own settings rewrite addresses (`url.*`), set
+  `lfs.storage` or `remote.lfsdefault`, or hold a line break or a name with `=`. A remote over
   HTTP, SSH or Git's protocol is contacted, even one planted in a copied folder: accepted, so that
   ordinary clones keep their files.
 - Pastes with several lines are shown in full first, unless the program supports bracketed paste.

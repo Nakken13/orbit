@@ -652,7 +652,7 @@ fn an_lfs_setting_remote_or_link_that_could_lead_away_keeps_filters_out_of_a_new
         std::fs::create_dir_all(&kept).unwrap();
         junction(&link, &kept.display().to_string());
     }
-    let cases: [(&str, Prepare, bool); 20] = [
+    let cases: [(&str, Prepare, bool); 24] = [
         ("nothing", |_| {}, true),
         ("a setting", |r| setting(r, ".lfsconfig"), false),
         ("a setting in capitals", |r| setting(r, ".LFSConfig"), false),
@@ -662,11 +662,7 @@ fn an_lfs_setting_remote_or_link_that_could_lead_away_keeps_filters_out_of_a_new
         ("a share with backslashes", |r| remote(r, r"\\host.invalid\share\x.git"), false),
         ("a file URL", |r| remote(r, "file://host.invalid/share/x.git"), false),
         ("a path, which a link could lead away", |r| remote(r, "../other.git"), false),
-        (
-            "a share named by a branch",
-            |r| drop(r.git(&["config", "branch.main.remote", "//host.invalid/share/x"])),
-            false,
-        ),
+        ("a share named by a branch", |r| set(r, "branch.main.remote", "//host.invalid/share/x"), false),
         ("a remote without URL, named by a path", |r| set(r, "remote.../other.git.fetch", "x"), false),
         ("a server of Git LFS", |r| set(r, "lfs.url", "//host.invalid/x"), false),
         (
@@ -681,6 +677,17 @@ fn an_lfs_setting_remote_or_link_that_could_lead_away_keeps_filters_out_of_a_new
         ("a second line in a value", |r| set(r, "user.name", "a\nlfs.url=//host.invalid/x"), false),
         ("an old file of a remote", |r| r.write(".git/remotes/origin", "URL: //host.invalid/x\n"), false),
         ("a link for old files of remotes", |r| linked(r, ".git/remotes"), false),
+        (
+            "a rewrite of addresses",
+            |r| {
+                remote(r, "https://example.invalid/x.git");
+                set(r, "url.//host.invalid/.insteadOf", "https://example.invalid/");
+            },
+            false,
+        ),
+        ("a default remote of Git LFS", |r| set(r, "remote.lfsdefault", "//host.invalid/x"), false),
+        ("a store of Git LFS", |r| set(r, "lfs.storage", "//host.invalid/x"), false),
+        ("a name with =", |r| set(r, "branch.main.remote=//host.invalid/x.merge", "x"), false),
         ("its folder", |r| std::fs::create_dir_all(r.root.join(".git/lfs/objects")).unwrap(), true),
         ("a link for its folder", |r| linked(r, ".git/lfs"), false),
         ("a link in its folder", |r| linked(r, ".git/lfs/objects/ab"), false),

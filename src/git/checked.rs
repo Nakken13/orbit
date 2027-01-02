@@ -140,7 +140,9 @@ impl Checked {
     pub fn open_files(dir: &Path) -> Result<(Self, Index), Error> {
         let mut repo = Self::begin(dir)?;
         let index = repo.check_index()?;
-        repo.disable_filters()?;
+        // `.gitattributes` chooses files for the filters that the user installed, such as `git-lfs`.
+        // Reading must not start them: files kept by such a filter then differ as soon as they are touched.
+        repo.filters = filters_off(repo.run(MAX_NAMES, FILTER_NAMES)?)?;
         Ok((repo.done(), index))
     }
 
@@ -235,13 +237,6 @@ impl Checked {
         // Code 1 means that none is ignored.
         let out = if out.code == Some(1) { out } else { out.success()? };
         Ok(String::from_utf8_lossy(&out.bytes).split_terminator('\0').map(str::to_owned).collect())
-    }
-
-    /// `.gitattributes` chooses files for the filters that the user installed, such as `git-lfs`. Reading
-    /// must not start them: files kept by such a filter then differ as soon as they are touched.
-    fn disable_filters(&mut self) -> Result<(), Error> {
-        self.filters = filters_off(self.run(MAX_NAMES, FILTER_NAMES)?)?;
-        Ok(())
     }
 
     /// Asks Git, reading at most `max` bytes. The caller judges the exit code.
