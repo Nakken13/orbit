@@ -627,19 +627,49 @@ fn a_repository_cannot_start_the_programs_of_the_user() {
     assert!(child.status.success(), "{}", String::from_utf8_lossy(&child.stdout));
 }
 
-/// Git LFS asks the server that a committed `.lfsconfig` names.
+/// Git LFS asks the server that a committed `.lfsconfig` or a remote names, and follows its own folder.
 #[test]
-fn a_committed_lfs_setting_keeps_filters_out_of_a_new_worktree() {
+fn an_lfs_setting_remote_or_link_that_could_lead_away_keeps_filters_out_of_a_new_worktree() {
     const CHILD: &str = "ORBIT_TEST_LFS";
     if let Some(root) = std::env::var_os(CHILD) {
         create_worktree(Path::new(&root), "new", false).unwrap();
         return;
     }
-    for (committed, runs) in [(None, true), (Some(".lfsconfig"), false), (Some(".LFSConfig"), false)] {
+    type Prepare = fn(&Repo);
+    fn setting(repo: &Repo, name: &str) {
+        repo.commit("settings", &[(name, "[lfs]\n\turl = https://example.invalid/x\n")]);
+    }
+    fn remote(repo: &Repo, url: &str) {
+        repo.git(&["config", "remote.origin.url", url]);
+    }
+    fn linked(repo: &Repo, place: &str) {
+        let (link, kept) = (repo.root.join(place), repo.base.join("kept"));
+        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(&kept).unwrap();
+        junction(&link, &kept.display().to_string());
+    }
+    let cases: [(&str, Prepare, bool); 13] = [
+        ("nothing", |_| {}, true),
+        ("a setting", |r| setting(r, ".lfsconfig"), false),
+        ("a setting in capitals", |r| setting(r, ".LFSConfig"), false),
+        ("HTTPS", |r| remote(r, "https://example.invalid/x.git"), true),
+        ("SSH", |r| remote(r, "git@example.invalid:x.git"), true),
+        ("a share", |r| remote(r, "//host.invalid/share/x.git"), false),
+        ("a share with backslashes", |r| remote(r, r"\\host.invalid\share\x.git"), false),
+        ("a file URL", |r| remote(r, "file://host.invalid/share/x.git"), false),
+        ("a path, which a link could lead away", |r| remote(r, "../other.git"), false),
+        (
+            "a share named by a branch",
+            |r| drop(r.git(&["config", "branch.main.remote", "//host.invalid/share/x"])),
+            false,
+        ),
+        ("its folder", |r| std::fs::create_dir_all(r.root.join(".git/lfs/objects")).unwrap(), true),
+        ("a link for its folder", |r| linked(r, ".git/lfs"), false),
+        ("a link in its folder", |r| linked(r, ".git/lfs/objects/ab"), false),
+    ];
+    for (case, prepare, runs) in cases {
         let repo = Repo::with(&[("a.txt", "one\n"), (".gitattributes", "*.txt filter=probe\n")]);
-        if let Some(name) = committed {
-            repo.commit("settings", &[(name, "[lfs]\n\turl = https://example.invalid/x\n")]);
-        }
+        prepare(&repo);
         let slashes = |p: &Path| p.display().to_string().replace('\\', "/");
         let (marker, tool, settings) =
             (repo.base.join("started"), repo.base.join("tool"), repo.base.join("settings"));
@@ -647,13 +677,16 @@ fn a_committed_lfs_setting_keeps_filters_out_of_a_new_worktree() {
         let text = format!("[filter \"probe\"]\n\tsmudge = sh {}\n\trequired = true\n", slashes(&tool));
         std::fs::write(&settings, text).unwrap();
         let child = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "a_committed_lfs_setting_keeps_filters_out_of_a_new_worktree"])
+            .args([
+                "--exact",
+                "an_lfs_setting_remote_or_link_that_could_lead_away_keeps_filters_out_of_a_new_worktree",
+            ])
             .env(CHILD, &repo.root)
             .env("GIT_CONFIG_GLOBAL", &settings)
             .output()
             .unwrap();
         assert!(child.status.success(), "{}", String::from_utf8_lossy(&child.stdout));
-        assert_eq!(marker.exists(), runs, "{committed:?}");
+        assert_eq!(marker.exists(), runs, "{case}");
         assert_eq!(std::fs::read_to_string(repo.base.join("demo-new/a.txt")).unwrap().trim(), "one");
     }
 }

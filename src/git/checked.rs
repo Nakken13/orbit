@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 
 use super::run::{Error, Output, command, limited, pinned};
 use super::trust::{
-    git_dirs, has_linked_object, is_exact, is_harmless, is_inert, is_link, is_same, is_symbolic, links,
-    root_of,
+    git_dirs, has_lfs_link, has_linked_object, is_exact, is_harmless, is_inert, is_link, is_same,
+    is_symbolic, links, root_of,
 };
 
 /// Time for all checks together, then again for all questions that follow.
@@ -288,16 +288,60 @@ fn filters_off(out: Output) -> Result<Vec<String>, Error> {
     Ok(filters)
 }
 
-/// Settings for the checkout of a new worktree from `HEAD`. Git LFS asks the server that a committed
-/// `.lfsconfig` names, so with one no filter runs.
+/// Settings for the checkout of a new worktree from `HEAD`. The user's filters run, so that Git LFS files
+/// arrive whole, unless the repository could send Git LFS elsewhere: then none runs.
 pub(super) fn checkout_filters(root: &Path) -> Result<Vec<String>, Error> {
     let deadline = Instant::now() + TIME_LIMIT;
     let ask = |args: &[&str]| limited(pinned(root)?.args(args), Vec::new(), MAX_NAMES, deadline);
+    // A list that could not be read in full counts against the repository.
     let tree = ask(&["ls-tree", "--name-only", "-z", "HEAD"])?;
     let is_setting = |name: &[u8]| name.eq_ignore_ascii_case(b".lfsconfig");
-    // A list that could not be read in full counts as one that has the file.
-    let plain = tree.code == Some(0) && !tree.bytes.split(|&b| b == 0).any(is_setting);
-    if plain { Ok(Vec::new()) } else { filters_off(ask(FILTER_NAMES)?) }
+    let committed = tree.code != Some(0) || tree.truncated || tree.bytes.split(|&b| b == 0).any(is_setting);
+    let (_, common) = git_dirs(root).ok_or(Error::Untrusted)?;
+    // Git also reads remotes from files of these two folders.
+    let holds = |name: &str| std::fs::read_dir(common.join(name)).is_ok_and(|mut d| d.next().is_some());
+    let old_remotes = holds("remotes") || holds("branches");
+    if committed || old_remotes || has_lfs_link(&common) || !has_network_remotes(ask(SERVERS)?) {
+        filters_off(ask(FILTER_NAMES)?)
+    } else {
+        Ok(Vec::new())
+    }
+}
+
+/// Lists the settings that can tell Git LFS where its server is.
+const SERVERS: &[&str] = &[
+    "config",
+    "-z",
+    "--get-regexp",
+    r"^(remote\..*\.(url|lfsurl)|lfs\.url|branch\..*\.(remote|pushremote))$",
+];
+
+/// Whether every server in the answer to [`SERVERS`] is reached over HTTP, SSH or Git's own protocol. A
+/// share would receive the user's credentials, and a path could lead to one through a link.
+fn has_network_remotes(out: Output) -> bool {
+    // Code 1 means that none is set.
+    if out.truncated || out.code.is_none_or(|c| c > 1) {
+        return false;
+    }
+    let text = String::from_utf8_lossy(&out.bytes);
+    let settings: Vec<(&str, &str)> =
+        text.split_terminator('\0').map(|s| s.split_once('\n').unwrap_or((s, ""))).collect();
+    let is_remote = |name: &str| {
+        let key = format!("remote.{name}.url");
+        name == "." || settings.iter().any(|(k, _)| *k == key)
+    };
+    settings.iter().all(|&(key, value)| (key.starts_with("branch.") && is_remote(value)) || is_network(value))
+}
+
+/// Whether `url` is an address of a network protocol, and not a path.
+fn is_network(url: &str) -> bool {
+    match url.split_once("://") {
+        Some((scheme, _)) => ["https", "http", "ssh", "git"].iter().any(|s| scheme.eq_ignore_ascii_case(s)),
+        // `host:path` for SSH. A single letter is a drive, and `x::y` starts a helper.
+        None => url.split_once(':').is_some_and(|(host, path)| {
+            host.len() > 1 && !host.contains(['/', '\\']) && !path.starts_with(':')
+        }),
+    }
 }
 
 /// Whether Git, looking for a repository in `folder`, could reach another computer. `modules` is where it

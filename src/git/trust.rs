@@ -138,6 +138,12 @@ fn has_link(folder: &Path, within: &str) -> bool {
     })
 }
 
+/// Whether the folder of Git LFS, which only a checkout opens, is a link or holds one.
+pub(super) fn has_lfs_link(common: &Path) -> bool {
+    let folder = common.join("lfs");
+    is_link(&folder) || has_link(&folder, "/lfs")
+}
+
 /// Whether a folder of single objects holds a link, which [`is_harmless`] does not tell.
 pub(super) fn has_linked_object(common: &Path) -> bool {
     let entries = match std::fs::read_dir(common.join("objects")) {

@@ -259,9 +259,12 @@ The window does not start it yet: that comes with the panel that explains the fi
   A relative `gitdir` must be near from the record and from the repository folder: Git before 2.48 reads it
   from where it runs.
 - Nothing may already be at the place of a new worktree. A link there is not followed.
-- The checkout of a new worktree runs the user's filters, so that Git LFS files arrive whole. Git LFS asks
-  the server that a committed `.lfsconfig` names: when `HEAD` has one, no filter runs, and LFS files stay
-  pointers until `git lfs pull`.
+- The checkout of a new worktree runs the user's filters, so that Git LFS files arrive whole. No filter
+  runs, and LFS files stay pointers until `git lfs pull`, when the repository could send Git LFS elsewhere:
+  `HEAD` has a `.lfsconfig`; `.git/lfs` is a link or holds one; a remote is a share or any path, which a
+  link could lead to one; or remotes are kept in `.git/remotes` or `.git/branches`. A remote over HTTP, SSH
+  or Git's protocol is contacted, even one planted in a copied folder: accepted, so that ordinary clones
+  keep their files.
 - Pastes with several lines are shown in full first, unless the program supports bracketed paste.
 - Text of a feature goes through `App::insert`: the user sees its target and can edit it, and it is never sent.
   Control characters, letters that show nothing, marks that change the direction of text and line breaks at the end
