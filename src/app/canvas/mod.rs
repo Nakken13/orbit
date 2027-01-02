@@ -142,7 +142,8 @@ impl App {
                 Shown::Session(s) => s,
                 Shown::Object { object: o, selected } => {
                     self.paint_object(ui, &p, &o, pointed.as_ref() == Some(&o.id), selected);
-                    if self.filter.is_some() && self.editing.as_ref().is_none_or(|e| e.id != o.id) {
+                    let veiled = self.filter.is_some() || self.outside_focus(&o.id);
+                    if veiled && self.editing.as_ref().is_none_or(|e| e.id != o.id) {
                         p.rect_filled(self.screen_rect(o.rect), radius::CONTROL, theme::VEIL);
                     }
                     continue;
@@ -153,7 +154,7 @@ impl App {
             if r.expand(12.0).intersects(area) {
                 shown.push(s.id.clone());
                 self.paint_session(ui, &p, area, &s, r, &status, now);
-                if self.filtered_out(&status) {
+                if self.filtered_out(&status) || self.outside_focus(&s.id) {
                     let radius = radius::zoomed(radius::PANEL, self.zoom());
                     p.rect_filled(r, radius, theme::VEIL);
                 }

@@ -276,6 +276,11 @@ impl App {
     /// terminal, or a terminal below it becomes the active one, the camera moves once; afterwards the user
     /// may put it anywhere.
     pub(super) fn place_view(&mut self, ctx: &Context, area: Rect) {
+        if self.focus_mode.is_some() {
+            // The panel is hidden, and remembers which terminal it was beside.
+            self.view = geo::Rect::new(0.0, 0.0, area.width().into(), area.height().into());
+            return;
+        }
         let rest = area.width() - WIDTH - bar::EDGE;
         let docked = self.settings.blocks.inspector.open && rest >= LEAST;
         let width = if docked { rest } else { area.width() };

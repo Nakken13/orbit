@@ -260,6 +260,8 @@ impl App {
             self.free_keyboard();
         }
         self.select_only(id);
+        // The mode hides the panel.
+        self.leave_focus_mode(false);
         if !self.settings.blocks.inspector.open {
             self.run(Action::Inspector);
             // The panel takes a part of the window, and the session must be in what is left.

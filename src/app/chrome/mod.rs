@@ -2,6 +2,7 @@
 
 mod attention;
 pub(in crate::app) mod empty;
+pub(in crate::app) mod focus_mode;
 mod identity;
 pub(super) mod marks;
 mod menus;
@@ -36,9 +37,13 @@ pub(super) fn area(ctx: &Context, id: &str, align: Align2) -> Option<Rect> {
     Some(align.align_size_within_rect(last.size(), ctx.content_rect().shrink(bar::EDGE)))
 }
 
-/// Where a bar was drawn last, which may not be its usual place.
+/// Where a bar or a panel over the canvas was drawn last, which may not be its usual place.
 fn drawn(ctx: &Context, id: &str) -> Option<Rect> {
-    ctx.memory(|m| m.area_rect(Id::unique(id)))
+    let id = Id::unique(id);
+    // The find bar is above the others.
+    let orders = [Order::Middle, Order::Foreground];
+    let shown = |m: &Memory| orders.iter().any(|o| m.areas().is_visible(&LayerId::new(*o, id)));
+    ctx.memory(|m| shown(m).then(|| m.area_rect(id)).flatten())
 }
 
 /// A bar of controls in one row.
@@ -74,15 +79,27 @@ fn compact(ctx: &Context) -> bool {
 impl App {
     pub(super) fn draw_chrome(&mut self, ctx: &Context) {
         let queue = self.queue();
-        self.offscreen_marks(ctx, &queue);
-        self.identity(ctx);
-        self.launch_bar(ctx);
-        self.reopen_bar(ctx);
-        self.attention_bar(ctx, &queue);
-        self.top_right(ctx);
-        self.navigation(ctx);
-        self.toolbar(ctx);
-        self.inspector_panel(ctx);
+        let focused = self.focus_mode.is_some();
+        let (top, bottom) = self.bars_wanted(ctx);
+        if !focused {
+            self.offscreen_marks(ctx, &queue);
+        }
+        if top {
+            self.identity(ctx);
+            self.launch_bar(ctx);
+            self.reopen_bar(ctx);
+            self.attention_bar(ctx, &queue);
+            self.top_right(ctx);
+        } else {
+            self.focus_sign(ctx, &queue);
+        }
+        if bottom {
+            self.navigation(ctx);
+            self.toolbar(ctx);
+        }
+        if !focused {
+            self.inspector_panel(ctx);
+        }
         if self.queue_open {
             self.queue_panel(ctx, &queue);
         }
@@ -94,6 +111,11 @@ impl App {
     /// Part of the window that the bars leave free, and an open inspector beside the canvas.
     pub(super) fn free_area(&self) -> geo::Rect {
         let window = self.ctx.content_rect();
+        if self.focus_mode.is_some() {
+            let edge = f64::from(bar::EDGE);
+            let (w, h) = (self.view.w - 2.0 * edge, self.view.h - 2.0 * edge);
+            return geo::Rect::new(edge, edge, w.max(100.0), h.max(100.0));
+        }
         let bars = bar::EDGE + bar::HEIGHT + space::S;
         let launch = if self.launch.shown { bar::HEIGHT + space::M } else { 0.0 };
         let corner = self.corner_edge(&self.ctx).map_or(window.right() - bar::EDGE, |x| x - space::S);

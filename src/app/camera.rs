@@ -113,7 +113,7 @@ impl App {
         }
     }
 
-    fn fly_to(&mut self, to: Camera) {
+    pub(super) fn fly_to(&mut self, to: Camera) {
         let (from, view) = (self.heading(), self.view_size());
         if from != to {
             self.trail().flown(from, to, view);
@@ -254,6 +254,7 @@ impl App {
                 self.doc.current_mut().camera = f.to;
             }
             self.doc.active = index;
+            self.keep_view();
             self.way_back = None;
             self.selection.clear();
             self.selected_group = None;

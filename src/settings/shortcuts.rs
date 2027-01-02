@@ -74,6 +74,7 @@ actions! {
     Inspector Everywhere "Inspector" "Ctrl+Shift+O",
     Minimap Everywhere "Toggle minimap" "Ctrl+Shift+M",
     Settings Everywhere "Settings" "Ctrl+Shift+Comma",
+    FocusMode Everywhere "Distraction-free mode" "Ctrl+Shift+X",
     Undo Everywhere "Undo layout change" "Ctrl+Z",
     Redo Everywhere "Redo layout change" "Ctrl+Y",
     GoLeft Everywhere "Go to left neighbour" "Ctrl+Shift+Home",
@@ -100,7 +101,6 @@ actions! {
 const RESERVED: &[(&str, Context, &str)] = &[
     ("Prompt library", Context::Everywhere, "Ctrl+Shift+P"),
     ("Timeline", Context::Everywhere, "Ctrl+Shift+T"),
-    ("Distraction-free", Context::Everywhere, "Ctrl+Shift+X"),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

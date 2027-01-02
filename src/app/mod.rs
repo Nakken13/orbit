@@ -212,6 +212,7 @@ pub struct App {
     way_back: Option<camera::WayBack>,
     intervention: Option<Box<mission::Intervention>>,
     corner: chrome::minimap::Corner,
+    focus_mode: Option<chrome::focus_mode::FocusMode>,
     active: Option<String>,
     selection: Vec<String>,
     selected_group: Option<String>,
@@ -354,6 +355,7 @@ impl App {
             way_back: None,
             intervention: None,
             corner: chrome::minimap::Corner::default(),
+            focus_mode: None,
             active: None,
             selection: Vec::new(),
             selected_group: None,
@@ -520,7 +522,15 @@ impl App {
 
     fn save_document(&mut self) {
         self.dirty_since = None;
-        self.save(&self.doc);
+        match &self.focus_mode {
+            // The mode does not survive a restart, nor do its views.
+            Some(mode) => {
+                let mut doc = self.doc.clone();
+                mode.restore(&mut doc, None);
+                self.save(&doc);
+            }
+            None => self.save(&self.doc),
+        }
     }
 
     fn save<T: Saved + Clone + Send + 'static>(&self, data: &T) {
@@ -550,6 +560,17 @@ impl App {
         if matches!(action, Action::Redo | Action::Undo) {
             // What was typed in an object is the newest step.
             self.end_edit();
+        }
+        if self.focus_mode.is_some() && matches!(action, Action::Inspector | Action::Minimap) {
+            // What they show is hidden in the mode: asking for it leaves, and never switches it off.
+            self.leave_focus_mode(true);
+            let on = match action {
+                Action::Inspector => self.settings.blocks.inspector.open,
+                _ => self.settings.show_minimap,
+            };
+            if on {
+                return;
+            }
         }
         match action {
             Action::NewTerminal => self.open_new(None),
@@ -615,6 +636,7 @@ impl App {
             Action::Inspector => self.toggle_inspector(),
             Action::Minimap => self.toggle_minimap(),
             Action::Settings => self.dialog = Some(Dialog::Settings(dialogs::Tab::General)),
+            Action::FocusMode => self.toggle_focus_mode(),
             Action::Undo | Action::Redo => {
                 let w = self.doc.current_mut();
                 let h = self.history.entry(w.id.clone()).or_default();
@@ -759,6 +781,7 @@ impl eframe::App for App {
         self.glyphs.begin_frame(&ctx);
         let area = ui.max_rect();
         self.place_view(&ctx, area);
+        self.follow_focus_mode();
         self.step_camera();
         self.draw_canvas(ui);
         self.draw_chrome(&ctx);

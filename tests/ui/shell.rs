@@ -1,6 +1,7 @@
 //! The bars around the canvas: their places, attention counts and queue, minimap, marks at the edges.
 
 mod compact;
+mod focus_mode;
 mod toolbar;
 
 use std::time::{Duration, Instant};

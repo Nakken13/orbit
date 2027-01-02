@@ -78,7 +78,9 @@ impl App {
             self.paint_group(p, r, g);
             // Collapsed, it stands for its sessions.
             let out = |s: &Session| self.filtered_out(&self.status(s));
-            if g.collapsed && self.filter.is_some() && w.members(&g.id).all(out) {
+            let filtered = self.filter.is_some() && w.members(&g.id).all(out);
+            let outside = w.members(&g.id).all(|s| self.outside_focus(&s.id));
+            if g.collapsed && (filtered || outside) {
                 p.rect_filled(r, radius::zoomed(radius::DIALOG, self.zoom()), theme::VEIL);
             }
         }

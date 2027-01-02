@@ -124,6 +124,7 @@ without `orbit-hook.exe`, Claude sessions run but report no state.
 | Copy / paste | Ctrl+Shift+C / Ctrl+Shift+V |
 | Inspector | Ctrl+Shift+O |
 | Minimap / settings | Ctrl+Shift+M / Ctrl+Shift+, |
+| Distraction-free mode: hide the bars and dim the rest | Ctrl+Shift+X |
 | Undo / redo layout | Ctrl+Z / Ctrl+Y (go to the program while a terminal is active) |
 
 `Ctrl+C` copies when text is selected and interrupts otherwise.

@@ -31,7 +31,42 @@ fn select(count: usize) -> Step {
     Step::run(move |s| s.app.select(s.ids[..count].to_vec()))
 }
 
+/// Distraction-free, in the terminal that waits for nothing.
+fn alone() -> Vec<Step> {
+    let mode = |s: &mut Stage| s.app.trigger(Action::FocusMode);
+    vec![Step::run(move |s| s.activate(2)), Step::run(mode), Step::Still]
+}
+
+/// Distraction-free, with the pointer on an edge.
+fn alone_at(y: f32) -> Vec<Step> {
+    let mut steps = alone();
+    steps.extend([Step::Point(Spot::Window(300.0, y)), Step::Rest(300)]);
+    steps
+}
+
+fn leave_mode() -> Vec<Step> {
+    vec![Step::run(|s| s.app.trigger(Action::FocusMode))]
+}
+
 pub const SCENES: &[Scene] = &[
+    Scene { name: "focus-mode", build: four, show: |_| alone(), undo: leave_mode, ..SCENE },
+    Scene {
+        name: "focus-mode-top",
+        build: four,
+        show: |_| alone_at(2.0),
+        undo: leave_mode,
+        shows: "Storefront",
+        ..SCENE
+    },
+    Scene {
+        name: "focus-mode-bottom",
+        build: four,
+        // Past the bottom of every size, which counts as its edge.
+        show: |_| alone_at(10_000.0),
+        undo: leave_mode,
+        shows: "Focus",
+        ..SCENE
+    },
     Scene { name: "corner-row", build: four, show: |_| near(0), shows: "Storefront", ..SCENE },
     Scene {
         name: "typed-under-bar",
