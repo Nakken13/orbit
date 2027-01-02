@@ -187,7 +187,7 @@ impl App {
         ui.separator();
         if s.kind.is_claude() && !running {
             if s.conversation.is_some() && Entry::new("Resume conversation").show(ui).clicked() {
-                self.start(id, Start::Resume);
+                self.start_several(vec![id.to_owned()]);
             }
             if Entry::new("Choose a conversation").show(ui).clicked() {
                 self.start(id, Start::Pick);

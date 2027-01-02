@@ -120,7 +120,8 @@ impl App {
                 let (id, when, frame) = (s.id.clone(), Instant::now(), self.frames);
                 self.canvas.pressed = Some(Pressed { id, at, when, frame });
             }
-            "Resume conversation" | "Resume" => self.start(&s.id, Start::Resume),
+            // Through the queue, which refuses a conversation that another session has open.
+            "Resume conversation" | "Resume" => self.start_several(vec![s.id.clone()]),
             "Settings" => self.actions.push(Action::Settings),
             super::content::BELOW => {
                 if let Some(t) = self.terminal(&s.id) {
@@ -131,7 +132,7 @@ impl App {
                 if s.kind.is_claude() {
                     self.find_cli();
                 }
-                self.start(&s.id, if s.conversation.is_some() { Start::Resume } else { Start::Fresh });
+                self.start_several(vec![s.id.clone()]);
             }
             "Start" | "Start new" | "Restart" => self.start(&s.id, Start::Fresh),
             // Never a new session in place of a conversation because of a label that changed.
