@@ -136,7 +136,11 @@ impl App {
         if matches!(sent, Some(Err(_))) {
             self.error("The terminal did not accept the text");
         }
-        matches!(sent, Some(Ok(_)))
+        let sent = matches!(sent, Some(Ok(_)));
+        if sent {
+            self.intervention_saw_typing(id, Some(text), false);
+        }
+        sent
     }
 
     /// Applies clipboard writes of the terminal in use and discards everyone else's. Runs before

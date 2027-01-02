@@ -102,10 +102,8 @@ impl App {
                 ui.set_width((window.width() - 2.0 * space::XL - 2.0 * space::S).min(WIDEST));
                 ui.spacing_mut().item_spacing.y = space::XS;
                 let before = m.list.filter;
-                let (closed, typed) = self.mission_top(ui, m);
-                if closed {
-                    act = Some(Act::Close);
-                }
+                let (asked, typed) = self.mission_top(ui, m);
+                act = asked;
                 filters(ui, &mut m.list.filter);
                 if typed || before != m.list.filter {
                     m.list.restart(all);
@@ -143,8 +141,8 @@ impl App {
     }
 
     /// Title, the field and two buttons. Returns whether the user closed the list, and whether they typed.
-    fn mission_top(&self, ui: &mut Ui, m: &mut Mission) -> (bool, bool) {
-        let (mut closed, mut typed) = (false, false);
+    fn mission_top(&self, ui: &mut Ui, m: &mut Mission) -> (Option<Act>, bool) {
+        let (mut asked, mut typed) = (None, false);
         ui.horizontal(|ui| {
             let (r, _) = ui.allocate_exact_size(vec2(120.0, icon::HIT), Sense::hover());
             let at = pos2(r.left() + space::S, r.center().y);
@@ -152,7 +150,15 @@ impl App {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let shortcut = self.settings.shortcut(Action::MissionControl);
                 let tip = shortcut.map_or("Close".to_owned(), |s| format!("Close ({s})"));
-                closed = icon_button(ui, Icon::Close, &tip).clicked();
+                if icon_button(ui, Icon::Close, &tip).clicked() {
+                    asked = Some(Act::Close);
+                }
+                let words = "Handles the requests one after another";
+                let shortcut = self.settings.shortcut(Action::Intervene);
+                let tip = shortcut.map_or(words.to_owned(), |s| format!("{words} ({s})"));
+                if Button::quiet("Intervene").tip(&tip).show(ui).clicked() {
+                    asked = Some(Act::Intervene);
+                }
                 let tip = format!("Shows the screen of the selected session ({PEEK})");
                 if Button::quiet("Peek").tip(&tip).on(m.peek).show(ui).clicked() {
                     m.peek = !m.peek;
@@ -161,7 +167,7 @@ impl App {
                     autofocus(ui, Field::new(&mut m.list.query).hint("Filter by name or project")).changed();
             });
         });
-        (closed, typed)
+        (asked, typed)
     }
 
     /// Returns what the user asked for, and the row under the pointer.

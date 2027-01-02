@@ -274,6 +274,8 @@ impl App {
                         match a {
                             // The control that edits a text has its own copy and paste.
                             Action::Copy if edited => kept.push(Event::Copy),
+                            // Not in the terminal that the intervention mode has just moved to.
+                            Action::Paste if self.intervention_holds_keys() => {}
                             Action::Paste if edited => {
                                 kept.extend(self.clipboard_text().map(Event::Paste));
                             }
@@ -293,7 +295,7 @@ impl App {
                 let above =
                     target.is_some() || field || egui::Popup::is_any_open(ctx) || self.inspector.keys.holds;
                 let escape = *key == Key::Escape && *modifiers == Modifiers::NONE && first.is_none();
-                if escape && !above && self.dismiss() {
+                if escape && !above && (self.dismiss() || self.escape_intervention()) {
                     self.keys_down.insert(place, Taker::Shortcut);
                     continue;
                 }
@@ -335,6 +337,14 @@ impl App {
                 _ => {}
             }
             match (&target, e) {
+                (Some(_), Event::Key { key, physical_key, pressed: true, .. })
+                    if self.intervention_holds_keys() =>
+                {
+                    // Held down past the delay, it still goes nowhere.
+                    self.keys_down.insert(place(key, physical_key), Taker::Shortcut);
+                }
+                (Some(_), Event::Text(_) | Event::Paste(_) | Event::Ime(ImeEvent::Commit(_)))
+                    if self.intervention_holds_keys() => {}
                 (Some(id), e) => {
                     if let Some(e) = self.terminal_event(id, e, &mut swallow_text) {
                         kept.push(e);
@@ -401,6 +411,9 @@ impl App {
                 let peer = if claude { Peer::Claude } else { Peer::Console };
                 let bytes = self.terminal(id).and_then(|t| encode_key(key, modifiers, t.mode(), peer));
                 if let Some(b) = bytes {
+                    let sends = key == Key::Enter && modifiers == Modifiers::NONE;
+                    let clears = key == Key::C && modifiers.ctrl;
+                    self.intervention_saw_typing(id, None, sends || clears);
                     // Alt+letter was sent as an escape sequence; its text must not follow.
                     *swallow_text = modifiers.alt;
                     self.send(id, &b);
@@ -414,6 +427,7 @@ impl App {
             Event::Text(t) | Event::Ime(ImeEvent::Commit(t)) => {
                 if !std::mem::take(swallow_text) {
                     self.send(id, t.as_bytes());
+                    self.intervention_saw_typing(id, Some(&t), false);
                     if t.len() == 1 && t.as_bytes()[0].is_ascii_digit() {
                         self.note_answer(id);
                     }

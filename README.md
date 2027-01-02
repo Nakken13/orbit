@@ -103,6 +103,7 @@ without `orbit-hook.exe`, Claude sessions run but report no state.
 | Command palette | Ctrl+Shift+K |
 | Next session needing attention / queue | Ctrl+Shift+J / Ctrl+Shift+U |
 | Mission Control | Ctrl+Shift+E |
+| Handle interventions | Ctrl+Shift+I |
 | Search sessions / find in terminal | Ctrl+Shift+F / Ctrl+Shift+H |
 | Previous view / next view | Ctrl+Shift+B / Ctrl+Shift+Y |
 | Fit all / fit selection | Ctrl+0 / Ctrl+Shift+L |

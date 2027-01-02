@@ -54,6 +54,7 @@ actions! {
     NextAttention Everywhere "Next session needing attention" "Ctrl+Shift+J",
     Queue Everywhere "Attention queue" "Ctrl+Shift+U",
     MissionControl Everywhere "Mission Control" "Ctrl+Shift+E",
+    Intervene Everywhere "Handle interventions" "Ctrl+Shift+I",
     SearchSessions Everywhere "Search sessions" "Ctrl+Shift+F",
     FindInTerminal Everywhere "Find in terminal" "Ctrl+Shift+H",
     Back Everywhere "Return to previous view" "Ctrl+Shift+B",
@@ -97,7 +98,6 @@ actions! {
 /// Defaults kept free for features that do not exist yet. A feature moves its line to the list above.
 #[cfg(test)]
 const RESERVED: &[(&str, Context, &str)] = &[
-    ("Handle interventions", Context::Everywhere, "Ctrl+Shift+I"),
     ("Prompt library", Context::Everywhere, "Ctrl+Shift+P"),
     ("Timeline", Context::Everywhere, "Ctrl+Shift+T"),
     ("Distraction-free", Context::Everywhere, "Ctrl+Shift+X"),

@@ -1,6 +1,7 @@
 //! Mission Control: every session of every workspace in one list over the canvas. It only reads states
 //! and moves the user; it never writes to a program.
 
+mod intervention;
 mod list;
 mod panel;
 
@@ -15,6 +16,7 @@ use super::controls::{is_enter, refocus};
 use super::dialogs::{Dialog, Outcome};
 use crate::settings::{Action, Shortcut};
 use crate::terminal::render::{Geometry, Spec};
+pub(super) use intervention::Intervention;
 use list::{Entry, List};
 
 const TEN_MINUTES: Duration = Duration::from_secs(600);
@@ -57,6 +59,8 @@ enum Act {
     Next,
     /// Leaves the list for the queue.
     Queue,
+    /// Leaves the list to handle the requests one after another.
+    Intervene,
 }
 
 /// Whether this combination may write a character, or move in a text. Function keys do neither.
@@ -165,6 +169,11 @@ impl App {
                 self.queue_open = true;
                 return Outcome::Close;
             }
+            Some(Act::Intervene) => {
+                self.dialog = None;
+                self.intervene();
+                return Outcome::Close;
+            }
             Some(Act::Close) => return Outcome::Close,
         }
         ctx.request_repaint();
@@ -187,6 +196,9 @@ impl App {
         }
         if shortcut(Action::NextAttention) {
             return Some(Act::Next);
+        }
+        if shortcut(Action::Intervene) {
+            return Some(Act::Intervene);
         }
         if shortcut(Action::Queue) {
             return Some(Act::Queue);

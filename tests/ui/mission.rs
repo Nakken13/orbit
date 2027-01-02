@@ -789,3 +789,259 @@ fn texts_are_readable_and_tab_reaches_every_control() {
     ui.settle();
     assert_eq!(ui.app.selected(), &ids[..1], "Enter opens the row with the ring");
 }
+
+/// One intervention after another, started with Ctrl+Shift+I.
+mod intervention {
+    use super::*;
+
+    const DONE: &str = r#"
+{"hook": "SessionStart"}
+{"hook": "UserPromptSubmit"}
+{"hook": "Stop"}
+{"print": "waits\r\n"}
+{"key": {"\r": "go"}}
+{"label": "go"}
+{"hook": "UserPromptSubmit"}
+{"print": "went\r\n"}
+"#;
+
+    const FAILED: &str = r#"
+{"hook": "SessionStart"}
+{"hook": "UserPromptSubmit"}
+{"hook": "StopFailure", "error": "authentication_failed"}
+{"print": "waits\r\n"}
+{"key": {"\r": "go"}}
+{"label": "go"}
+{"hook": "UserPromptSubmit"}
+{"print": "went\r\n"}
+"#;
+
+    impl Ui {
+        fn waiting(&mut self, name: &str, script: &str, state: Status) -> String {
+            let value = if script.starts_with('\n') {
+                let file = self.dir.join(format!("{name}.jsonl"));
+                std::fs::write(&file, script).unwrap();
+                file.display().to_string()
+            } else {
+                script.to_owned()
+            };
+            self.agent(name, "ORBIT_FIXTURE_SCRIPT", &value, state)
+        }
+
+        fn intervene(&mut self) {
+            self.key(Key::I, CTRL_SHIFT);
+            self.settle();
+        }
+
+        fn on(&self, id: &str) -> bool {
+            self.app.selected() == [id]
+        }
+
+        fn arrives(&mut self, id: &str) {
+            let id = id.to_owned();
+            self.until_drawn("the next session", |ui| ui.on(&id));
+        }
+
+        /// Frames for this long, at the pace of the clock.
+        fn pass(&mut self, time: Duration) {
+            let end = std::time::Instant::now() + time;
+            while std::time::Instant::now() < end {
+                self.frame(vec![]);
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+
+        /// Text anywhere in the window.
+        fn shows(&self, what: &str) -> bool {
+            !self.texts(what).is_empty()
+        }
+
+        fn press_in_bar(&mut self, label: &str) {
+            self.click_text(label);
+        }
+    }
+
+    #[test]
+    fn the_four_requests_are_handled_by_need_and_the_view_comes_back() {
+        let mut ui = Ui::new();
+        let done = ui.waiting("Release notes", DONE, Status::Finished);
+        let question = ui.waiting("Search index", "question", Status::Question);
+        ui.app.doc.workspaces.push(Workspace::new("Second"));
+        ui.app.doc.active = 1;
+        let permission = ui.waiting("Checkout flow", "permission", Status::Permission);
+        let error = ui.waiting("Token refresh", FAILED, Status::Error);
+        ui.app.doc.active = 0;
+        let camera = Camera { origin: point(-37.5, 21.25), zoom: 0.93 };
+        ui.app.doc.current_mut().camera = camera;
+        ui.settle();
+        let view = ui.app.view_token();
+
+        ui.intervene();
+        assert!(ui.on(&error) && ui.shows("1 of 4"));
+        ui.key(Key::Enter, Modifiers::NONE);
+        ui.until_drawn("resolved", |ui| ui.shows("Resolved"));
+        ui.arrives(&permission);
+        assert!(ui.shows("2 of 4"));
+        // Going back to one that is resolved stays there.
+        ui.press_in_bar("Previous");
+        ui.pass(Duration::from_millis(2500));
+        assert!(ui.on(&error));
+        ui.press_in_bar("Next");
+        assert!(ui.on(&permission));
+        ui.pass(Duration::from_millis(350));
+        ui.letter(Key::Num1, "1");
+        ui.arrives(&question);
+        ui.pass(Duration::from_millis(350));
+        ui.letter(Key::Num1, "1");
+        ui.arrives(&done);
+        // A response that was only looked at is not resolved.
+        ui.pass(Duration::from_millis(3000));
+        assert!(ui.on(&done) && !ui.shows("Resolved"));
+        ui.press_in_bar("Finish");
+        assert_eq!(ui.app.view_token(), view);
+        assert!(!ui.shows("Finish"));
+    }
+
+    #[test]
+    fn it_waits_while_the_user_types_and_holds_keys_after_a_move() {
+        let mut ui = Ui::new();
+        let first = ui.waiting("First", "permission", Status::Permission);
+        let second = ui.waiting("Second", "question", Status::Question);
+        ui.intervene();
+        assert!(ui.on(&first));
+        ui.pass(Duration::from_millis(350));
+        let typed = std::time::Instant::now();
+        ui.letter(Key::Num1, "1");
+        ui.arrives(&second);
+        assert!(typed.elapsed() >= Duration::from_secs(2), "{:?}", typed.elapsed());
+        // In the first 300 ms nothing reaches the new terminal: this would answer its question.
+        ui.letter(Key::Num1, "1");
+        ui.pass(Duration::from_millis(600));
+        assert_eq!(ui.state(&second).kind, Status::Question);
+        ui.letter(Key::Num1, "1");
+        ui.reaches(&second, Status::Finished);
+    }
+
+    /// Two requests, the mode on the first one.
+    fn two(ui: &mut Ui) -> String {
+        let first = ui.waiting("First", "permission", Status::Permission);
+        ui.waiting("Second", "question", Status::Question);
+        ui.intervene();
+        ui.pass(Duration::from_millis(350));
+        first
+    }
+
+    #[test]
+    fn it_stays_while_a_text_is_not_sent() {
+        let mut ui = Ui::new();
+        let first = two(&mut ui);
+        ui.letter(Key::Num1, "1");
+        ui.letter(Key::X, "x");
+        ui.pass(Duration::from_millis(3500));
+        assert!(ui.on(&first) && ui.shows("Resolved"));
+    }
+
+    #[test]
+    fn it_stays_while_the_user_searches() {
+        let mut ui = Ui::new();
+        let first = two(&mut ui);
+        ui.letter(Key::Num1, "1");
+        ui.key(Key::H, CTRL_SHIFT);
+        ui.pass(Duration::from_millis(3500));
+        assert!(ui.on(&first) && ui.shows("Resolved"));
+    }
+
+    #[test]
+    fn a_session_that_closes_does_not_take_a_user_who_is_elsewhere() {
+        let mut ui = Ui::new();
+        let other = ui.add("raw", &["raw"], 100.0);
+        ui.wait(&other, "raw ready");
+        let first = two(&mut ui);
+        ui.app.activate(Some(&other));
+        ui.app.discard(&first);
+        ui.pass(Duration::from_millis(2500));
+        assert!(ui.on(&other) && ui.shows("First was closed"));
+    }
+
+    #[test]
+    fn next_skip_and_previous_move_by_hand_and_no_byte_is_sent() {
+        let mut ui = Ui::new();
+        let a = ui.add("raw", &["raw"], 100.0);
+        ui.wait(&a, "raw ready");
+        let first = ui.waiting("First", "permission", Status::Permission);
+        let second = ui.waiting("Second", "permission", Status::Permission);
+        let third = ui.waiting("Third", "permission", Status::Permission);
+        ui.app.activate(Some(&a));
+        ui.settle();
+        ui.intervene();
+        assert!(ui.on(&first) && ui.shows("1 of 3"));
+        ui.press_in_bar("Skip");
+        assert!(ui.on(&second) && ui.shows("1 of 3"), "the skipped one went to the end");
+        ui.press_in_bar("Next");
+        assert!(ui.on(&third) && ui.shows("2 of 3"));
+        ui.press_in_bar("Previous");
+        assert!(ui.on(&second) && ui.shows("1 of 3"));
+        // Neither an acknowledgement nor silence moves on.
+        ui.app.hub().unwrap().acknowledge(&second);
+        ui.pass(Duration::from_millis(1500));
+        assert!(ui.on(&second));
+        ui.press_in_bar("Finish");
+        assert!(ui.on(&a));
+        assert!(!ui.screen(&a).contains('<'), "{}", ui.screen(&a));
+        for id in [&first, &second, &third] {
+            assert_eq!(ui.state(id).kind, Status::Permission);
+        }
+    }
+
+    #[test]
+    fn new_requests_are_added_at_the_end_and_closed_sessions_are_passed_over() {
+        let mut ui = Ui::new();
+        let first = ui.waiting("First", "permission", Status::Permission);
+        let second = ui.waiting("Second", "question", Status::Question);
+        ui.intervene();
+        let late = ui.waiting("Late", "permission", Status::Permission);
+        // Adding it did not take the user away from the request.
+        ui.app.activate(Some(&first));
+        ui.settle();
+        assert!(ui.shows("1 of 3"));
+        ui.app.discard(&second);
+        ui.settle();
+        assert!(ui.shows("1 of 2") && ui.shows("Second was closed"));
+        ui.app.discard(&first);
+        ui.arrives(&late);
+        assert!(ui.shows("First was closed"));
+    }
+
+    #[test]
+    fn escape_goes_to_the_terminal_and_finishes_only_outside_it() {
+        let mut ui = Ui::new();
+        let first = ui.waiting("First", "permission", Status::Permission);
+        ui.app.activate(None);
+        ui.settle();
+        ui.intervene();
+        ui.pass(Duration::from_millis(350));
+        ui.key(Key::Escape, Modifiers::NONE);
+        ui.reaches(&first, Status::Ready);
+        assert!(ui.shows("Finish"), "Escape was for the program");
+        // Tab is for the program too while its terminal has the keyboard.
+        ui.app.activate(None);
+        ui.settle();
+        ui.tab_to("Finish");
+        ui.key(Key::Escape, Modifiers::NONE);
+        ui.settle();
+        assert!(!ui.shows("Finish"));
+    }
+
+    #[test]
+    fn it_starts_from_mission_control_and_says_when_nothing_waits() {
+        let mut ui = Ui::new();
+        ui.intervene();
+        assert!(ui.shows("Nothing needs your attention") && !ui.shows("Finish"));
+        let first = ui.waiting("First", "permission", Status::Permission);
+        ui.open_mission();
+        ui.click_text("Intervene");
+        assert!(!ui.app.dialog_open() && ui.on(&first) && ui.shows("1 of 1"));
+        ui.intervene();
+        assert!(!ui.shows("1 of 1"), "the shortcut ends the mode too");
+    }
+}
